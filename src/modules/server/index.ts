@@ -105,7 +105,7 @@ import {
 } from './routes/logs';
 import { createTruncatePreviewHandler, createTruncateHandler, createTruncateRestoreHandler, createRegenerateTargetHandler } from './routes/truncate';
 import { createSystemMonitorSnapshotHandler, warmResourceSnapshot } from './routes/system-monitor';
-import { createUsageOverviewHandler, warmUsageOverview } from './routes/usage';
+import { createUsageOverviewHandler, startUsageWatcher, stopUsageWatcher, warmUsageOverview } from './routes/usage';
 import {
   createListFileHistoryHandler,
   createUndoFileHistoryHandler,
@@ -275,6 +275,14 @@ class ServerModule implements Module {
     }, 1500);
     warmTimer.unref?.();
 
+    // 概览「用量」热监控：tasks 目录文件变化 → 增量更新索引 → WS usage.changed
+    // （前端订阅后静默重拉，避免定时全盘扫描；watcher 失效时路由自动降级为 TTL 重建）
+    startUsageWatcher(
+      ctx.env,
+      () => this.wsHandler.broadcast({ type: 'usage.changed' }),
+      ctx.logger.child('usage'),
+    );
+
     // 注册 ServerInstance 服务（host/baseUrl 用 getter：热重绑后动态反映最新绑定）
     const self = this;
     const instance: ServerInstance = {
@@ -359,6 +367,8 @@ class ServerModule implements Module {
   async destroy(): Promise<void> {
     // 释放防休眠句柄：进程退出后不得残留常驻的 powershell/caffeinate
     disposePreventSleep(this.ctx?.logger);
+    // 概览用量热监控：关闭 fs.watch 并清理合并窗口定时器
+    stopUsageWatcher();
     if (this.server) {
       await this.server.stop(true);
       this.ctx.logger.info(t('server.stopped'));

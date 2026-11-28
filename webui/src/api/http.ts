@@ -1094,8 +1094,9 @@ export const api = {
   // 设置-概览「用量」（跨会话聚合，扫描 ~/.moss/tasks）
   // ==========================================================================
   /** 用量总览（日期范围 + KPI + 每日序列 + 技能/工具/命令 + 会话列表） */
-  getUsageOverview: (range: UsageRange) =>
-    request<UsageOverview>('GET', `/api/usage/overview?range=${range}`),
+  /** fresh=true：后端等待全量重建后再返回，保证手动刷新拿到最新数据 */
+  getUsageOverview: (range: UsageRange, opts?: { fresh?: boolean }) =>
+    request<UsageOverview>('GET', `/api/usage/overview?range=${range}${opts?.fresh ? '&fresh=1' : ''}`),
 };
 // 说明：AI 诊断（错误原因 / Harness / 资源解读）已改为 WebSocket 流式通道
 // （insight.diagnose / insight.diagnose.event），不再提供 HTTP API。

@@ -11,6 +11,7 @@
 
 import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
 import type { Environment } from '../../../core/types';
+import { mkdirSync, watch, type FSWatcher } from 'node:fs';
 import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { basename, join, relative } from 'node:path';
 
@@ -148,17 +149,35 @@ const AGGREGATE_TTL_MS = 5000;
 const SCAN_CONCURRENCY = 4;
 const DAYS_WINDOW = 56;
 const LAST_USER_MAX = 120;
+/** 热监控事件合并窗口（ms）：Windows 一次写入常拆成多个 fs.watch 事件；大会话文件解析成本高 */
+const FLUSH_DEBOUNCE_MS = 1000;
+/** 磁盘索引落盘最短间隔（ms）：运行中的会话高频写入时避免反复写索引文件 */
+const INDEX_PERSIST_MIN_MS = 10_000;
 
 /** 进程内文件缓存（绝对路径 → 轻量统计） */
 const fileCache = new Map<string, CachedFile>();
-/** 磁盘索引是否已加载 */
-let diskIndexLoaded = false;
+/** 磁盘索引加载的共享 Promise（替代布尔标志，避免并发调用读到半加载状态） */
+let diskIndexPromise: Promise<void> | null = null;
 /** 磁盘索引待写回标记 */
 let diskDirty = false;
 /** 聚合结果缓存（四个 range 一次扫描后全部预计算，切范围毫秒返回） */
 const aggregateCache = new Map<UsageRange, { at: number; value: UsageOverview }>();
 /** 后台重建去重 */
 let rebuilding: Promise<void> | null = null;
+/** 串行化「全量重建」与「增量更新」，避免 fileCache 并发写/清理竞态 */
+let usageOpChain: Promise<void> = Promise.resolve();
+/** tasks 目录热监控（recursive）与根 task.json 监控 */
+let tasksWatcher: FSWatcher | null = null;
+let rootTaskWatcher: FSWatcher | null = null;
+/** watcher 是否正常存活：为 true 时请求不再因 TTL 触发全量重建 */
+let watcherActive = false;
+/** 合并窗口内待处理的会话文件相对路径（正斜杠，相对 tasks 根） */
+const pendingUsagePaths = new Set<string>();
+let pendingMetaChange = false;
+let usageFlushTimer: ReturnType<typeof setTimeout> | null = null;
+let lastIndexPersistAt = 0;
+/** 最近一次任务元信息（标题/分组）；task.json 变化时刷新 */
+let taskMetaCache: Map<string, TaskMeta> | null = null;
 
 // ============================================================================
 // JSON 取值工具（unknown 安全收窄，不使用 any）
@@ -521,9 +540,7 @@ function indexPathOf(env: Environment): string {
   return join(env.dataDir, 'cache', 'usage-index.json');
 }
 
-async function loadDiskIndex(env: Environment): Promise<void> {
-  if (diskIndexLoaded) return;
-  diskIndexLoaded = true;
+async function loadDiskIndexInner(env: Environment): Promise<void> {
   try {
     const raw = await readFile(indexPathOf(env), 'utf8');
     const parsed = asRecord(JSON.parse(raw));
@@ -541,6 +558,12 @@ async function loadDiskIndex(env: Environment): Promise<void> {
   } catch {
     // 索引缺失/损坏：按冷启动处理
   }
+}
+
+/** 确保磁盘索引只加载一次（并发调用共享同一 Promise） */
+function ensureDiskIndex(env: Environment): Promise<void> {
+  if (diskIndexPromise === null) diskIndexPromise = loadDiskIndexInner(env);
+  return diskIndexPromise;
 }
 
 async function persistDiskIndex(env: Environment): Promise<void> {
@@ -659,7 +682,7 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
 /** 扫描全部会话文件（mtime/size 命中则复用缓存） */
 async function scanEntries(env: Environment): Promise<UsageEntry[]> {
   const tasksDir = join(env.dataDir, 'tasks');
-  await loadDiskIndex(env);
+  await ensureDiskIndex(env);
   const [files, skillNames] = await Promise.all([listSessionFiles(tasksDir), loadSkillNames(env)]);
   const live = new Set<string>();
   const extracted = await mapLimit(files, SCAN_CONCURRENCY, async (file) => {
@@ -941,23 +964,31 @@ function emptyOverview(range: UsageRange): UsageOverview {
 
 const ALL_RANGES: UsageRange[] = ['today', '7d', '30d', 'all'];
 
+/** 串行化全量重建与增量更新（共享 fileCache 写路径，避免并发清理/写入竞态） */
+function serialUsageOp<T>(fn: () => Promise<T>): Promise<T> {
+  const run = usageOpChain.then(fn, fn);
+  usageOpChain = run.then(() => undefined, () => undefined);
+  return run;
+}
+
 /**
  * 一次扫描 + 四范围预计算。
- * 之后任意 range 请求都从内存读取（毫秒返回），扫描仅在后台刷新。
+ * 之后任意 range 请求都从内存读取（毫秒返回）。
  */
 async function rebuildAll(env: Environment): Promise<void> {
   const nowMs = Date.now();
   const [entries, meta] = await Promise.all([scanEntries(env), loadTaskMeta(env)]);
+  taskMetaCache = meta;
   const now = new Date(nowMs);
   for (const range of ALL_RANGES) {
     aggregateCache.set(range, { at: Date.now(), value: aggregate(entries, meta, range, now) });
   }
 }
 
-/** 后台重建去重；调用方无需等待 */
+/** 全量重建去重；调用方无需等待（内部已兜底，不会 reject） */
 function requestRebuild(env: Environment): Promise<void> {
   if (rebuilding === null) {
-    rebuilding = rebuildAll(env)
+    rebuilding = serialUsageOp(() => rebuildAll(env))
       .catch(() => {
         /* 扫描失败保留旧缓存，下次请求重试 */
       })
@@ -968,22 +999,190 @@ function requestRebuild(env: Environment): Promise<void> {
   return rebuilding;
 }
 
+/**
+ * 增量处理合并窗口内的文件变化：只重新解析变化的会话文件，然后重算四个范围的聚合。
+ * 未变化文件由 mtime/size 直接跳过；task.json 变化只刷新任务元信息。
+ */
+async function flushUsageChanges(env: Environment, onChanged: () => void): Promise<void> {
+  const paths = [...pendingUsagePaths];
+  pendingUsagePaths.clear();
+  const metaChanged = pendingMetaChange;
+  pendingMetaChange = false;
+  if (paths.length === 0 && !metaChanged) return;
+
+  await ensureDiskIndex(env);
+  const tasksDir = join(env.dataDir, 'tasks');
+  const skillNames = await loadSkillNames(env);
+  let changed = 0;
+
+  await mapLimit(paths, SCAN_CONCURRENCY, async (rel) => {
+    const base = rel.split('/').pop() ?? '';
+    // 组元信息由 metaChanged 统一处理
+    if (base === '' || base === 'task.json') return;
+    const abs = join(tasksDir, rel);
+    let info: Awaited<ReturnType<typeof stat>>;
+    try {
+      info = await stat(abs);
+    } catch {
+      // 文件已删除：移除缓存
+      if (fileCache.delete(abs)) {
+        diskDirty = true;
+        changed += 1;
+      }
+      return;
+    }
+    const cached = fileCache.get(abs);
+    // 幽灵事件守卫：Windows/Bun 会因 atime 懒更新投递内容未变的 change 事件
+    if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) return;
+    const raw = await readJsonOrNull(abs);
+    // 写入中途/损坏：保留旧缓存，等下一次事件
+    if (raw === null) return;
+    const dir = rel.split('/').slice(0, -1).join('/');
+    const entry = extractEntry(raw, dir, info.mtime.toISOString(), skillNames);
+    if (entry) fileCache.set(abs, { mtimeMs: info.mtimeMs, size: info.size, entry });
+    else fileCache.delete(abs);
+    diskDirty = true;
+    changed += 1;
+  });
+
+  if (changed === 0 && !metaChanged && taskMetaCache !== null) return;
+
+  let meta = taskMetaCache;
+  if (metaChanged || meta === null) {
+    meta = await loadTaskMeta(env);
+    taskMetaCache = meta;
+  }
+  const entries = [...fileCache.values()].map((cached) => cached.entry);
+  const now = new Date();
+  for (const range of ALL_RANGES) {
+    aggregateCache.set(range, { at: Date.now(), value: aggregate(entries, meta, range, now) });
+  }
+  // 索引落盘节流：未到间隔时保持 diskDirty，由后续事件再写（只影响冷启动速度）
+  if (diskDirty && Date.now() - lastIndexPersistAt >= INDEX_PERSIST_MIN_MS) {
+    lastIndexPersistAt = Date.now();
+    void persistDiskIndex(env);
+  }
+  onChanged();
+}
+
+/** 聚合变化订阅者（server 模块转发为 WS usage.changed） */
+export type UsageChangedListener = () => void;
+
+export interface UsageWatcherLogger {
+  warn(message: string, context?: Record<string, unknown>): void;
+}
+
+/** 启动 tasks 目录热监控：文件变化 → 1s 合并 → 增量更新索引并通知订阅者 */
+export function startUsageWatcher(
+  env: Environment,
+  onChanged: UsageChangedListener,
+  logger?: UsageWatcherLogger,
+): void {
+  if (tasksWatcher !== null || rootTaskWatcher !== null) return;
+  const tasksDir = join(env.dataDir, 'tasks');
+  try {
+    mkdirSync(tasksDir, { recursive: true });
+  } catch {
+    // 目录创建失败由 watch 报错并降级
+  }
+
+  const schedule = (): void => {
+    // 固定窗口：窗口内事件累积，窗口结束时统一处理（不重置计时器，避免连续写入饿死刷新）
+    if (usageFlushTimer !== null) return;
+    usageFlushTimer = setTimeout(() => {
+      usageFlushTimer = null;
+      void serialUsageOp(() => flushUsageChanges(env, onChanged)).catch((err) => {
+        logger?.warn('usage: flush failed', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
+    }, FLUSH_DEBOUNCE_MS);
+    usageFlushTimer.unref?.();
+  };
+
+  const queuePath = (raw: string): void => {
+    const rel = raw.replace(/\\/g, '/').replace(/^\/+/, '');
+    if (rel === '') return;
+    if (rel.includes('.tmp.')) return; // 原子写临时文件
+    const base = rel.split('/').pop() ?? '';
+    if (base === '' || base.startsWith('.')) return;
+    if (!rel.endsWith('.json')) return;
+    if (base === 'task.json') pendingMetaChange = true; // 组元信息
+    else pendingUsagePaths.add(rel);
+    schedule();
+  };
+
+  try {
+    tasksWatcher = watch(tasksDir, { recursive: true }, (_event, filename) => {
+      if (typeof filename === 'string') queuePath(filename);
+      else if (filename) queuePath(String(filename));
+    });
+    tasksWatcher.on('error', (err) => {
+      logger?.warn('usage: tasks watcher error', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      stopUsageWatcher();
+    });
+    // 根 task.json（会话标题/分组总管）不在 tasks 目录内，单独监听
+    rootTaskWatcher = watch(env.dataDir, (_event, filename) => {
+      const name = typeof filename === 'string' ? filename : filename ? String(filename) : '';
+      if (name !== 'task.json') return;
+      pendingMetaChange = true;
+      schedule();
+    });
+    rootTaskWatcher.on('error', (err) => {
+      logger?.warn('usage: root task.json watcher error', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      stopUsageWatcher();
+    });
+    watcherActive = true;
+  } catch (err) {
+    // 部分创建成功（如 tasks watcher 已建、根 task.json watcher 失败）时一并关闭，避免半初始化状态
+    stopUsageWatcher();
+    logger?.warn('usage: watcher unavailable, fallback to TTL rebuild', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+/** 停止热监控（server 模块销毁时调用；幂等） */
+export function stopUsageWatcher(): void {
+  watcherActive = false;
+  if (usageFlushTimer !== null) {
+    clearTimeout(usageFlushTimer);
+    usageFlushTimer = null;
+  }
+  pendingUsagePaths.clear();
+  pendingMetaChange = false;
+  tasksWatcher?.close();
+  tasksWatcher = null;
+  rootTaskWatcher?.close();
+  rootTaskWatcher = null;
+}
+
 /** 服务启动预热（server/index.ts 调用）：让首次打开概览即可毫秒出数 */
 export function warmUsageOverview(env: Environment): void {
   void requestRebuild(env);
 }
 
-/** GET /api/usage/overview?range=today|7d|30d|all */
+/** GET /api/usage/overview?range=today|7d|30d|all（fresh=1：等待重建完成，手动刷新用） */
 export function createUsageOverviewHandler(env: Environment): RouteHandler {
   return async (req: HttpRequest): Promise<HttpResponse> => {
     const rawRange = req.query.range;
     const range: UsageRange = rawRange === 'today' || rawRange === '7d' || rawRange === '30d' || rawRange === 'all'
       ? rawRange
       : '7d';
+    const fresh = req.query.fresh === '1';
+    if (fresh) {
+      // 手动刷新：等待全量重建完成再返回，保证拿到最新数据（用户主动操作，不是定时扫描）
+      await requestRebuild(env);
+      return { status: 200, body: aggregateCache.get(range)?.value ?? emptyOverview(range) };
+    }
     const cached = aggregateCache.get(range);
     if (cached) {
-      // 过期不阻塞：先返回旧值，后台刷新
-      if (Date.now() - cached.at > AGGREGATE_TTL_MS) void requestRebuild(env);
+      // 仅 watcher 不可用时才用 TTL 兜底触发重建；watcher 正常时缓存由事件增量维护
+      if (!watcherActive && Date.now() - cached.at > AGGREGATE_TTL_MS) void requestRebuild(env);
       return { status: 200, body: cached.value };
     }
     try {
