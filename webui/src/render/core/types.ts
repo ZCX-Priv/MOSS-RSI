@@ -47,6 +47,8 @@ export type RendererKind =
   | 'cad'
   | 'sqlite'
   | 'flash'
+  // 乐谱（MusicXML / 压缩 MusicXML；.xml 需内容嗅探）
+  | 'music'
   | 'text'
   | 'unknown';
 

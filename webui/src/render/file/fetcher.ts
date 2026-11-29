@@ -146,6 +146,9 @@ const MIME_BY_EXT: Record<string, string> = {
   mobi: 'application/x-mobipocket-ebook',
   azw3: 'application/vnd.amazon.ebook',
   azw: 'application/vnd.amazon.ebook',
+  // 乐谱
+  musicxml: 'application/vnd.recordare.musicxml+xml',
+  mxl: 'application/vnd.recordare.musicxml',
   // 网页 / 字体 / 压缩包
   html: 'text/html; charset=utf-8',
   htm: 'text/html; charset=utf-8',

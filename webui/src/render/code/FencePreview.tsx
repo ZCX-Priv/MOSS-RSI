@@ -6,10 +6,27 @@
 // 安全：iframe sandbox 与 HtmlPreview 保持一致（不含 allow-same-origin，不透明源）。
 // 本组件只被 CodeBlock 的预览页签引用（default variant）。
 
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Loader2 } from 'lucide-react';
 import { MarkdownRenderer } from '../markdown/MarkdownRenderer';
+import { useTranslation } from 'react-i18next';
 
-export type FencePreviewKind = 'html' | 'markdown';
+export type FencePreviewKind = 'html' | 'markdown' | 'music';
+
+/** OSMD 及播放器体积较大：只有识别为 MusicXML 时才加载 */
+const MusicXmlScore = lazy(() =>
+  import('../music/MusicXmlScore').then((m) => ({ default: m.MusicXmlScore })),
+);
+
+function MusicLoading() {
+  const { t } = useTranslation();
+  return (
+    <div className="flex h-40 items-center justify-center gap-2 text-xs text-muted-foreground">
+      <Loader2 className="size-4 animate-spin" />
+      {t('preview.musicLoading')}
+    </div>
+  );
+}
 
 const HTML_SANDBOX = 'allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-pointer-lock';
 /** 流式期间 iframe 重载节流间隔（毫秒） */
@@ -109,6 +126,13 @@ function HtmlFrame({ code, streaming }: { code: string; streaming: boolean }) {
 }
 
 export function FencePreview({ kind, code, streaming }: FencePreviewProps) {
+  if (kind === 'music') {
+    return (
+      <Suspense fallback={<MusicLoading />}>
+        <MusicXmlScore xml={code} />
+      </Suspense>
+    );
+  }
   if (kind === 'markdown') {
     return (
       <div className="max-h-[420px] overflow-auto p-3">

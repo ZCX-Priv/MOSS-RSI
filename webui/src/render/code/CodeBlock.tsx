@@ -12,6 +12,7 @@ import { capHighlightCode, getCachedHighlight, highlightCodePrefix } from './shi
 import { MermaidDiagram } from '../diagram/MermaidDiagram';
 import { SmilesDiagram } from '../chem/SmilesDiagram';
 import { FencePreview, type FencePreviewKind } from './FencePreview';
+import { isMusicXmlText, MUSIC_FENCE_LANGS } from '../music/detect';
 import { PreviewModeToggle, type PreviewMode } from '../core/PreviewModeToggle';
 import { useRenderSettings } from '../core/settings';
 import { copyText } from '../../lib/clipboard';
@@ -77,12 +78,21 @@ export function CodeBlock({ code, lang, closed, variant = 'default' }: CodeBlock
   // 图表类围栏不做代码高亮（闭合后直接成图，流式中显示源码）
   const isDiagramLang =
     normalizedLang === 'mermaid' || normalizedLang === 'smiles' || normalizedLang === 'smi';
+  // MusicXML：只对 xml/musicxml/无语言围栏做根元素嗅探；闭合后才成谱
+  const initialMusicFence =
+    variant === 'default' && closed && MUSIC_FENCE_LANGS.has(normalizedLang) && isMusicXmlText(code);
+  const musicFence = useMemo(
+    () => variant === 'default' && closed && MUSIC_FENCE_LANGS.has(normalizedLang) && isMusicXmlText(code),
+    [variant, closed, normalizedLang, code],
+  );
   const [highlight, setHighlight] = useState<{ code: string; lang: string; html: string } | null>(() => {
     const cached = getCachedHighlight(code, normalizedLang);
     return cached !== null ? { code: cached.code, lang: normalizedLang, html: cached.html } : null;
   });
   const [copied, setCopied] = useState(false);
-  const [mode, setMode] = useState<PreviewMode>('code');
+  const [mode, setMode] = useState<PreviewMode>(initialMusicFence ? 'preview' : 'code');
+  /** 用户手动切换过预览/代码：此后不再自动切到乐谱 */
+  const userToggledRef = useRef(false);
   const bodyRef = useRef<HTMLElement | null>(null);
   /** 是否跟随最新代码：由「距底几何距离」派生，用户上滑/滚轮向上立即置 false */
   const followBottomRef = useRef(true);
@@ -246,6 +256,12 @@ export function CodeBlock({ code, lang, closed, variant = 'default' }: CodeBlock
     followBottomRef.current = false;
   }, []);
 
+  // 流式闭合后首次识别为 MusicXML：自动切到乐谱（用户手动切换过则不再干预）。
+  // 必须位于 mermaid/smiles 的提前 return 之前，保证 hook 调用顺序稳定。
+  useEffect(() => {
+    if (musicFence && !userToggledRef.current) setMode('preview');
+  }, [musicFence]);
+
   const html = activeHtml;
   // 行数超限：只渲染前 N 行（完整内容仍可通过复制按钮获取），避免超长代码生成巨型 DOM
   const lineOverflow = useMemo(() => exceedsLineLimit(code, MAX_DISPLAY_LINES), [code]);
@@ -264,7 +280,11 @@ export function CodeBlock({ code, lang, closed, variant = 'default' }: CodeBlock
     return <SmilesDiagram smiles={code} />;
   }
 
-  const previewKind = variant === 'default' ? fencePreviewKindOf(normalizedLang) : null;
+  const previewKind = musicFence
+    ? 'music'
+    : variant === 'default'
+      ? fencePreviewKindOf(normalizedLang)
+      : null;
   const showPreview = previewKind !== null && mode === 'preview';
 
   const handleCopy = async () => {
@@ -292,7 +312,16 @@ export function CodeBlock({ code, lang, closed, variant = 'default' }: CodeBlock
           {normalizedLang || 'text'}
         </span>
         <div className="flex shrink-0 items-center gap-1.5">
-          {previewKind !== null && <PreviewModeToggle compact mode={mode} onChange={setMode} />}
+          {previewKind !== null && (
+            <PreviewModeToggle
+              compact
+              mode={mode}
+              onChange={(next) => {
+                userToggledRef.current = true;
+                setMode(next);
+              }}
+            />
+          )}
           <button
             type="button"
             onClick={() => void handleCopy()}

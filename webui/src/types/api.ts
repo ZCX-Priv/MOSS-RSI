@@ -222,7 +222,8 @@ export interface TaskMessage {
   /** 后端已开始翻译、但首个译文分片尚未到达（前端显示「翻译中…」） */
   thinkingTranslationPending?: boolean;
   toolCalls?: ToolCall[];
-  toolResults?: Array<{ toolCallId: string; result: ToolResult }>;
+  /** 工具结果；completedAt 为结果到达时刻（历史取 tool 消息 timestamp，实时本地打点），用于步骤折叠计时 */
+  toolResults?: Array<{ toolCallId: string; result: ToolResult; completedAt?: string }>;
   timestamp: string;
   /** 是否正在流式生成（整体） */
   streaming?: boolean;

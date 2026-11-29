@@ -4,7 +4,9 @@
   "version": "1.1.0",
   "type": "module",
   "scripts": {
+    "predev": "node scripts/copy-music-assets.mjs",
     "dev": "vite",
+    "prebuild": "node scripts/copy-music-assets.mjs",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview"
@@ -28,6 +30,7 @@
     "@dnd-kit/modifiers": "^9.0.0",
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
+    "@dsebastien/music-notation-sounds": "^0.1.1",
     "@e965/xlsx": "^0.20.3",
     "@fontsource-variable/geist": "^5.3.0",
     "@humation/assets-humation-1": "^1.0.3",
@@ -62,6 +65,7 @@
     "mathjax": "^4.1.3",
     "mermaid": "^11.17.2",
     "next-themes": "^0.4.6",
+    "opensheetmusicdisplay": "^3.0.0",
     "pdfjs-dist": "^6.4.299",
     "qrcode": "^1.5.4",
     "radix-ui": "^1.8.1",
@@ -73,6 +77,7 @@
     "shiki": "^4.5.0",
     "smiles-drawer": "^2.4.1",
     "sonner": "^2.0.8",
+    "spessasynth_lib": "^4.4.11",
     "sql.js": "^1.15.2",
     "tailwind-merge": "^3.7.0",
     "tailwindcss": "^4.3.3",

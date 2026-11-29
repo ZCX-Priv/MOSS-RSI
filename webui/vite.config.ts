@@ -5,6 +5,7 @@ import { VitePWA, type ManifestOptions } from 'vite-plugin-pwa'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { mossCompat } from './compat/vite-plugin-compat.ts'
+import { copyMusicAssets } from './scripts/copy-music-assets.mjs'
 
 // https://vite.dev/config/
 // 构建产物输出到项目根目录 dist/webui/，与 src/modules/server/static-assets.ts 对齐
@@ -29,6 +30,24 @@ const pwaManifest: Partial<ManifestOptions> = {
     { src: 'icon-512-maskable.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
   ],
 };
+
+/**
+ * 音乐资源就位：GeneralUser GS 音色 + SpessaSynth AudioWorklet。
+ * 根目录 scripts/dev.mjs / scripts/build.mjs 直接调用 Vite，不会触发 npm pre 钩子，
+ * 因此在 Vite 的 dev 启动和 build 开始阶段再复制一次，保证任何入口都不缺资源。
+ */
+function mossMusicAssets(): Plugin {
+  const run = () => copyMusicAssets(path.resolve(import.meta.dirname));
+  return {
+    name: 'moss-music-assets',
+    buildStart() {
+      run();
+    },
+    configureServer() {
+      run();
+    },
+  };
+}
 
 /**
  * dev 兜底：站点若曾被旧 dev Service Worker 接管，页面仍可能带着
@@ -93,6 +112,7 @@ export default defineConfig({
     ...mossCompat({
       polyfillsFile: path.resolve(import.meta.dirname, 'compat/polyfills.js'),
     }),
+    mossMusicAssets(),
     react(),
     tailwindcss(),
     mossReactCjsRaw(),
@@ -170,7 +190,7 @@ export default defineConfig({
       'docx-preview', 'libarchive.js', '@aiden0z/pptx-renderer', 'jszip',
       'fontkit', 'flv.js', 'video.js', 'wavesurfer.js', 'utif', 'heic2any',
       '@cornerstonejs/codec-openjpeg', 'smiles-drawer', 'dxf-render',
-      'mathjax/es5/tex-mml-chtml.js',
+      'mathjax/es5/tex-mml-chtml.js', 'opensheetmusicdisplay', 'spessasynth_lib',
     ],
   },
   resolve: {

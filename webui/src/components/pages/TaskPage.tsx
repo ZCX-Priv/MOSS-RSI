@@ -1518,7 +1518,7 @@ export function TaskPage({ onOpenOverlay }: TaskPageProps) {
       }
       if (item.kind === 'todo') {
         return (
-          <div className="min-w-0 px-4 pb-1 pt-2">
+          <div className="min-w-0 px-4 pb-1 pt-0.5">
             <TodoFoldRow
               todo={item.todo}
               sessionId={taskId}
@@ -1530,8 +1530,10 @@ export function TaskPage({ onOpenOverlay }: TaskPageProps) {
         );
       }
       if (item.kind === 'body') {
+        // 正文后紧跟待办节点：收紧底部留白，避免包裹层内外边距叠加出现大空隙
+        const followedByTodo = chatItems[index + 1]?.kind === 'todo';
         return (
-          <div className="min-w-0 px-4 pb-3">
+          <div className={cn('min-w-0 px-4', followedByTodo ? 'pb-1' : 'pb-3')}>
             {renderMessage(item.message, index, inViewport, 'body')}
           </div>
         );
@@ -1588,6 +1590,7 @@ export function TaskPage({ onOpenOverlay }: TaskPageProps) {
       handleCopyMessage,
       handleRegenerate,
       handleDiagnoseHarness,
+      chatItems,
     ],
   );
 
@@ -2698,6 +2701,19 @@ const MessageBubble = memo(function MessageBubble({ sessionId, message, orderBas
     `${sessionId}:${message.id}:thinking:${stepDisplay}`,
     false,
   );
+  // 思考流式时自动展开思考正文；思考结束/开始调用工具（true→false）时自动收起；
+  // 下一次思考开始再自动展开。ref 记上一次状态：历史已完成消息挂载时保持持久化的展开状态。
+  const prevThinkingStreamingRef = useRef(message.thinkingStreaming === true);
+  useEffect(() => {
+    if (!showThinking) return;
+    const streaming = message.thinkingStreaming === true;
+    if (streaming) {
+      setThinkingOpen(true);
+    } else if (prevThinkingStreamingRef.current) {
+      setThinkingOpen(false);
+    }
+    prevThinkingStreamingRef.current = streaming;
+  }, [showThinking, message.thinkingStreaming, setThinkingOpen]);
   // 原文/译文显示选择：按消息记住；默认原文，点击「译文」后才按需翻译
   const [thinkingView, setThinkingView] = usePersistentState<ThinkingView>(
     `${sessionId}:${message.id}:thinkingView`,
@@ -2853,9 +2869,12 @@ const MessageBubble = memo(function MessageBubble({ sessionId, message, orderBas
       }
     }
   }
-  // 思考预览：流式期间显示最新片段；翻译视图在译文仍在生成时保持可见并持续刷新
+  // 思考预览：流式期间显示最新片段；翻译视图在译文仍在生成时保持可见并持续刷新。
+  // 简洁/标准挡不显示预览（仅保留状态行与秒数），详细/原始挡保持原行为。
+  const thinkingPreviewSuppressed = stepDisplay === 'compact' || stepDisplay === 'standard';
   const showThinkingPreview =
-    message.thinkingStreaming || (showingThinkingTranslation && translationPending);
+    !thinkingPreviewSuppressed &&
+    (message.thinkingStreaming || (showingThinkingTranslation && translationPending));
   const thinkPreview = showThinkingPreview
     ? showingThinkingTranslation
       ? message.thinkingTranslation

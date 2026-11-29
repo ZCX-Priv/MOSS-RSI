@@ -2756,6 +2756,25 @@ export const zh = {
     // 代码
     codeTooLarge: '文件过大，已关闭语法高亮（仍可滚动查看与复制）',
     codeLines: '{{count}} 行',
+    // 乐谱（MusicXML）
+    musicLoading: '加载乐谱…',
+    musicPlay: '播放',
+    musicPause: '暂停',
+    musicStop: '停止',
+    musicTime: '{{current}} / {{total}}',
+    musicMeasure: '第 {{index}}/{{total}} 小节',
+    musicNoPlayback: '该乐谱暂不支持播放（仅支持 score-partwise）',
+    musicRenderFailed: '乐谱渲染失败',
+    musicTimewiseUnsupported: 'score-timewise 暂不支持乐谱渲染，请改用 score-partwise（可切换到源码查看）',
+    musicTooLarge: '乐谱过大，无法渲染',
+    musicTruncated: '文件过大，已截断，仅显示源码',
+    musicSeek: '播放进度',
+    musicIndicator: '播放指示器',
+    musicIndicatorShow: '显示播放指示器',
+    musicIndicatorHide: '隐藏播放指示器',
+    musicAudioLoading: '正在加载音色…',
+    musicAudioFailed: '音色加载失败',
+    musicCredit: '音色：GeneralUser GS 2.0.3 · S. Christian Collins；合成器：SpessaSynth',
     // 网页
     htmlSandboxNotice: '已在沙箱中渲染，页面脚本无法访问宿主应用',
     // 预览/代码 胶囊导航（Markdown / LaTeX / HTML 共用）

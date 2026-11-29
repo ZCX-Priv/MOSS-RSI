@@ -63,6 +63,8 @@ export const LANG_ALIAS: Record<string, string> = {
   xslt: 'xml',
   plist: 'xml',
   dtd: 'xml',
+  musicxml: 'xml',
+  mxl: 'xml',
   htm: 'html',
   xhtml: 'html',
   diff: 'diff',

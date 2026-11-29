@@ -41,16 +41,23 @@ export type TodoBlock =
 
 /**
  * 待办步骤（可折叠容器）：
- * 从该 todo 进入执行状态开始，到它完成/阻塞（或被下一个 todo / 用户消息打断）为止，
- * 其间所有内容（正文 + 过程段）都收在 blocks 里；完成时整段折叠进折叠行。
+ * 从 todo 工具真正被调用（正文之后）的位置开始，到快照中的 in_progress 全部结束为止；
+ * 多个 in_progress 合并为同一节点（标题用 `&` 连接），其间所有内容（正文 + 过程段）
+ * 都收在 blocks 里；结束时整段折叠进折叠行。
  */
 export interface TodoStep {
-  /** `todo:<todoId>`（虚拟列表稳定 key） */
+  /** `todo:<开节点消息 id>`（虚拟列表稳定 key；一条消息最多开一个节点） */
   key: string;
+  /** 开节点时的首个 in_progress 待办 id（多待办合并节点只用于标识） */
   todoId: string;
+  /** 折叠行标题：当前全部 in_progress 待办用 `&` 连接 */
   title: string;
   status: StepStatus;
   blocks: TodoBlock[];
+  /** 节点开始时刻（毫秒；开节点消息的 timestamp） */
+  startedAtMs?: number;
+  /** 节点最后一次活动时刻（毫秒；关闭后用于冻结计时） */
+  endedAtMs?: number;
 }
 
 /** 一段连续过程里的一个片段：同一条消息的「思考部分」或「工具部分」 */
@@ -68,6 +75,10 @@ export interface ProcessRun {
   hasThinking: boolean;
   /** 段内仍有进行中的思考片段或未返回结果的工具调用（正文是否仍在流式不影响） */
   running: boolean;
+  /** 段开始时刻（毫秒；首个片段消息的 timestamp） */
+  startedAtMs?: number;
+  /** 段最后一次活动时刻（毫秒；结束后用于冻结计时） */
+  endedAtMs?: number;
 }
 
 /** 简洁挡一轮内的渲染块（消息 / todo 进度卡） */
@@ -98,6 +109,10 @@ export interface CompactRound {
   hasFold: boolean;
   /** 是否仍在生成中 */
   running: boolean;
+  /** 本轮开始时刻（毫秒；首条消息 timestamp） */
+  startedAtMs?: number;
+  /** 本轮最后一次活动时刻（毫秒；结束后用于冻结计时） */
+  endedAtMs?: number;
 }
 
 export type ChatListItem =
@@ -257,9 +272,57 @@ function countToolCalls(stats: StepOpStats, message: TaskMessage): void {
   }
 }
 
-/** 当前 todo 快照中的 in_progress 项 */
-function inProgress(snapshot: TodoItem[]): TodoItem | null {
-  return snapshot.find((item) => item.status === 'in_progress') ?? null;
+/** 当前 todo 快照中的全部 in_progress 项（支持多待办并行） */
+function inProgressItems(snapshot: readonly TodoItem[]): TodoItem[] {
+  return snapshot.filter((item) => item.status === 'in_progress');
+}
+
+/** ISO 时间转毫秒（缺失/非法返回 null） */
+function timeMs(value: string | undefined): number | null {
+  if (!value) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * 消息的最后活动时刻（毫秒）：消息时间、思考结束时刻、工具结果完成时刻取最大值。
+ * 步骤折叠行的墙钟计时以它为结束基准：运行中用当前时间，结束后用它冻结。
+ */
+function messageActivityMs(message: TaskMessage): number | null {
+  let latest = timeMs(message.timestamp);
+  const take = (ms: number | null): void => {
+    if (ms === null) return;
+    if (latest === null || ms > latest) latest = ms;
+  };
+  if (message.thinkingMs != null) {
+    // 历史消息只有 thinkingMs（无前端 startedAt）：以消息时间为近似起点补出结束时刻
+    const thinkingStart = timeMs(message.thinkingStartedAt) ?? timeMs(message.timestamp);
+    if (thinkingStart !== null) take(thinkingStart + Math.max(0, message.thinkingMs));
+  }
+  take(timeMs(message.thinkingEndedAt));
+  for (const entry of message.toolResults ?? []) take(timeMs(entry.completedAt));
+  return latest;
+}
+
+/** 待办节点 key：用开节点消息 id，避免同一 todo 二次进入 in_progress 时 key 冲突 */
+function todoStepKey(message: TaskMessage): string {
+  return `todo:${message.id}`;
+}
+
+/** 新建多待办合并节点：标题为全部 in_progress 项（`&` 连接） */
+function createTodoStep(
+  running: readonly TodoItem[],
+  message: TaskMessage,
+  startedAtMs: number | null,
+): TodoStep {
+  return {
+    key: todoStepKey(message),
+    todoId: running[0]?.id ?? '',
+    title: running.map((item) => item.text).join('&'),
+    status: 'in_progress',
+    blocks: [],
+    ...(startedAtMs !== null ? { startedAtMs, endedAtMs: startedAtMs } : {}),
+  };
 }
 
 /**
@@ -328,6 +391,13 @@ function summarizeRound(
     hasThinking ||
     blocks.some((block) => block.kind === 'todoCard') ||
     messages.some((message) => message.id !== finalBodyId);
+  // 墙钟计时：首条消息时间 → 最后活动时刻（运行中由组件改用当前时间）
+  const startedAtMs = messages.length > 0 ? timeMs(messages[0].timestamp) : null;
+  let endedAtMs: number | null = null;
+  for (const message of messages) {
+    const activity = messageActivityMs(message);
+    if (activity !== null && (endedAtMs === null || activity > endedAtMs)) endedAtMs = activity;
+  }
   return {
     key: `round:${foldId}`,
     anchorId,
@@ -338,6 +408,8 @@ function summarizeRound(
     hasThinking,
     hasFold,
     running: isMessagesRunning(messages),
+    ...(startedAtMs !== null ? { startedAtMs } : {}),
+    ...(endedAtMs !== null ? { endedAtMs } : {}),
   };
 }
 
@@ -400,7 +472,15 @@ function buildCompactItems(
 
     if (!anchorId) anchorId = message.id;
 
-    // 所有挡位都显示 todo 进度卡：简洁挡放进本轮折叠内
+    const hasContent = hasVisibleContent(message);
+    const hasThinking = hasThinkingContent(message);
+    const hasTools = hasNonTodoTools(message);
+    // 消息块在前、todo 卡片在后：与消息内真实顺序（思考/正文 → todo 调用）一致
+    if (hasContent || hasThinking || hasTools) {
+      roundBlocks.push({ kind: 'message', key: message.id, message });
+    }
+
+    // 所有挡位都显示 todo 进度卡：简洁挡放进本轮折叠内（排在消息之后）
     if (message.todoSnapshot && message.todoSnapshot.length > 0) {
       roundBlocks.push({
         kind: 'todoCard',
@@ -408,14 +488,6 @@ function buildCompactItems(
         todos: message.todoSnapshot,
       });
     }
-
-    const hasContent = hasVisibleContent(message);
-    const hasThinking = hasThinkingContent(message);
-    const hasTools = hasNonTodoTools(message);
-    // 只有 todo 调用的边界消息没有可渲染内容（todo 由进度卡代表）
-    if (!hasContent && !hasThinking && !hasTools) continue;
-
-    roundBlocks.push({ kind: 'message', key: message.id, message });
   }
   flush();
   return items;
@@ -423,8 +495,8 @@ function buildCompactItems(
 
 /**
  * 标准 / 详细：块流（todo 容器 / 正文 / 连续过程段 / 独立消息）。
- * - todo 容器从 todo 进入执行状态开始，到它完成/阻塞（或被新 todo / 用户消息打断）为止，
- *   其间所有正文与过程段都收进容器；完成时整段折叠进折叠行；
+ * - todo 容器从 todo 工具真正被调用的位置（正文之后）开始，到快照中全部 in_progress
+ *   结束（完成/阻塞/被移除）为止；多个 in_progress 合并为同一个节点（标题用 & 连接）；
  * - 过程段跨消息合并，正文或 todo 边界才断开，因此不会出现摘要行上下残留工具卡/思考行；
  * - 原始内容挡：不生成 todo 容器，todo 工具调用按普通工具卡显示。
  */
@@ -439,6 +511,8 @@ function buildBlockItems(
   const noTodoFold = raw || level === 'detailed';
   const items: ChatListItem[] = [];
   let todo: TodoStep | null = null;
+  /** 当前待办节点内曾处于 in_progress 的 todo id（收口时据此判定 blocked / completed） */
+  let todoTrackedIds = new Set<string>();
   let run: ProcessRun | null = null;
   /** 上一份 todo 快照（用于识别「本次同时完成多项」） */
   let prevSnapshot: readonly TodoItem[] | null = null;
@@ -462,6 +536,17 @@ function buildBlockItems(
     if (!run) return;
     // 片段级判定：工具/思考各自完成即完成，不等待整条消息停止流式
     run.running = run.parts.some(isPartRunning);
+    // 墙钟计时：首片段消息时间 → 片段内最后活动时刻（运行中由组件改用当前时间）
+    let startedAtMs: number | null = null;
+    let endedAtMs: number | null = null;
+    for (const part of run.parts) {
+      const ts = timeMs(part.message.timestamp);
+      if (ts !== null && (startedAtMs === null || ts < startedAtMs)) startedAtMs = ts;
+      const activity = messageActivityMs(part.message);
+      if (activity !== null && (endedAtMs === null || activity > endedAtMs)) endedAtMs = activity;
+    }
+    if (startedAtMs !== null) run.startedAtMs = startedAtMs;
+    if (endedAtMs !== null) run.endedAtMs = endedAtMs;
     // 稳定身份：沿用任一已登记片段的 foldId，prepend 向后合并不会换 key
     const partKeys = run.parts.map((part) => runPartKey(part.message.id, part.part));
     let foldId = resolveFoldId(foldKeys, partKeys);
@@ -490,6 +575,15 @@ function buildBlockItems(
     if (!todo) return;
     items.push({ kind: 'todo', key: todo.key, todo });
     todo = null;
+    todoTrackedIds = new Set();
+  };
+
+  /** 当前待办节点计时：把本消息的最后活动时刻并入 endedAtMs */
+  const bumpTodoActivity = (message: TaskMessage): void => {
+    if (!todo) return;
+    const activity = messageActivityMs(message);
+    if (activity === null) return;
+    todo.endedAtMs = todo.endedAtMs === undefined ? activity : Math.max(todo.endedAtMs, activity);
   };
 
   const appendPart = (message: TaskMessage, part: 'thinking' | 'tools'): void => {
@@ -509,9 +603,6 @@ function buildBlockItems(
   };
 
   for (const message of messages) {
-    // 本消息完成后需要收口的 todo（先放进度卡再收口，保证卡片也被折进容器）
-    let pendingClose = false;
-
     // 用户消息 / 系统卡 / 错误卡：结束当前 todo 与过程段，独立渲染
     if (message.role === 'user' || message.role !== 'assistant' || isStandaloneCard(message)) {
       closeTodo();
@@ -533,11 +624,17 @@ function buildBlockItems(
     // 空 assistant 占位（无正文/思考/工具）：跳过，不产生空条目
     if (isEmptyAssistantPlaceholder(message)) continue;
 
-    // todo 容器：出现新的 in_progress 待办时开容器；完成/阻塞时延迟到本消息处理完再收口
+    // 当前节点计时：本消息的最后活动时刻
+    bumpTodoActivity(message);
+
+    // ① todo 快照：只判定状态与「是否需要开新节点」；容器开合延后到正文之后
+    //    （todoSnapshot 是 todo 工具调用完成时刻的快照，而工具调用发生在正文之后）
+    /** 本条消息中处于 in_progress 的全部待办：多待办并行 → 合并进同一个节点 */
+    let openRunning: TodoItem[] = [];
+    let pendingClose = false;
     if (!noTodoFold && message.todoSnapshot !== undefined) {
       const snapshot = message.todoSnapshot;
-      const active = inProgress(snapshot);
-      const currentTodoId: string | null = todo ? todo.todoId : null;
+      const running = inProgressItems(snapshot);
       // 本次快照中从非 completed 变为 completed 的待办
       const previous = prevSnapshot;
       prevSnapshot = snapshot;
@@ -549,41 +646,41 @@ function buildBlockItems(
           })
         : [];
       if (todo) {
-        const latest = snapshot.find((item) => item.id === currentTodoId);
-        if (latest) {
-          todo.title = latest.text;
-          todo.status = latest.status;
-        } else if (!active && todo.status === 'in_progress') {
-          // 已从清单移除且没有新的进行中待办：视为完成
-          todo.status = 'completed';
+        if (running.length > 0) {
+          // 多待办合并节点：标题用 & 连接当前全部进行中项，节点保持打开
+          for (const item of running) todoTrackedIds.add(item.id);
+          todo.title = running.map((item) => item.text).join('&');
+          todo.status = 'in_progress';
+        } else {
+          // 全部 in_progress 已结束：blocked 优先于 completed，等卡片/工具入容器后再收口
+          const tracked = snapshot.filter((item) => todoTrackedIds.has(item.id));
+          todo.status = tracked.some((item) => item.status === 'blocked')
+            ? 'blocked'
+            : 'completed';
+          // 多项待办同时完成：折叠行标题显示 todo1&todo2
+          if (completedNow.length > 1) {
+            todo.title = completedNow.map((item) => item.text).join('&');
+          }
+          pendingClose = true;
         }
-        // 多项待办同时完成：折叠行标题显示 todo1&todo2
-        if (completedNow.length > 1 && completedNow.some((item) => item.id === currentTodoId)) {
-          todo.title = completedNow.map((item) => item.text).join('&');
-        }
-      }
-      if (active && active.id !== currentTodoId) {
-        if (todo && todo.status === 'in_progress') todo.status = 'completed';
-        closeTodo();
-        todo = {
-          key: `todo:${active.id}`,
-          todoId: active.id,
-          title: active.text,
-          status: active.status,
-          blocks: [],
-        };
-      } else if (!active && todo && (todo.status === 'completed' || todo.status === 'blocked')) {
-        // 当前 todo 已完成/阻塞：等卡片与工具片段入容器后再收口
-        pendingClose = true;
+      } else if (running.length > 0) {
+        openRunning = running;
       }
     }
 
-    // 消息拆分顺序：思考 → 正文 → todo 进度卡 → 工具（与模型单轮产出顺序一致）
+    // ② 消息内顺序：思考 → 正文（位于本消息的 todo 调用之前，此时节点尚未开启）
     if (hasThinkingContent(message)) appendPart(message, 'thinking');
     if (hasVisibleContent(message)) {
       // 正文打断过程段：正文之前的过程归上一段，正文独立成块
       flushRun();
       pushBody(message);
+    }
+
+    // ③ 待办节点从 todo 调用处开启（正文之后）：先收口旧节点/过程段，再压卡片与工具
+    if (openRunning.length > 0) {
+      closeTodo();
+      todo = createTodoStep(openRunning, message, timeMs(message.timestamp));
+      todoTrackedIds = new Set(openRunning.map((item) => item.id));
     }
     // todo 进度卡：所有挡位都显示；有 todo 容器时放进折叠内，否则作为顶层项
     if (message.todoSnapshot && message.todoSnapshot.length > 0) {

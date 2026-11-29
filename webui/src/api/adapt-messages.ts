@@ -131,6 +131,8 @@ export function adaptAgentMessages(raw: unknown[]): TaskMessage[] {
           ...(m.isError ? { isError: true } : {}),
           ...(m.metadata ? { metadata: m.metadata } : {}),
         },
+        // 历史 tool 消息的 timestamp 即结果到达时刻：步骤折叠计时用
+        ...(m.timestamp ? { completedAt: m.timestamp } : {}),
       };
       // 优先就近合并到前一条 assistant；前一条不是 assistant 时挂起，稍后按 toolCallId 回填
       const prev = result[result.length - 1];

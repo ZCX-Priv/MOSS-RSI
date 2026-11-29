@@ -9,6 +9,7 @@ import { CodeBlock } from '../code/CodeBlock';
 import { MathSpan } from '../math/MathSpan';
 import { FilePreviewCard } from '../file/FilePreviewCard';
 import { WebLinkCard } from './WebLinkCard';
+import { isMusicXmlText } from '../music/detect';
 import { useRenderSettings } from './settings';
 import { useStore } from '../../store';
 import { useOpenFilePreview } from '../../hooks/useOpenFilePreview';
@@ -305,6 +306,11 @@ export function renderTokens(tokens: readonly Token[], closed: boolean): ReactNo
         return;
       }
       case 'html_block':
+        // 模型直接输出裸 MusicXML（未包围栏）：交给代码块链路复用识别/预览/源码
+        if (closed && isMusicXmlText(token.content)) {
+          pushNode(<CodeBlock key={key} code={token.content} lang="musicxml" closed />);
+          return;
+        }
         // html:false 防御：原样文本
         pushNode(
           <pre key={key} className="md-html-raw overflow-x-auto font-mono text-xs text-muted-foreground">

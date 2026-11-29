@@ -20,6 +20,8 @@ import {
 } from './fetcher';
 import { decodeImageToObjectUrl } from '../image/decode';
 import { extractArchiveEntryByPath } from '../archive/libarchive';
+import { extractMusicXmlFromMxl } from '../music/mxl';
+import { isMusicXmlText } from '../music/detect';
 import { PreviewErrorBoundary } from '../core/PreviewErrorBoundary';
 import { pathSource, nameOfSource, extOfSource, type PreviewSource } from '../core/source';
 import type { RendererKind } from '../core/types';
@@ -53,6 +55,7 @@ const CertificatePreview = lazy(() => import('../structured/CertificatePreview')
 const ColorProfilePreview = lazy(() => import('../structured/ColorProfilePreview').then((m) => ({ default: m.ColorProfilePreview })));
 const DxfViewer = lazy(() => import('../cad/DxfViewer').then((m) => ({ default: m.DxfViewer })));
 const SwfPreview = lazy(() => import('../flash/SwfPreview').then((m) => ({ default: m.SwfPreview })));
+const MusicXmlViewer = lazy(() => import('../music/MusicXmlViewer').then((m) => ({ default: m.MusicXmlViewer })));
 const FallbackPreview = lazy(() => import('../text/FallbackPreview').then((m) => ({ default: m.FallbackPreview })));
 
 /** 需要拉取二进制缓冲的 kind（二进制类渲染器） */
@@ -235,6 +238,18 @@ export function FilePreviewPane({
             setContent({ ...EMPTY_CONTENT, objectUrl: url });
             return;
           }
+          if (kind === 'music') {
+            if (ext === 'mxl') {
+              if (bufIn === null) throw new Error('missing mxl bytes');
+              const xml = await extractMusicXmlFromMxl(bufIn);
+              setContent({ ...EMPTY_CONTENT, text: xml });
+            } else {
+              const text = directText ?? (bufIn !== null ? decodeBytes(bufIn) : null);
+              if (text === null) throw new Error('missing text content');
+              setContent({ ...EMPTY_CONTENT, text });
+            }
+            return;
+          }
           if (NEEDS_TEXT.has(kind)) {
             const text = directText ?? (bufIn !== null ? decodeBytes(bufIn) : null);
             if (text === null) throw new Error('missing text content');
@@ -285,9 +300,25 @@ export function FilePreviewPane({
           if (!cancelled) setContent({ ...EMPTY_CONTENT, objectUrl: url });
           return;
         }
+        // 乐谱：.mxl 解包；文本 MusicXML 用更高的字符上限（乐谱常超过默认 20 万字符）
+        if (kind === 'music') {
+          if (ext === 'mxl') {
+            const buf = await fetchFileBuffer(filePath);
+            if (cancelled) return;
+            const xml = await extractMusicXmlFromMxl(buf);
+            if (!cancelled) setContent({ ...EMPTY_CONTENT, text: xml });
+          } else {
+            const extracted = await fetchExtractedText(filePath, 2_000_000);
+            if (!cancelled) {
+              setContent({ ...EMPTY_CONTENT, text: extracted.text, truncated: extracted.truncated });
+            }
+          }
+          return;
+        }
         // 文本类：走 /text（有界读取 + 编码检测），避免超大文本整块入内存、非 UTF-8 乱码
         if (NEEDS_TEXT.has(kind)) {
-          const extracted = await fetchExtractedText(filePath);
+          // .xml 可能是 MusicXML：提高上限后再做根元素嗅探
+          const extracted = await fetchExtractedText(filePath, ext === 'xml' ? 2_000_000 : 200_000);
           if (cancelled) return;
           setContent({ ...EMPTY_CONTENT, text: extracted.text, truncated: extracted.truncated });
           return;
@@ -491,12 +522,33 @@ export function FilePreviewPane({
           content.text !== null ? <DxfViewer text={content.text} /> : loading,
           textFallback,
         );
+      case 'music':
+        return guard(
+          content.text !== null ? (
+            <MusicXmlViewer
+              xml={content.text}
+              fileName={name}
+              truncated={content.truncated === true}
+            />
+          ) : (
+            loading
+          ),
+          textFallback,
+        );
       case 'flash':
         return guard(
           content.buffer ? <SwfPreview buffer={content.buffer} fileName={name} /> : loading,
           genericFallback,
         );
-      case 'code':
+      case 'code': {
+        const text = content.text;
+        if (text === null) return loading;
+        // .xml 可能是 MusicXML：未被截断且根元素匹配时切乐谱视图
+        if (ext === 'xml' && !content.truncated && isMusicXmlText(text)) {
+          return guard(<MusicXmlViewer xml={text} fileName={name} />, textFallback);
+        }
+        return guard(withTruncationNotice(<CodeFileViewer text={text} path={name} />), textFallback);
+      }
       case 'text':
         return guard(
           content.text !== null ? withTruncationNotice(<CodeFileViewer text={content.text} path={name} />) : loading,

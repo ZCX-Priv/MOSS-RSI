@@ -10,7 +10,7 @@
 export const MIME_BY_TEXT = 'text/plain; charset=utf-8';
 
 /**
- * 文本类扩展名（与前端 detector.ts 的 CODE_EXTS + MARKDOWN_EXTS + HTML_EXTS + DATA_EXTS 对齐）。
+ * 文本类扩展名（与前端 detector.ts 的 CODE_EXTS + MARKDOWN_EXTS + HTML_EXTS + DATA_EXTS + MUSIC_EXTS 对齐）。
  * 这些扩展名走「文本通道」：/api/filesystem/text 直接解码返回（bounded + 编码检测）。
  * 注意：不含 svg（图片）、opf/fb2（电子书，走专用解析 handler）。
  */
@@ -43,6 +43,8 @@ const TEXT_EXTS: readonly string[] = [
   // 标记 / 样式 / 补丁
   'css', 'scss', 'sass', 'less', 'styl', 'xml', 'xsl', 'xslt', 'dtd', 'plist', 'svgz',
   'http', 'rest', 'diff', 'patch',
+  // 乐谱（MusicXML 文本；.mxl 为 ZIP，走二进制 /raw）
+  'musicxml',
   // LaTeX（前端按公式渲染）
   'tex', 'latex', 'ltx',
   // 字幕 / 歌词
@@ -102,6 +104,9 @@ const BASE_MIME: Record<string, string> = {
   ots: 'application/vnd.oasis.opendocument.spreadsheet-template',
   otp: 'application/vnd.oasis.opendocument.presentation-template',
   rtf: 'application/rtf',
+  // 乐谱
+  musicxml: 'application/vnd.recordare.musicxml+xml',
+  mxl: 'application/vnd.recordare.musicxml',
   // 电子书
   epub: 'application/epub+zip',
   opf: 'application/oebps-package+xml',

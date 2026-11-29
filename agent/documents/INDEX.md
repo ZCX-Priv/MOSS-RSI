@@ -14,5 +14,6 @@
 | skills | 技能发现、加载、创建、修改、市场安装 | `skills/best-practices.md` |
 | context | 上下文压缩、历史检索、上下文压力处理 | `context/best-practices.md` |
 | safety | 权限模式、风险分级、危险命令、保护路径 | `safety/best-practices.md` |
+| musicxml | 生成、预览与播放 MusicXML 乐谱 | `musicxml/best-practices.md` |
 
 检索方式：优先 `documents(action="list")` 看主题，`documents(action="search", query="...")` 找关键词，`documents(action="read", path="browser/best-practices.md")` 读全文。

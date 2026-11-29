@@ -46,8 +46,8 @@ function normalizeDescribe(value: unknown): string | undefined {
 }
 
 /**
- * 清单摘要：每次变更后回传完整清单与当前/下一个待办。
- * 目的：让模型始终看见自己的进度，强化「一次只推进一项」。
+ * 清单摘要：每次变更后回传完整清单与当前（可多项）/下一个待办。
+ * 目的：让模型始终看见自己的进度，支持多项并行推进。
  */
 function formatTodoSummary(items: TodoItem[]): string {
   const mark: Record<TodoStatus, string> = {
@@ -57,11 +57,13 @@ function formatTodoSummary(items: TodoItem[]): string {
     blocked: '[!]',
   };
   const lines = items.map((it) => `${mark[it.status]} #${it.id} ${it.text}`);
-  const current = items.find((it) => it.status === 'in_progress');
+  const running = items.filter((it) => it.status === 'in_progress');
   const next = items.find((it) => it.status === 'pending');
   return [
     ...lines,
-    current ? `当前进行中：#${current.id} ${current.text}` : '当前没有 in_progress 项',
+    running.length > 0
+      ? `当前进行中：${running.map((it) => `#${it.id} ${it.text}`).join('、')}`
+      : '当前没有 in_progress 项',
     next ? `下一个待办：#${next.id} ${next.text}` : '',
   ]
     .filter(Boolean)

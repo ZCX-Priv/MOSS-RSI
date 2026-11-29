@@ -9,8 +9,9 @@ import {
   type ChatListItem,
   type CompactRound,
   type ProcessRun,
+  type TodoStep,
 } from './task-steps';
-import type { TaskMessage, ToolCall } from '../types/api';
+import type { TaskMessage, TodoItem, ToolCall } from '../types/api';
 
 function user(id: string): TaskMessage {
   return { id, role: 'user', content: `q-${id}`, timestamp: '2026-01-01T00:00:00.000Z' };
@@ -30,10 +31,26 @@ function tool(id: string): ToolCall {
   return { id, name: 'read', arguments: '{}', status: 'done' };
 }
 
+function todoCall(id: string): ToolCall {
+  return { id, name: 'todo', arguments: '{}', status: 'done' };
+}
+
+function todoItem(id: string, status: TodoItem['status'], text = `任务${id}`): TodoItem {
+  return { id, text, status, priority: 'medium', createdAt: '', updatedAt: '' };
+}
+
+const okResult = { content: [{ type: 'text' as const, text: 'ok' }] };
+
 function runs(items: ChatListItem[]): ProcessRun[] {
   return items
     .filter((item): item is Extract<ChatListItem, { kind: 'run' }> => item.kind === 'run')
     .map((item) => item.run);
+}
+
+function todoSteps(items: ChatListItem[]): TodoStep[] {
+  return items
+    .filter((item): item is Extract<ChatListItem, { kind: 'todo' }> => item.kind === 'todo')
+    .map((item) => item.todo);
 }
 
 function rounds(items: ChatListItem[]): CompactRound[] {
@@ -216,5 +233,147 @@ describe('折叠行稳定身份', () => {
     // 再次重建：拆分后的两个身份保持稳定
     const rebuilt = runs(buildChatItems([user('u1'), after], 'standard', { foldKeys }));
     expect(rebuilt.map((run) => run.key)).toEqual(keys);
+  });
+});
+
+describe('待办节点位置与多待办合并', () => {
+  it('同一消息内 todo 节点开在正文之后（思考/正文不被卷进节点）', () => {
+    const items = buildChatItems([
+      user('u1'),
+      assistant('a1', {
+        thinking: '先想一想',
+        content: '先写正文',
+        toolCalls: [todoCall('t-todo')],
+        todoSnapshot: [todoItem('1', 'in_progress')],
+      }),
+    ]);
+    const runIndex = items.findIndex((item) => item.kind === 'run');
+    const bodyIndex = items.findIndex((item) => item.kind === 'body');
+    const todoIndex = items.findIndex((item) => item.kind === 'todo');
+    expect(runIndex).toBeGreaterThan(-1);
+    expect(bodyIndex).toBeGreaterThan(runIndex);
+    expect(todoIndex).toBeGreaterThan(bodyIndex);
+
+    const nodes = todoSteps(items);
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0].blocks.map((block) => block.kind)).toEqual(['todoCard']);
+  });
+
+  it('todo 开启后的后续正文/工具仍收在节点内', () => {
+    const items = buildChatItems([
+      user('u1'),
+      assistant('a1', {
+        content: '前言',
+        toolCalls: [todoCall('t-todo')],
+        todoSnapshot: [todoItem('1', 'in_progress')],
+      }),
+      assistant('a2', {
+        content: '执行中',
+        toolCalls: [tool('t-read')],
+        toolResults: [{ toolCallId: 't-read', result: okResult }],
+      }),
+    ]);
+    const nodes = todoSteps(items);
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0].blocks.map((block) => block.kind)).toEqual(['todoCard', 'body', 'run']);
+  });
+
+  it('多个 in_progress 合并为一个节点（标题 & 连接），全部结束后才收口', () => {
+    const foldKeys = createFoldKeyStore();
+    const m1 = assistant('a1', {
+      toolCalls: [todoCall('t-todo-1')],
+      todoSnapshot: [todoItem('1', 'in_progress'), todoItem('2', 'in_progress')],
+    });
+    const first = buildChatItems([user('u1'), m1], 'standard', { foldKeys });
+    let nodes = todoSteps(first);
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0].title).toBe('任务1&任务2');
+    expect(nodes[0].status).toBe('in_progress');
+
+    // 1 完成、2 仍在进行：同一节点继续，标题只保留进行中项
+    const m2 = assistant('a2', {
+      content: '继续',
+      toolCalls: [todoCall('t-todo-2')],
+      todoSnapshot: [todoItem('1', 'completed'), todoItem('2', 'in_progress')],
+    });
+    const second = buildChatItems([user('u1'), m1, m2], 'standard', { foldKeys });
+    nodes = todoSteps(second);
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0].key).toBe(todoSteps(first)[0].key);
+    expect(nodes[0].title).toBe('任务2');
+    expect(nodes[0].status).toBe('in_progress');
+
+    // 全部结束：节点收口为 completed
+    const m3 = assistant('a3', {
+      content: '完成',
+      toolCalls: [todoCall('t-todo-3')],
+      todoSnapshot: [todoItem('1', 'completed'), todoItem('2', 'completed')],
+    });
+    const third = buildChatItems([user('u1'), m1, m2, m3], 'standard', { foldKeys });
+    nodes = todoSteps(third);
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0].status).toBe('completed');
+  });
+});
+
+describe('折叠行计时字段（整步墙钟）', () => {
+  const T0 = '2026-01-01T00:00:00.000Z';
+  const T1 = '2026-01-01T00:00:10.000Z';
+  const T2 = '2026-01-01T00:00:12.000Z';
+
+  function timedMessages(): TaskMessage[] {
+    return [
+      user('u1'),
+      assistant('a1', {
+        timestamp: T0,
+        thinking: '先想想',
+        thinkingStartedAt: T0,
+        thinkingMs: 3000,
+        content: '前言',
+        toolCalls: [todoCall('t-todo')],
+        todoSnapshot: [todoItem('1', 'in_progress')],
+      }),
+      assistant('a2', {
+        timestamp: T1,
+        content: '完成',
+        toolCalls: [tool('t-read'), todoCall('t-todo-2')],
+        toolResults: [{ toolCallId: 't-read', result: okResult, completedAt: T2 }],
+        todoSnapshot: [todoItem('1', 'completed')],
+      }),
+    ];
+  }
+
+  it('待办节点：开节点消息时间 → 关闭前最后活动时刻', () => {
+    const nodes = todoSteps(buildChatItems(timedMessages()));
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0].startedAtMs).toBe(Date.parse(T0));
+    expect(nodes[0].endedAtMs).toBe(Date.parse(T2));
+  });
+
+  it('过程段：首片段消息时间 → 思考/工具完成时刻', () => {
+    const items = buildChatItems(timedMessages());
+    const node = todoSteps(items)[0];
+    const innerRun = node.blocks.find(
+      (block): block is Extract<typeof block, { kind: 'run' }> => block.kind === 'run',
+    );
+    expect(innerRun?.run.startedAtMs).toBe(Date.parse(T1));
+    expect(innerRun?.run.endedAtMs).toBe(Date.parse(T2));
+
+    const topRun = runs(items)[0];
+    expect(topRun?.startedAtMs).toBe(Date.parse(T0));
+    expect(topRun?.endedAtMs).toBe(Date.parse(T0) + 3000);
+  });
+
+  it('简洁挡一轮：首条消息时间 → 最后活动时刻；消息块排在 todo 卡片之前', () => {
+    const roundsItems = rounds(buildChatItems(timedMessages(), 'compact'));
+    expect(roundsItems).toHaveLength(1);
+    expect(roundsItems[0].startedAtMs).toBe(Date.parse(T0));
+    expect(roundsItems[0].endedAtMs).toBe(Date.parse(T2));
+
+    const kinds = roundsItems[0].blocks.map((block) => block.kind);
+    const firstMessage = kinds.indexOf('message');
+    const firstCard = kinds.indexOf('todoCard');
+    expect(firstMessage).toBeGreaterThan(-1);
+    expect(firstCard).toBeGreaterThan(firstMessage);
   });
 });

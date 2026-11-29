@@ -96,7 +96,9 @@ export class StaticAssets {
       fileName === 'sw.js' ||
       fileName === 'registerSW.js' ||
       fileName === 'manifest.webmanifest' ||
-      fileName === 'voice-capture-worklet.js';
+      fileName === 'voice-capture-worklet.js' ||
+      // 必须与 spessasynth_lib 版本严格一致：升级依赖后不能继续用旧缓存
+      fileName === 'spessasynth_processor.min.js';
     const resp = {
       status: 200,
       headers: {

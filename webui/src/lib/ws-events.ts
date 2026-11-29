@@ -634,7 +634,12 @@ export function applyWsMessage(msg: WSMessage, opts?: { silent?: boolean }): voi
         // 结果按 toolCallId 去重覆盖：重复投递/重连重放时不会出现重复结果条目
         const prevResults = target.toolResults ?? [];
         const resultMap = new Map(prevResults.map((tr) => [tr.toolCallId, tr]));
-        resultMap.set(event.toolCallId, { toolCallId: event.toolCallId, result: event.result });
+        resultMap.set(event.toolCallId, {
+          toolCallId: event.toolCallId,
+          result: event.result,
+          // 步骤折叠计时：结果到达即该工具的完成时刻
+          completedAt: new Date().toISOString(),
+        });
         const updatedToolResults = Array.from(resultMap.values());
         s.updateMessage(sessionId, target.id, {
           toolCalls: updatedToolCalls,

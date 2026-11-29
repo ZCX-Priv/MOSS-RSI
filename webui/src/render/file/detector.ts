@@ -127,6 +127,9 @@ const SQLITE_EXTS = ['sqlite', 'sqlite3', 'db', 'db3'] as const;
 /** SWF（Flash，仅结构解析，不播放） */
 const FLASH_EXTS = ['swf'] as const;
 
+/** 乐谱（MusicXML 文本 / 压缩 MusicXML；普通 .xml 由预览层按根元素嗅探） */
+const MUSIC_EXTS = ['musicxml', 'mxl'] as const;
+
 // ── 扩展名 → kind 映射表 ────────────────────────────────────────────────────
 
 /**
@@ -163,6 +166,7 @@ export const KIND_EXTENSIONS: Record<RendererKind, readonly string[]> = {
   cad: CAD_EXTS,
   sqlite: SQLITE_EXTS,
   flash: FLASH_EXTS,
+  music: MUSIC_EXTS,
   // 当前无扩展名映射到 text（txt/log 归入 code）；unknown 为未识别，二者不参与白名单校验
   text: [],
   unknown: [],

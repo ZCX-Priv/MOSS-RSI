@@ -10,21 +10,29 @@
 // - 简洁：每轮一行摘要，只有「真正的最终正文」显示在摘要行下方；
 // - 详细：todo 行静态、过程不折叠；思考行仍默认收起；
 // - 原始内容：无 todo 行（todo 以原始工具卡展示），过程不折叠。
+//
+// 计时：仅步骤层级行（待办节点 / 一轮回复 / 无待办时的顶层过程行）显示整步墙钟总时长；
+// 待办节点内部的过程行不再显示每次调用时长。所有计时紧跟标题内联展示（不再贴最右）。
+// 过程段摘要动态化：思考中 →「思考中 · 思考时长」；纯思考结束 →「已完成思考 · 思考时长」；
+// 一旦聚合内含工具 → 直接显示工具操作汇总。简洁/标准挡不显示思考预览。
+// 自动开合：思考流式时展开过程行（内部思考正文同步展开）；思考结束/调工具时收起。
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { ReactNode } from 'react';
 import { ChevronRight, Circle, CircleCheck, CircleX, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { usePersistentState } from '../../lib/ui-state';
-import type {
-  CompactRound,
-  ProcessRun,
-  StepOpStats,
-  StepStatus,
-  TodoStep,
+import {
+  hasStats,
+  type CompactRound,
+  type ProcessRun,
+  type StepOpStats,
+  type StepStatus,
+  type TodoStep,
 } from '../../lib/task-steps';
+import { formatThinkingSeconds } from '../../lib/thinking-preview';
 import type { StepDisplayLevel } from '../../store';
 import type { TaskMessage } from '../../types/api';
 import { TodoProgressCard } from './TodoProgressCard';
@@ -53,6 +61,99 @@ export function buildStepSummary(t: TFunction, stats: StepOpStats, hasThinking: 
   if (stats.other > 0) parts.push(t('task.stepOps.other', { count: stats.other }));
   if (parts.length > 0) return parts.join(t('task.stepOps.separator'));
   return hasThinking ? t('task.step.thinking') : t('task.step.process');
+}
+
+/** 折叠行实时计时：running 时每秒刷新一次当前时刻 */
+function useStepNow(running: boolean): number {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!running) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [running]);
+  return nowMs;
+}
+
+/** 整步墙钟耗时（毫秒）：运行中用当前时刻，结束后用冻结终止时刻；缺数据返回 null */
+function stepElapsedMs(
+  startedAtMs: number | undefined,
+  endedAtMs: number | undefined,
+  running: boolean,
+  nowMs: number,
+): number | null {
+  if (startedAtMs === undefined) return null;
+  const end = running ? nowMs : endedAtMs;
+  if (end === undefined) return null;
+  return Math.max(0, end - startedAtMs);
+}
+
+/** 内联耗时（`· 12s`）：紧跟标题展示，不贴行尾；无数据时不渲染 */
+function InlineElapsed({ ms, className }: { ms: number | null; className?: string }) {
+  const { t } = useTranslation();
+  if (ms === null) return null;
+  return (
+    <span className={cn('flex shrink-0 items-center gap-1', className)}>
+      <span className="shrink-0">·</span>
+      <span className="shrink-0 tabular-nums">
+        {t('task.thinkingElapsed', { sec: formatThinkingSeconds(ms) })}
+      </span>
+    </span>
+  );
+}
+
+/** 步骤层级行的整步总时长（`· 12s`） */
+function StepElapsed({
+  startedAtMs,
+  endedAtMs,
+  running,
+  nowMs,
+  className,
+}: {
+  startedAtMs?: number;
+  endedAtMs?: number;
+  running: boolean;
+  nowMs: number;
+  className?: string;
+}) {
+  return (
+    <InlineElapsed
+      ms={stepElapsedMs(startedAtMs, endedAtMs, running, nowMs)}
+      className={className}
+    />
+  );
+}
+
+/** 聚合内是否存在正在流式输出的思考 */
+function isThinkingStreaming(messages: readonly TaskMessage[]): boolean {
+  return messages.some(
+    (message) => (message.thinking ?? '').trim().length > 0 && message.thinkingStreaming === true,
+  );
+}
+
+/** 单条消息的思考专属时长（毫秒）：优先后端 thinkingMs，其次本地起止时刻 */
+function thinkingMessageMs(message: TaskMessage, nowMs: number): number | null {
+  if (message.thinkingMs != null) return Math.max(0, message.thinkingMs);
+  if (!message.thinkingStartedAt) return null;
+  const started = Date.parse(message.thinkingStartedAt);
+  if (!Number.isFinite(started)) return null;
+  if (message.thinkingStreaming) return Math.max(0, nowMs - started);
+  if (message.thinkingEndedAt) {
+    const ended = Date.parse(message.thinkingEndedAt);
+    if (Number.isFinite(ended)) return Math.max(0, ended - started);
+  }
+  return null;
+}
+
+/** 聚合内所有思考片段的专属时长之和（流式片段用实时值） */
+function thinkingDurationMs(messages: readonly TaskMessage[], nowMs: number): number | null {
+  let total: number | null = null;
+  for (const message of messages) {
+    if (!(message.thinking ?? '').trim()) continue;
+    const ms = thinkingMessageMs(message, nowMs);
+    if (ms !== null) total = (total ?? 0) + ms;
+  }
+  return total;
 }
 
 function StatusIcon({ status }: { status: StepStatus }) {
@@ -129,11 +230,15 @@ export function TodoFoldRow({
   }, [terminal, setOpen, manualTouched]);
 
   const expanded = foldable ? open : true;
+  // 不用 flex-1：计时紧跟标题（`标题 · 12s`），不再被推到最右
   const titleClassName = cn(
-    'min-w-0 flex-1 break-words text-xs font-semibold',
+    'min-w-0 break-words text-xs font-semibold',
     terminal ? 'text-foreground/70' : 'text-foreground',
     todo.status === 'blocked' && 'line-through',
   );
+  // 墙钟计时：进行中实时递增，完成后冻结
+  const running = todo.status === 'in_progress';
+  const nowMs = useStepNow(running);
 
   return (
     <div className={cn('flex min-w-0 flex-col', className)}>
@@ -153,11 +258,25 @@ export function TodoFoldRow({
           />
           <StatusIcon status={todo.status} />
           <span className={titleClassName}>{todo.title}</span>
+          <StepElapsed
+            startedAtMs={todo.startedAtMs}
+            endedAtMs={todo.endedAtMs}
+            running={running}
+            nowMs={nowMs}
+            className="text-[11px] text-muted-foreground/80"
+          />
         </button>
       ) : (
         <div className="flex w-full min-w-0 items-center gap-1.5 py-1">
           <StatusIcon status={todo.status} />
           <span className={titleClassName}>{todo.title}</span>
+          <StepElapsed
+            startedAtMs={todo.startedAtMs}
+            endedAtMs={todo.endedAtMs}
+            running={running}
+            nowMs={nowMs}
+            className="text-[11px] text-muted-foreground/80"
+          />
         </div>
       )}
 
@@ -185,6 +304,8 @@ export function TodoFoldRow({
                 sessionId={sessionId}
                 level={level}
                 foldable={foldable}
+                // 待办节点内部不显示整步总计时（总时长由外层待办节点承担）
+                showTotalTimer={false}
                 renderChild={renderChild}
               />
             );
@@ -201,22 +322,55 @@ export interface ProcessFoldRowProps {
   level: StepDisplayLevel;
   /** false = 详细 / 原始内容：不折叠，直接逐条渲染 */
   foldable: boolean;
+  /** 是否显示步骤级整步总时长（待办节点内部传 false，只展示思考专属时长） */
+  showTotalTimer?: boolean;
   renderChild: (message: TaskMessage, mode: StepRenderMode) => ReactNode;
   className?: string;
 }
 
-/** 连续过程段：工具栏式摘要行（左箭头 + 图标 + 灰色统计），点开后逐条显示思考/工具 */
+/**
+ * 连续过程段：工具栏式摘要行（左箭头 + 图标 + 灰色统计 + 内联计时）。
+ * 思考流式时摘要为「思考中 · 思考时长」；纯思考结束为「已完成思考 · 思考时长」；
+ * 含工具时直接显示工具操作汇总 + 步骤总时长（仅步骤层级行）。
+ * 自动开合：思考流式时展开；思考结束/开始调工具时收起；下一次思考再展开。
+ */
 export function ProcessFoldRow({
   run,
   sessionId,
   level,
   foldable,
+  showTotalTimer = true,
   renderChild,
   className,
 }: ProcessFoldRowProps) {
   const { t } = useTranslation();
   const [open, setOpen] = usePersistentState(`${sessionId}:${run.key}:${level}`, false);
   const summary = buildStepSummary(t, run.stats, run.hasThinking);
+  const hasToolStats = hasStats(run.stats);
+  const thinkingMessages = run.parts
+    .filter((part) => part.part === 'thinking')
+    .map((part) => part.message);
+  const thinkingStreaming = isThinkingStreaming(thinkingMessages);
+  const nowMs = useStepNow(run.running || thinkingStreaming);
+  const thinkMs = thinkingDurationMs(thinkingMessages, nowMs);
+  // 纯思考行展示思考专属时长；含工具行展示步骤总时长（且仅步骤层级行展示）
+  const showThinkingDuration = !hasToolStats && run.hasThinking;
+  const label = thinkingStreaming
+    ? t('task.thinkingStreaming')
+    : hasToolStats
+      ? summary
+      : run.hasThinking
+        ? t('task.thinkingDone')
+        : summary;
+
+  // 自动开合：思考流式时展开；思考结束/开始调工具（true→false）时收起。
+  // ref 记上一次状态：历史已完成行挂载时保持用户持久化的展开状态。
+  const prevThinkingStreamingRef = useRef(thinkingStreaming);
+  useEffect(() => {
+    if (thinkingStreaming) setOpen(true);
+    else if (prevThinkingStreamingRef.current) setOpen(false);
+    prevThinkingStreamingRef.current = thinkingStreaming;
+  }, [thinkingStreaming, setOpen]);
 
   // 逐条渲染片段：只在需要显示时构造 React 元素（收起态不为隐藏内容做无效工作）
   const renderParts = (): ReactNode =>
@@ -250,8 +404,20 @@ export function ProcessFoldRow({
         ) : (
           <CircleCheck className="size-3.5 shrink-0 text-muted-foreground/70" />
         )}
-        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={summary}>
-          {summary}
+        <span className="flex min-w-0 flex-1 items-center gap-1 text-xs text-muted-foreground">
+          <span className="min-w-0 shrink truncate" title={label}>
+            {label}
+          </span>
+          {thinkingStreaming || showThinkingDuration ? (
+            <InlineElapsed ms={thinkMs} />
+          ) : showTotalTimer ? (
+            <StepElapsed
+              startedAtMs={run.startedAtMs}
+              endedAtMs={run.endedAtMs}
+              running={run.running}
+              nowMs={nowMs}
+            />
+          ) : null}
         </span>
       </button>
       {open && <div className="ml-5 flex flex-col gap-1">{renderParts()}</div>}
@@ -283,6 +449,19 @@ export function RoundFoldNode({
   const { t } = useTranslation();
   const [open, setOpen] = usePersistentState(`${sessionId}:${round.key}:${level}`, false);
   const summary = buildStepSummary(t, round.stats, round.hasThinking);
+  const hasToolStats = hasStats(round.stats);
+  const thinkingStreaming = isThinkingStreaming(round.messages);
+  const nowMs = useStepNow(round.running || thinkingStreaming);
+  const thinkMs = thinkingDurationMs(round.messages, nowMs);
+  // 纯思考行展示思考专属时长；含工具行展示本轮总时长
+  const showThinkingDuration = !hasToolStats && round.hasThinking;
+  const label = thinkingStreaming
+    ? t('task.thinkingStreaming')
+    : hasToolStats
+      ? summary
+      : round.hasThinking
+        ? t('task.thinkingDone')
+        : summary;
   const finalBody = round.finalBodyId
     ? round.messages.find((message) => message.id === round.finalBodyId)
     : undefined;
@@ -308,8 +487,20 @@ export function RoundFoldNode({
           ) : (
             <CircleCheck className="size-3.5 shrink-0 text-muted-foreground/70" />
           )}
-          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={summary}>
-            {summary}
+          <span className="flex min-w-0 flex-1 items-center gap-1 text-xs text-muted-foreground">
+            <span className="min-w-0 shrink truncate" title={label}>
+              {label}
+            </span>
+            {thinkingStreaming || showThinkingDuration ? (
+              <InlineElapsed ms={thinkMs} />
+            ) : (
+              <StepElapsed
+                startedAtMs={round.startedAtMs}
+                endedAtMs={round.endedAtMs}
+                running={round.running}
+                nowMs={nowMs}
+              />
+            )}
           </span>
         </button>
       )}

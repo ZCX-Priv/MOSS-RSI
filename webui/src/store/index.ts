@@ -162,7 +162,14 @@ function mergeServerMessage(local: TaskMessage, server: TaskMessage): TaskMessag
   const resultMap = new Map<string, NonNullable<TaskMessage['toolResults']>[number]>();
   for (const entry of local.toolResults ?? []) resultMap.set(entry.toolCallId, entry);
   // 服务端结果优先（可能是轻量投影；展开时由 useLazyToolResult 补全正文）
-  for (const entry of server.toolResults ?? []) resultMap.set(entry.toolCallId, entry);
+  // 服务端缺少 completedAt（旧投影）时保留本地打点，避免步骤计时丢失结束时刻
+  for (const entry of server.toolResults ?? []) {
+    const prev = resultMap.get(entry.toolCallId);
+    resultMap.set(entry.toolCallId, {
+      ...entry,
+      ...(entry.completedAt || !prev?.completedAt ? {} : { completedAt: prev.completedAt }),
+    });
+  }
   const mergedResults = resultMap.size > 0 ? [...resultMap.values()] : undefined;
   const hasResult = (id: string): boolean => resultMap.has(id);
 

@@ -54,6 +54,7 @@ function iconOf(kind: RendererKind) {
     case 'video':
       return Video;
     case 'audio':
+    case 'music':
       return Music;
     case 'html':
     case 'code':
@@ -122,6 +123,7 @@ const KIND_LABEL: Record<RendererKind, string> = {
   cad: 'DXF',
   sqlite: 'DB',
   flash: 'SWF',
+  music: 'SCORE',
   text: 'TXT',
   unknown: 'FILE',
 };
