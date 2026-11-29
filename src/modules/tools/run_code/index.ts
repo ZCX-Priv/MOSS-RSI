@@ -1,5 +1,5 @@
 // tools/run_code/index.ts
-// 代码模式（PTC + Intelligent UI）唯一入口工具。
+// PTC（工具调用程序 + Intelligent UI）唯一入口工具。
 //
 // wire 始终为混合模式：原生工具 + run_code；提示词主推并行/多步任务使用 PTC。
 //
@@ -73,24 +73,24 @@ export default {
     const p = (params ?? {}) as RunCodeParams;
     const config = ctx.services.tryResolve<ConfigService>(ServiceNames.CONFIG_SERVICE);
     if (!config) return err('run_code 不可用：配置服务未注册');
-    const codeMode = config.getAppConfig().agent.codeMode;
-    if (!codeMode.enabled) {
-      return err('代码模式未启用（config.agent.codeMode.enabled=false）。请在设置 → 工具 → 代码模式中开启。');
+    const ptc = config.getAppConfig().agent.ptc;
+    if (!ptc.enabled) {
+      return err('PTC 未启用（config.agent.ptc.enabled=false）。请在设置 → 工具 → PTC 中开启。');
     }
-    const fullAccess = codeMode.fullAccess === true;
-    const maxNestedDepth = codeMode.maxNestedDepth ?? 2;
-    const maxConcurrentPrograms = codeMode.maxConcurrentPrograms ?? 4;
+    const fullAccess = ptc.fullAccess === true;
+    const maxNestedDepth = ptc.maxNestedDepth ?? 2;
+    const maxConcurrentPrograms = ptc.maxConcurrentPrograms ?? 4;
 
     const code = typeof p.code === 'string' ? p.code : '';
     const pageParsed = normalizePage(p.page);
     if (pageParsed.error) return err(pageParsed.error);
     const page = pageParsed.page;
     if (!page && code.trim() === '') return err('参数 code 与 page 至少提供一个');
-    if (code.length > codeMode.maxCodeChars) {
-      return err(`程序源码长度 ${code.length} 超过上限 ${codeMode.maxCodeChars}（config.agent.codeMode.maxCodeChars）`);
+    if (code.length > ptc.maxCodeChars) {
+      return err(`程序源码长度 ${code.length} 超过上限 ${ptc.maxCodeChars}（config.agent.ptc.maxCodeChars）`);
     }
-    if (page && !codeMode.uiEnabled) {
-      return err('内嵌页面已关闭（config.agent.codeMode.uiEnabled=false）。请在设置 → 工具 → 启用智能界面中开启。');
+    if (page && !ptc.uiEnabled) {
+      return err('内嵌页面已关闭（config.agent.ptc.uiEnabled=false）。请在设置 → 工具 → 启用智能界面中开启。');
     }
 
     // ---- 嵌套深度：顶层算第 1 层；0 = 不限制 ----
@@ -98,7 +98,7 @@ export default {
     if (exceedsNestedDepth(codeDepth, maxNestedDepth)) {
       return err(
         `PTC 嵌套深度超限（当前第 ${codeDepth} 层，上限 ${maxNestedDepth} 层）。` +
-          '请减少嵌套，或在 设置 → 工具 → 代码模式 中调整「最大嵌套层数」（0 = 不限制）。',
+          '请减少嵌套，或在 设置 → 工具 → PTC 中调整「最大嵌套层数」（0 = 不限制）。',
       );
     }
     const description =
@@ -115,8 +115,8 @@ export default {
       );
     }
     const usesUi = referencesNamespace(code, 'ui');
-    if (usesUi && !codeMode.uiEnabled) {
-      return err('程序引用了 ui 命名空间，但智能界面已关闭（config.agent.codeMode.uiEnabled=false）。');
+    if (usesUi && !ptc.uiEnabled) {
+      return err('程序引用了 ui 命名空间，但智能界面已关闭（config.agent.ptc.uiEnabled=false）。');
     }
 
     // ---- tsx 页面：服务端编译 ----
@@ -126,12 +126,12 @@ export default {
       const compiled = await compileTsxPage(page.source);
       if (!compiled.ok) return err(`TSX 编译失败：${compiled.error}。请修复 TSX 源码后重新调用 run_code。`);
       pageScript = compiled.js;
-      if (!codeMode.allowCdn) {
+      if (!ptc.allowCdn) {
         const externals = findExternalPageImports(pageScript);
         if (externals.length > 0) {
           return err(
             `CDN 资源已禁用：page.mode="tsx" 不能 import ${externals.join('、')}。` +
-              '请在设置 → 工具 → 代码模式中开启“允许 CDN 资源”，或改用内置 React 实现。',
+              '请在设置 → 工具 → PTC 中开启“允许 CDN 资源”，或改用内置 React 实现。',
           );
         }
       }
@@ -209,7 +209,7 @@ export default {
 
     // ---- 执行预算 ----
     const requested =
-      typeof p.timeoutMs === 'number' && Number.isFinite(p.timeoutMs) ? p.timeoutMs : codeMode.timeoutMs;
+      typeof p.timeoutMs === 'number' && Number.isFinite(p.timeoutMs) ? p.timeoutMs : ptc.timeoutMs;
     const timeoutMs = Math.max(1_000, Math.min(600_000, Math.round(requested)));
 
     const hostResult = await runCodeProgram({
@@ -218,11 +218,11 @@ export default {
       cwd: ctx.cwd,
       limits: {
         timeoutMs,
-        maxCodeChars: codeMode.maxCodeChars,
-        maxParallelSubCalls: codeMode.maxParallelSubCalls,
+        maxCodeChars: ptc.maxCodeChars,
+        maxParallelSubCalls: ptc.maxParallelSubCalls,
         maxConcurrentPrograms,
       },
-      uiEnabled: codeMode.uiEnabled,
+      uiEnabled: ptc.uiEnabled,
       fullAccess,
       signal: ctx.signal,
       invokeTool: invokeWithDepth,
@@ -244,7 +244,7 @@ export default {
     // ---- 智能界面 Embed：TSX 服务端编译（HTML 直接渲染） ----
     let uiEmbedScripts: Record<string, string> | undefined;
     if (uiSpec) {
-      const embeds = await compileUiEmbeds(uiSpec, codeMode.allowCdn);
+      const embeds = await compileUiEmbeds(uiSpec, ptc.allowCdn);
       if (!embeds.ok) return err(embeds.error);
       uiEmbedScripts = embeds.scripts;
     }
@@ -574,7 +574,7 @@ function formatResultText(input: FormatInput): string {
       parts.push('程序被用户/父 run 中止。');
     }
     if (e?.kind === 'capacity') {
-      parts.push('当前并发程序已满；可稍后重试，或在 设置 → 工具 → 代码模式 中调大「最大并发程序」（0 = 不限制）。');
+      parts.push('当前并发程序已满；可稍后重试，或在 设置 → 工具 → PTC 中调大「最大并发程序」（0 = 不限制）。');
     }
     if (e?.kind === 'syntax') {
       parts.push('这是代码结构/语法问题：按上面的行号只修改对应语句，不要在未定位前整段重写。');

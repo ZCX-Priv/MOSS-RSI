@@ -63,7 +63,13 @@ export function defaultAppConfig(): AppConfig {
       maxSubagentDepth: 2,
       llmStreamIdleTimeoutMs: 900_000,
       workingDirectory: '',
-      codeMode: {
+      cacheWarmup: {
+        enabled: true,
+        timeoutMs: 8000,
+        warmedTtlMs: 1_800_000,
+        settleMs: 300,
+      },
+      ptc: {
         enabled: true,
         uiEnabled: true,
         allowCdn: true,
@@ -95,6 +101,7 @@ export function defaultAppConfig(): AppConfig {
       imageOptimization: { ...DEFAULT_CONTEXT_CONFIG.imageOptimization },
       thinking: { ...DEFAULT_CONTEXT_CONFIG.thinking },
       pressureReminder: { ...DEFAULT_CONTEXT_CONFIG.pressureReminder },
+      location: { ...DEFAULT_CONTEXT_CONFIG.location },
       maxRequestBytes: DEFAULT_CONTEXT_CONFIG.maxRequestBytes,
     },
     safety: {
@@ -359,6 +366,9 @@ class ConfigServiceImpl implements ConfigService {
     const record = raw as Record<string, unknown>;
     migrateLegacyLogLevel(record);
     migrateLegacyShellNaming(record);
+    if (migrateLegacyPtcKey(record)) {
+      this.fs.writeText(path, JSON.stringify(record, null, 2));
+    }
     // 缺失字段用默认值补齐（等价于 zod 各层 .default/.prefault 的常规路径）
     return deepMerge(defaultAppConfig(), record) as AppConfig;
   }
@@ -399,6 +409,9 @@ class ConfigServiceImpl implements ConfigService {
     }
     migrateLegacyLogLevel(raw as Record<string, unknown>);
     migrateLegacyShellNaming(raw as Record<string, unknown>);
+    if (migrateLegacyPtcKey(raw as Record<string, unknown>)) {
+      this.fs.writeText(path, JSON.stringify(raw, null, 2));
+    }
     const { appConfigSchema } = await import('./config-schema');
     const result = appConfigSchema.safeParse(raw);
     if (!result.success) {
@@ -627,6 +640,20 @@ function migrateLegacyShellNaming(raw: Record<string, unknown> | null): void {
       }
     }
   }
+}
+
+/**
+ * 旧 agent.codeMode → agent.ptc 迁移（原地修改 raw 对象；返回是否发生迁移）。
+ * 这是唯一允许保留旧键字符串的位置：必须读取旧配置，才能无损保留用户设置。
+ */
+export function migrateLegacyPtcKey(raw: Record<string, unknown> | null): boolean {
+  if (!raw || typeof raw !== 'object') return false;
+  const agent = raw.agent as Record<string, unknown> | undefined;
+  if (!agent || typeof agent !== 'object') return false;
+  if (!('codeMode' in agent)) return false;
+  if (agent.ptc === undefined) agent.ptc = agent.codeMode;
+  delete agent.codeMode;
+  return true;
 }
 
 function deepMerge(target: unknown, patch: unknown): unknown {

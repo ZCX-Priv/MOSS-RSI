@@ -12,6 +12,7 @@ export {
   buildEnvContextMessage,
   ensureEnvContext,
   todayDate,
+  formatNowLine,
   ENV_CONTEXT_MSG_NAME,
   DAY_ROLLOVER_MSG_NAME,
 } from './env-context';

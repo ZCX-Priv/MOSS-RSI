@@ -5,8 +5,10 @@
 // 子代理事件广播（subagent:event）、多智能体总线注册与 async 结果回执。
 // 生命周期：父 run 正常完成不终止 async（后台跑完并回执）；只有 abort/删除/手动终止才级联取消。
 
-import type { ConfigService, EventBus, Logger, ServiceRegistry } from '../../core/types';
+import type { ConfigService, Environment, EventBus, Logger, ServiceRegistry } from '../../core/types';
 import { ServiceNames } from '../../core/types';
+import { ensureLocationProbed } from '../context/compiler/location';
+import { formatNowLine } from '../context/compiler/env-context';
 import type { AgentEngine, AgentEvent } from '../contracts';
 import type { PermissionMode } from '../safety/types';
 import type { ServerInstance } from '../server/types';
@@ -82,6 +84,7 @@ export class SubagentRunner {
   private readonly eventBus: EventBus;
   private readonly logger: Logger;
   private readonly services: ServiceRegistry;
+  private readonly env: Environment;
   /** 进行中的子代理 run：sessionId → AbortController */
   private readonly activeRuns = new Map<string, AbortController>();
   /** 会话嵌套深度：sessionId → depth（主会话 0，子代理逐层 +1） */
@@ -100,11 +103,13 @@ export class SubagentRunner {
     eventBus: EventBus;
     logger: Logger;
     services: ServiceRegistry;
+    env: Environment;
   }) {
     this.engine = deps.engine;
     this.eventBus = deps.eventBus;
     this.logger = deps.logger;
     this.services = deps.services;
+    this.env = deps.env;
   }
 
   destroy(): void {
@@ -370,7 +375,17 @@ export class SubagentRunner {
         : input.task;
       // 共享白板：规则 + 最近讨论注入到子代理初始上下文（后派发的子代理也能看见）
       const boardDigest = this.buildBoardDigest(busMember);
-      const userMessage = boardDigest ? `${baseMessage}\n\n${boardDigest}` : baseMessage;
+      // 当前时间 + 位置：env-context 可能继承自父会话（保证前缀缓存），
+      // 这里在唯一的 task 消息最前补一行准确时间，不影响共享前缀。
+      try {
+        const config = this.services.tryResolve<ConfigService>(ServiceNames.CONFIG_SERVICE);
+        const locationCfg = config?.getAppConfig().context?.location;
+        if (locationCfg) await ensureLocationProbed(this.env, locationCfg);
+      } catch {
+        // 定位失败不阻断子代理
+      }
+      const body = boardDigest ? `${baseMessage}\n\n${boardDigest}` : baseMessage;
+      const userMessage = `${formatNowLine()}\n\n${body}`;
       const result = await this.engine.run({
         sessionId: taskId,
         agentId: input.template,

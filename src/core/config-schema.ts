@@ -320,6 +320,18 @@ const contextSchema = z.object({
       minChars: z.number().int().min(0).max(100_000).default(400),
     })
     .prefault({}),
+  location: z
+    .object({
+      enabled: z.boolean().default(true),
+      endpoints: z
+        .array(z.string().min(1))
+        .min(1)
+        .max(4)
+        .default(['https://ipapi.co/json/', 'https://ipinfo.io/json']),
+      timeoutMs: z.number().int().min(200).max(10_000).default(1500),
+      cacheTtlHours: z.number().int().min(1).max(720).default(24),
+    })
+    .prefault({}),
   maxRequestBytes: z
     .number()
     .int()
@@ -328,8 +340,8 @@ const contextSchema = z.object({
     .default(8 * 1024 * 1024),
 });
 
-/** 代码模式（PTC + Intelligent UI）配置 */
-const codeModeSchema = z.object({
+/** PTC（工具调用程序 + Intelligent UI）配置 */
+const ptcSchema = z.object({
   enabled: z.boolean().default(true),
   uiEnabled: z.boolean().default(true),
   /** 是否允许内嵌页面 / 智能界面引用外部 CDN 资源 */
@@ -413,7 +425,16 @@ export const appConfigSchema = z.object({
     maxConcurrentSubagents: z.number().int().min(0).max(32).default(4),
     /** 子代理最大嵌套层级（0=不限制；1=只能派发一层；2=主→子→孙；缺省 2） */
     maxSubagentDepth: z.number().int().min(0).max(32).default(2),
-    codeMode: codeModeSchema.default({
+    /** 同前缀首请求缓存预热屏障（默认开） */
+    cacheWarmup: z
+      .object({
+        enabled: z.boolean().default(true),
+        timeoutMs: z.number().int().min(500).max(60_000).default(8000),
+        warmedTtlMs: z.number().int().min(10_000).max(86_400_000).default(1_800_000),
+        settleMs: z.number().int().min(0).max(10_000).default(300),
+      })
+      .prefault({}),
+    ptc: ptcSchema.default({
       enabled: true,
       uiEnabled: true,
       allowCdn: true,

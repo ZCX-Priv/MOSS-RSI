@@ -5,11 +5,11 @@
 import type { UnifiedTool } from '../llm/types';
 import type { ToolRegistry } from '../contracts';
 
-/** 代码模式 wire 过滤选项（按完整工具名，MCP 用 mcp__server__tool） */
+/** PTC wire 过滤选项（按完整工具名，MCP 用 mcp__server__tool） */
 export interface BuildToolsOptions {
   /** 只暴露这些工具（ptc 模式：仅 run_code） */
   includeOnly?: ReadonlySet<string>;
-  /** 排除这些工具（代码模式关闭时排除 run_code） */
+  /** 排除这些工具（PTC 关闭时排除 run_code） */
   exclude?: ReadonlySet<string>;
   /**
    * 工具结果摘要开启时，为每个工具注入 resultMode 公共参数

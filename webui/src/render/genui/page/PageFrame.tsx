@@ -62,7 +62,7 @@ function stripScriptsForPreview(source: string): string {
 
 export function PageFrame({ mode, source, title, height, streaming, dark, compiledJs }: PageFrameProps) {
   const { t } = useTranslation();
-  const allowCdn = useStore((s) => s.appConfig?.agent.codeMode.allowCdn ?? true);
+  const allowCdn = useStore((s) => s.appConfig?.agent.ptc.allowCdn ?? true);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [containerWidth, setContainerWidth] = useState(0);

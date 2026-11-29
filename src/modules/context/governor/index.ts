@@ -21,6 +21,9 @@ import type {
 } from '../types';
 import { buildStaticSystemPrompt, buildRequestView, ensureEnvContext, collectSessionImagePaths } from '../compiler';
 import type { OptimizedImage, ImageOptimizer } from '../compiler';
+import { ensureEnvProbed } from '../compiler/env-probe';
+import { ensureLocationProbed } from '../compiler/location';
+import { DEFAULT_LOCATION_CONFIG } from '../types';
 import type { PromptExtraSection, RulesSectionInput } from '../compiler/system-prompt';
 import { MEMORY_CONTEXT_MSG_NAME } from '../compiler/view-builder';
 import { compactSession, resolveSummaryModel } from '../compressor';
@@ -76,7 +79,7 @@ export interface PrepareRequestInput {
   modelDisplayName: string;
   /** 上下文窗口 token（调用方从模型配置解析） */
   windowTokens: number;
-  /** 动态系统提示附加段（代码模式 SDK 等；由 agent 引擎每轮生成） */
+  /** 动态系统提示附加段（PTC SDK 等；由 agent 引擎每轮生成） */
   promptExtras?: PromptExtraSection[] | null;
   /**
    * 是否把 thinking 纳入发送视图与估算。
@@ -187,6 +190,20 @@ export async function prepareRequest(
   const { session, cwd, model, modelDisplayName, windowTokens } = input;
   const includeThinking = input.includeThinking === true;
   const config = deps.getConfig();
+
+  // ===== 0. 环境探测（终端/工具链 + 位置）=====
+  // 两者都是幂等缓存（首次 ~1s，之后 0ms）；并行执行，不额外串行拖慢会话。
+  try {
+    await Promise.all([
+      ensureEnvProbed(deps.env),
+      ensureLocationProbed(deps.env, config.location ?? DEFAULT_LOCATION_CONFIG),
+    ]);
+  } catch (err) {
+    deps.logger.warn('context: env/location probe failed', {
+      sessionId: session.id,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
 
   // ===== 1. 环境上下文保障（跨天追加 / 旧会话补建；模型信息随消息锚定）=====
   try {

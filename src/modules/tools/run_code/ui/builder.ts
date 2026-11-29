@@ -389,7 +389,7 @@ export function createUiBuilder(builderOptions: UiBuilderOptions = {}): UiBuilde
 
 /** 当 uiEnabled=false 时注入的“访问即报错”占位命名空间（清晰告知模型如何修正） */
 export function createDisabledUiNamespace(): UiNamespace {
-  const message = 'ui namespace is disabled by config.agent.codeMode.uiEnabled';
+  const message = 'ui namespace is disabled by config.agent.ptc.uiEnabled';
   const throwing = new Proxy(Object.create(null) as Record<string, unknown>, {
     get(): never {
       throw new Error(message);

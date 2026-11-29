@@ -98,7 +98,7 @@ export interface PrepareRequestOptions {
   modelDisplayName: string;
   /** 上下文窗口 token；缺省从模型配置 contextWindow 解析 */
   windowTokens?: number;
-  /** 动态系统提示附加段（代码模式 SDK；由 agent 引擎按当前工具集生成） */
+  /** 动态系统提示附加段（PTC SDK；由 agent 引擎按当前工具集生成） */
   promptExtras?: PromptExtraSection[] | null;
 }
 
@@ -201,6 +201,7 @@ export class ContextEngineServiceImpl {
       imageOptimization: { ...DEFAULT_CONTEXT_CONFIG.imageOptimization, ...ctx.imageOptimization },
       thinking: { ...DEFAULT_CONTEXT_CONFIG.thinking, ...ctx.thinking },
       pressureReminder: { ...DEFAULT_CONTEXT_CONFIG.pressureReminder, ...ctx.pressureReminder },
+      location: { ...DEFAULT_CONTEXT_CONFIG.location, ...ctx.location },
       maxRequestBytes:
         typeof ctx.maxRequestBytes === 'number' && Number.isFinite(ctx.maxRequestBytes)
           ? ctx.maxRequestBytes

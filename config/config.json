@@ -21,7 +21,7 @@
     "maxTurns": 0,
     "llmStreamIdleTimeoutMs": 900000,
     "workingDirectory": "",
-    "codeMode": {
+    "ptc": {
       "enabled": true,
       "uiEnabled": true,
       "timeoutMs": 120000,

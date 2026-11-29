@@ -83,7 +83,7 @@ import { api } from '../../api/http';
 import { BrandIcon } from '../../lib/brand-icons';
 import { TOOL_ICON_MAP } from '../../lib/tool-icons';
 import { SKILL_ICON_CHOICES, resolveSkillIcon } from '../../lib/skill-icons';
-import type { SafetyConfig, SafetyRules, LogLevel, LogsConfig, LogFileInfo, ContextEngineConfig, ToolItem, AgentDetail, CodeModeConfig } from '../../types/api';
+import type { SafetyConfig, SafetyRules, LogLevel, LogsConfig, LogFileInfo, ContextEngineConfig, ToolItem, AgentDetail, PtcConfig } from '../../types/api';
 import { ConfirmDialog } from '../overlays/ConfirmDialog';
 import { ToolEditDialog } from './settings/ToolEditDialog';
 import { CreateAgentDialog } from '../settings/CreateAgentDialog';
@@ -2682,12 +2682,12 @@ export function ToolsSettings() {
   const [editingTool, setEditingTool] = useState<ToolItem | null>(null);
   const { appConfig, updateAppConfig } = useConfig();
   const [maxTurnsDraft, setMaxTurnsDraft] = useState('');
-  // 代码模式（PTC + Intelligent UI）草稿
-  const [codeTimeoutDraft, setCodeTimeoutDraft] = useState('');
-  const [codeMaxCharsDraft, setCodeMaxCharsDraft] = useState('');
-  const [codeMaxParallelDraft, setCodeMaxParallelDraft] = useState('');
-  const [codeNestedDepthDraft, setCodeNestedDepthDraft] = useState('');
-  const [codeMaxProgramsDraft, setCodeMaxProgramsDraft] = useState('');
+  // PTC（工具调用程序 + Intelligent UI）草稿
+  const [ptcTimeoutDraft, setPtcTimeoutDraft] = useState('');
+  const [ptcMaxCharsDraft, setPtcMaxCharsDraft] = useState('');
+  const [ptcMaxParallelDraft, setPtcMaxParallelDraft] = useState('');
+  const [ptcNestedDepthDraft, setPtcNestedDepthDraft] = useState('');
+  const [ptcMaxProgramsDraft, setPtcMaxProgramsDraft] = useState('');
 
   /** 编辑对话框保存：写配置成功后 toast 并关闭 */
   const handleSaveToolConfig = async (name: string, config: Record<string, unknown>) => {
@@ -2699,7 +2699,7 @@ export function ToolsSettings() {
   const agentCfg = appConfig?.agent;
   const maxTurns = agentCfg?.maxTurns ?? 0;
   const unlimited = maxTurns === 0;
-  const codeMode: CodeModeConfig = agentCfg?.codeMode ?? {
+  const ptc: PtcConfig = agentCfg?.ptc ?? {
     enabled: true,
     uiEnabled: true,
     allowCdn: true,
@@ -2717,23 +2717,23 @@ export function ToolsSettings() {
   }, [maxTurns]);
 
   useEffect(() => {
-    setCodeTimeoutDraft(String(Math.round(codeMode.timeoutMs / 1000)));
-    setCodeMaxCharsDraft(String(codeMode.maxCodeChars));
-    setCodeMaxParallelDraft(String(codeMode.maxParallelSubCalls));
-    setCodeNestedDepthDraft(String(codeMode.maxNestedDepth));
-    setCodeMaxProgramsDraft(String(codeMode.maxConcurrentPrograms));
+    setPtcTimeoutDraft(String(Math.round(ptc.timeoutMs / 1000)));
+    setPtcMaxCharsDraft(String(ptc.maxCodeChars));
+    setPtcMaxParallelDraft(String(ptc.maxParallelSubCalls));
+    setPtcNestedDepthDraft(String(ptc.maxNestedDepth));
+    setPtcMaxProgramsDraft(String(ptc.maxConcurrentPrograms));
   }, [
-    codeMode.timeoutMs,
-    codeMode.maxCodeChars,
-    codeMode.maxParallelSubCalls,
-    codeMode.maxNestedDepth,
-    codeMode.maxConcurrentPrograms,
+    ptc.timeoutMs,
+    ptc.maxCodeChars,
+    ptc.maxParallelSubCalls,
+    ptc.maxNestedDepth,
+    ptc.maxConcurrentPrograms,
   ]);
 
-  const patchCodeMode = async (patch: Partial<CodeModeConfig>) => {
+  const patchPtc = async (patch: Partial<PtcConfig>) => {
     if (!agentCfg) return;
     try {
-      await updateAppConfig({ agent: { ...agentCfg, codeMode: { ...codeMode, ...patch } } });
+      await updateAppConfig({ agent: { ...agentCfg, ptc: { ...ptc, ...patch } } });
     } catch {
       // toast 已在 useConfig 内处理
     }
@@ -2856,212 +2856,212 @@ export function ToolsSettings() {
         </div>
       </div>
 
-      {/* 代码模式（PTC + Intelligent UI）：执行预算 */}
+      {/* PTC（工具调用程序 + Intelligent UI）：执行预算 */}
       <div className="flex flex-col gap-3">
-        <div className="text-sm font-medium text-foreground">{t('settings.tools.codeModeTitle')}</div>
+        <div className="text-sm font-medium text-foreground">{t('settings.tools.ptcTitle')}</div>
         <div className="flex flex-col divide-y divide-border rounded-lg border border-border px-3">
           <div className="flex items-center justify-between gap-4 py-3">
             <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-sm text-foreground">{t('settings.tools.codeModeEnabled')}</span>
-              <span className="text-xs text-muted-foreground">{t('settings.tools.codeModeEnabledDesc')}</span>
+              <span className="text-sm text-foreground">{t('settings.tools.ptcEnabled')}</span>
+              <span className="text-xs text-muted-foreground">{t('settings.tools.ptcEnabledDesc')}</span>
             </div>
             <Switch
-              checked={codeMode.enabled}
-              onCheckedChange={(v) => void patchCodeMode({ enabled: v })}
-              aria-label={t('settings.tools.codeModeEnabled')}
+              checked={ptc.enabled}
+              onCheckedChange={(v) => void patchPtc({ enabled: v })}
+              aria-label={t('settings.tools.ptcEnabled')}
             />
           </div>
 
-          <div className={cn('flex items-center justify-between gap-4 py-3', !codeMode.enabled && 'opacity-50')}>
+          <div className={cn('flex items-center justify-between gap-4 py-3', !ptc.enabled && 'opacity-50')}>
             <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-sm text-foreground">{t('settings.tools.codeModeFullAccess')}</span>
-              <span className="text-xs text-muted-foreground">{t('settings.tools.codeModeFullAccessDesc')}</span>
+              <span className="text-sm text-foreground">{t('settings.tools.ptcFullAccess')}</span>
+              <span className="text-xs text-muted-foreground">{t('settings.tools.ptcFullAccessDesc')}</span>
             </div>
             <Switch
-              checked={codeMode.fullAccess}
-              disabled={!codeMode.enabled}
-              onCheckedChange={(v) => void patchCodeMode({ fullAccess: v })}
-              aria-label={t('settings.tools.codeModeFullAccess')}
+              checked={ptc.fullAccess}
+              disabled={!ptc.enabled}
+              onCheckedChange={(v) => void patchPtc({ fullAccess: v })}
+              aria-label={t('settings.tools.ptcFullAccess')}
             />
           </div>
 
-          <div className={cn('flex items-center justify-between gap-4 py-3', !codeMode.enabled && 'opacity-50')}>
+          <div className={cn('flex items-center justify-between gap-4 py-3', !ptc.enabled && 'opacity-50')}>
             <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-sm text-foreground">{t('settings.tools.codeModeUiEnabled')}</span>
-              <span className="text-xs text-muted-foreground">{t('settings.tools.codeModeUiEnabledDesc')}</span>
+              <span className="text-sm text-foreground">{t('settings.tools.ptcUiEnabled')}</span>
+              <span className="text-xs text-muted-foreground">{t('settings.tools.ptcUiEnabledDesc')}</span>
             </div>
             <Switch
-              checked={codeMode.uiEnabled}
-              disabled={!codeMode.enabled}
-              onCheckedChange={(v) => void patchCodeMode({ uiEnabled: v })}
-              aria-label={t('settings.tools.codeModeUiEnabled')}
+              checked={ptc.uiEnabled}
+              disabled={!ptc.enabled}
+              onCheckedChange={(v) => void patchPtc({ uiEnabled: v })}
+              aria-label={t('settings.tools.ptcUiEnabled')}
             />
           </div>
 
-          <div className={cn('flex items-center justify-between gap-4 py-3', !codeMode.enabled && 'opacity-50')}>
+          <div className={cn('flex items-center justify-between gap-4 py-3', !ptc.enabled && 'opacity-50')}>
             <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-sm text-foreground">{t('settings.tools.codeModeCdnEnabled')}</span>
-              <span className="text-xs text-muted-foreground">{t('settings.tools.codeModeCdnEnabledDesc')}</span>
+              <span className="text-sm text-foreground">{t('settings.tools.ptcCdnEnabled')}</span>
+              <span className="text-xs text-muted-foreground">{t('settings.tools.ptcCdnEnabledDesc')}</span>
             </div>
             <Switch
-              checked={codeMode.allowCdn}
-              disabled={!codeMode.enabled}
-              onCheckedChange={(v) => void patchCodeMode({ allowCdn: v })}
-              aria-label={t('settings.tools.codeModeCdnEnabled')}
+              checked={ptc.allowCdn}
+              disabled={!ptc.enabled}
+              onCheckedChange={(v) => void patchPtc({ allowCdn: v })}
+              aria-label={t('settings.tools.ptcCdnEnabled')}
             />
           </div>
 
-          <div className={cn('flex items-center justify-between gap-4 py-3', !codeMode.enabled && 'opacity-50')}>
+          <div className={cn('flex items-center justify-between gap-4 py-3', !ptc.enabled && 'opacity-50')}>
             <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-sm text-foreground">{t('settings.tools.codeModeTimeout')}</span>
-              <span className="text-xs text-muted-foreground">{t('settings.tools.codeModeTimeoutDesc')}</span>
+              <span className="text-sm text-foreground">{t('settings.tools.ptcTimeout')}</span>
+              <span className="text-xs text-muted-foreground">{t('settings.tools.ptcTimeoutDesc')}</span>
             </div>
             <Input
               type="number"
               min={1}
               max={600}
-              value={codeTimeoutDraft}
-              disabled={!codeMode.enabled}
-              onChange={(e) => setCodeTimeoutDraft(e.target.value)}
+              value={ptcTimeoutDraft}
+              disabled={!ptc.enabled}
+              onChange={(e) => setPtcTimeoutDraft(e.target.value)}
               onBlur={() =>
                 commitCodeNumber(
-                  codeTimeoutDraft,
-                  Math.round(codeMode.timeoutMs / 1000),
+                  ptcTimeoutDraft,
+                  Math.round(ptc.timeoutMs / 1000),
                   1,
                   600,
-                  (n) => patchCodeMode({ timeoutMs: n * 1000 }),
-                  (n) => setCodeTimeoutDraft(String(n)),
+                  (n) => patchPtc({ timeoutMs: n * 1000 }),
+                  (n) => setPtcTimeoutDraft(String(n)),
                 )
               }
               onKeyDown={(e) => {
                 if (e.key === 'Enter') e.currentTarget.blur();
               }}
               className="h-8 w-24 shrink-0 text-right"
-              aria-label={t('settings.tools.codeModeTimeout')}
+              aria-label={t('settings.tools.ptcTimeout')}
             />
           </div>
 
-          <div className={cn('flex items-center justify-between gap-4 py-3', !codeMode.enabled && 'opacity-50')}>
+          <div className={cn('flex items-center justify-between gap-4 py-3', !ptc.enabled && 'opacity-50')}>
             <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-sm text-foreground">{t('settings.tools.codeModeMaxChars')}</span>
-              <span className="text-xs text-muted-foreground">{t('settings.tools.codeModeMaxCharsDesc')}</span>
+              <span className="text-sm text-foreground">{t('settings.tools.ptcMaxChars')}</span>
+              <span className="text-xs text-muted-foreground">{t('settings.tools.ptcMaxCharsDesc')}</span>
             </div>
             <Input
               type="number"
               min={1000}
               max={200000}
-              value={codeMaxCharsDraft}
-              disabled={!codeMode.enabled}
-              onChange={(e) => setCodeMaxCharsDraft(e.target.value)}
+              value={ptcMaxCharsDraft}
+              disabled={!ptc.enabled}
+              onChange={(e) => setPtcMaxCharsDraft(e.target.value)}
               onBlur={() =>
                 commitCodeNumber(
-                  codeMaxCharsDraft,
-                  codeMode.maxCodeChars,
+                  ptcMaxCharsDraft,
+                  ptc.maxCodeChars,
                   1000,
                   200000,
-                  (n) => patchCodeMode({ maxCodeChars: n }),
-                  (n) => setCodeMaxCharsDraft(String(n)),
+                  (n) => patchPtc({ maxCodeChars: n }),
+                  (n) => setPtcMaxCharsDraft(String(n)),
                 )
               }
               onKeyDown={(e) => {
                 if (e.key === 'Enter') e.currentTarget.blur();
               }}
               className="h-8 w-28 shrink-0 text-right"
-              aria-label={t('settings.tools.codeModeMaxChars')}
+              aria-label={t('settings.tools.ptcMaxChars')}
             />
           </div>
 
-          <div className={cn('flex items-center justify-between gap-4 py-3', !codeMode.enabled && 'opacity-50')}>
+          <div className={cn('flex items-center justify-between gap-4 py-3', !ptc.enabled && 'opacity-50')}>
             <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-sm text-foreground">{t('settings.tools.codeModeMaxParallel')}</span>
-              <span className="text-xs text-muted-foreground">{t('settings.tools.codeModeMaxParallelDesc')}</span>
+              <span className="text-sm text-foreground">{t('settings.tools.ptcMaxParallel')}</span>
+              <span className="text-xs text-muted-foreground">{t('settings.tools.ptcMaxParallelDesc')}</span>
             </div>
             <Input
               type="number"
               min={1}
               max={32}
-              value={codeMaxParallelDraft}
-              disabled={!codeMode.enabled}
-              onChange={(e) => setCodeMaxParallelDraft(e.target.value)}
+              value={ptcMaxParallelDraft}
+              disabled={!ptc.enabled}
+              onChange={(e) => setPtcMaxParallelDraft(e.target.value)}
               onBlur={() =>
                 commitCodeNumber(
-                  codeMaxParallelDraft,
-                  codeMode.maxParallelSubCalls,
+                  ptcMaxParallelDraft,
+                  ptc.maxParallelSubCalls,
                   1,
                   32,
-                  (n) => patchCodeMode({ maxParallelSubCalls: n }),
-                  (n) => setCodeMaxParallelDraft(String(n)),
+                  (n) => patchPtc({ maxParallelSubCalls: n }),
+                  (n) => setPtcMaxParallelDraft(String(n)),
                 )
               }
               onKeyDown={(e) => {
                 if (e.key === 'Enter') e.currentTarget.blur();
               }}
               className="h-8 w-20 shrink-0 text-right"
-              aria-label={t('settings.tools.codeModeMaxParallel')}
+              aria-label={t('settings.tools.ptcMaxParallel')}
             />
           </div>
 
-          <div className={cn('flex items-center justify-between gap-4 py-3', !codeMode.enabled && 'opacity-50')}>
+          <div className={cn('flex items-center justify-between gap-4 py-3', !ptc.enabled && 'opacity-50')}>
             <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-sm text-foreground">{t('settings.tools.codeModeMaxNestedDepth')}</span>
-              <span className="text-xs text-muted-foreground">{t('settings.tools.codeModeMaxNestedDepthDesc')}</span>
+              <span className="text-sm text-foreground">{t('settings.tools.ptcMaxNestedDepth')}</span>
+              <span className="text-xs text-muted-foreground">{t('settings.tools.ptcMaxNestedDepthDesc')}</span>
             </div>
             <Input
               type="number"
               min={0}
               max={32}
-              value={codeNestedDepthDraft}
-              disabled={!codeMode.enabled}
-              onChange={(e) => setCodeNestedDepthDraft(e.target.value)}
+              value={ptcNestedDepthDraft}
+              disabled={!ptc.enabled}
+              onChange={(e) => setPtcNestedDepthDraft(e.target.value)}
               onBlur={() =>
                 commitCodeNumber(
-                  codeNestedDepthDraft,
-                  codeMode.maxNestedDepth,
+                  ptcNestedDepthDraft,
+                  ptc.maxNestedDepth,
                   0,
                   32,
-                  (n) => patchCodeMode({ maxNestedDepth: n }),
-                  (n) => setCodeNestedDepthDraft(String(n)),
+                  (n) => patchPtc({ maxNestedDepth: n }),
+                  (n) => setPtcNestedDepthDraft(String(n)),
                 )
               }
               onKeyDown={(e) => {
                 if (e.key === 'Enter') e.currentTarget.blur();
               }}
               className="h-8 w-20 shrink-0 text-right"
-              aria-label={t('settings.tools.codeModeMaxNestedDepth')}
+              aria-label={t('settings.tools.ptcMaxNestedDepth')}
             />
           </div>
 
-          <div className={cn('flex items-center justify-between gap-4 py-3', !codeMode.enabled && 'opacity-50')}>
+          <div className={cn('flex items-center justify-between gap-4 py-3', !ptc.enabled && 'opacity-50')}>
             <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-sm text-foreground">{t('settings.tools.codeModeMaxPrograms')}</span>
-              <span className="text-xs text-muted-foreground">{t('settings.tools.codeModeMaxProgramsDesc')}</span>
+              <span className="text-sm text-foreground">{t('settings.tools.ptcMaxPrograms')}</span>
+              <span className="text-xs text-muted-foreground">{t('settings.tools.ptcMaxProgramsDesc')}</span>
             </div>
             <Input
               type="number"
               min={0}
               max={32}
-              value={codeMaxProgramsDraft}
-              disabled={!codeMode.enabled}
-              onChange={(e) => setCodeMaxProgramsDraft(e.target.value)}
+              value={ptcMaxProgramsDraft}
+              disabled={!ptc.enabled}
+              onChange={(e) => setPtcMaxProgramsDraft(e.target.value)}
               onBlur={() =>
                 commitCodeNumber(
-                  codeMaxProgramsDraft,
-                  codeMode.maxConcurrentPrograms,
+                  ptcMaxProgramsDraft,
+                  ptc.maxConcurrentPrograms,
                   0,
                   32,
-                  (n) => patchCodeMode({ maxConcurrentPrograms: n }),
-                  (n) => setCodeMaxProgramsDraft(String(n)),
+                  (n) => patchPtc({ maxConcurrentPrograms: n }),
+                  (n) => setPtcMaxProgramsDraft(String(n)),
                 )
               }
               onKeyDown={(e) => {
                 if (e.key === 'Enter') e.currentTarget.blur();
               }}
               className="h-8 w-20 shrink-0 text-right"
-              aria-label={t('settings.tools.codeModeMaxPrograms')}
+              aria-label={t('settings.tools.ptcMaxPrograms')}
             />
           </div>
         </div>
-        <p className="text-xs text-muted-foreground">{t('settings.tools.codeModeHint')}</p>
+        <p className="text-xs text-muted-foreground">{t('settings.tools.ptcHint')}</p>
       </div>
 
       {/* 工具列表：小标题 + 数量 + 卡片列表 */}

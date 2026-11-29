@@ -1,6 +1,6 @@
 // src/modules/context/compiler/system-prompt.test.ts
 // 回归：getSystemSections 不得往 mtime 缓存数组里追加动态段。
-// 旧实现每轮请求 push 一份「代码模式 (PTC)」，长会话面板会出现十几条重复段。
+// 旧实现每轮请求 push 一份「PTC」段，长会话面板会出现十几条重复段。
 
 import { describe, test, expect, afterAll } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -21,8 +21,8 @@ const env: Environment = {
 };
 
 const extra = {
-  id: 'code-mode',
-  title: '代码模式 (PTC)',
+  id: 'ptc',
+  title: 'PTC',
   content: 'PTC SDK '.repeat(200),
 };
 

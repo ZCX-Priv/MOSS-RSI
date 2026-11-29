@@ -265,6 +265,8 @@ export interface TodoFoldRowProps {
   level: StepDisplayLevel;
   /** false = 详细挡：静态行、始终展开、内容不折叠 */
   foldable: boolean;
+  /** 是否为视口顶部当前活动条目：仅活动条目吸顶（虚拟列表多条 sticky 会叠字） */
+  sticky?: boolean;
   renderChild: (message: TaskMessage, mode: StepRenderMode) => ReactNode;
   className?: string;
 }
@@ -275,6 +277,7 @@ export function TodoFoldRow({
   sessionId,
   level,
   foldable,
+  sticky = true,
   renderChild,
   className,
 }: TodoFoldRowProps) {
@@ -313,13 +316,13 @@ export function TodoFoldRow({
   const nowMs = useStepNow(running);
   // 吸顶标题栏高度：作为内部过程栏的阶梯置顶偏移
   const headerRef = useRef<HTMLButtonElement | null>(null);
-  const headerHeight = useElementHeight(headerRef, foldable);
+  const headerHeight = useElementHeight(headerRef, foldable && sticky);
 
   return (
     <div
       className={cn('flex min-w-0 flex-col', className)}
       style={
-        headerHeight > 0
+        sticky && headerHeight > 0
           ? ({ '--todo-fold-header-h': `${headerHeight}px` } as CSSProperties)
           : undefined
       }
@@ -331,7 +334,11 @@ export function TodoFoldRow({
           aria-expanded={open}
           title={open ? t('task.step.collapse') : t('task.step.expand')}
           onClick={toggleOpen}
-          className="sticky top-0 z-10 flex w-full min-w-0 cursor-pointer items-center gap-1.5 bg-background pt-1 pb-1.5 text-left"
+          className={cn(
+            'flex w-full min-w-0 cursor-pointer items-center gap-1.5 bg-background pt-1 pb-1.5 text-left',
+            // 待办栏层级高于内部过程栏：即使过程栏高度测量滞后，也不会盖住待办标题
+            sticky && 'sticky top-0 z-20',
+          )}
         >
           <ChevronRight
             className={cn(
@@ -350,7 +357,12 @@ export function TodoFoldRow({
           />
         </button>
       ) : (
-        <div className="sticky top-0 z-10 flex w-full min-w-0 items-center gap-1.5 bg-background py-1">
+        <div
+          className={cn(
+            'flex w-full min-w-0 items-center gap-1.5 bg-background py-1',
+            sticky && 'sticky top-0 z-20',
+          )}
+        >
           <StatusIcon status={todo.status} />
           <span className={titleClassName}>{todo.title}</span>
           <StepElapsed
@@ -387,6 +399,7 @@ export function TodoFoldRow({
                 sessionId={sessionId}
                 level={level}
                 foldable={foldable}
+                sticky={sticky}
                 // 待办节点内部不显示整步总计时（总时长由外层待办节点承担）
                 showTotalTimer={false}
                 renderChild={renderChild}
@@ -405,6 +418,8 @@ export interface ProcessFoldRowProps {
   level: StepDisplayLevel;
   /** false = 详细 / 原始内容：不折叠，直接逐条渲染 */
   foldable: boolean;
+  /** 是否为视口顶部当前活动条目：仅活动条目吸顶（虚拟列表多条 sticky 会叠字） */
+  sticky?: boolean;
   /** 是否显示步骤级整步总时长（待办节点内部传 false，只展示思考专属时长） */
   showTotalTimer?: boolean;
   renderChild: (message: TaskMessage, mode: StepRenderMode) => ReactNode;
@@ -423,6 +438,7 @@ export function ProcessFoldRow({
   sessionId,
   level,
   foldable,
+  sticky = true,
   showTotalTimer = true,
   renderChild,
   className,
@@ -495,8 +511,11 @@ export function ProcessFoldRow({
         aria-expanded={open}
         title={open ? t('task.step.collapse') : t('task.step.expand')}
         onClick={handleToggle}
-        style={{ top: 'var(--todo-fold-header-h, 0px)' }}
-        className="sticky z-10 flex w-full min-w-0 cursor-pointer items-center gap-1.5 bg-background py-0.5 text-left"
+        style={sticky ? { top: 'var(--todo-fold-header-h, 0px)' } : undefined}
+        className={cn(
+          'flex w-full min-w-0 cursor-pointer items-center gap-1.5 bg-background py-0.5 text-left',
+          sticky && 'sticky z-10',
+        )}
       >
         <ChevronRight
           className={cn(
@@ -540,6 +559,8 @@ export interface RoundFoldNodeProps {
   round: CompactRound;
   sessionId: string;
   level: StepDisplayLevel;
+  /** 是否为视口顶部当前活动条目：仅活动条目吸顶（虚拟列表多条 sticky 会叠字） */
+  sticky?: boolean;
   renderChild: (message: TaskMessage, mode: StepRenderMode) => ReactNode;
   className?: string;
 }
@@ -554,6 +575,7 @@ export function RoundFoldNode({
   round,
   sessionId,
   level,
+  sticky = true,
   renderChild,
   className,
 }: RoundFoldNodeProps) {
@@ -595,7 +617,10 @@ export function RoundFoldNode({
           aria-expanded={open}
           title={open ? t('task.step.collapse') : t('task.step.expand')}
           onClick={handleToggle}
-          className="sticky top-0 z-10 flex w-full min-w-0 cursor-pointer items-center gap-1.5 bg-background pt-0.5 pb-2 text-left"
+          className={cn(
+            'flex w-full min-w-0 cursor-pointer items-center gap-1.5 bg-background pt-0.5 pb-2 text-left',
+            sticky && 'sticky top-0 z-10',
+          )}
         >
           <ChevronRight
             className={cn(

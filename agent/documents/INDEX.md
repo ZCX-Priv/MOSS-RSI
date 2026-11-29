@@ -6,7 +6,7 @@
 |---|---|---|
 | browser | 网页打开、登录、点击、填表、截图、读取 JS 渲染内容 | `browser/best-practices.md` |
 | computer | 桌面窗口、按钮、表单、弹窗、非网页应用 | `computer/best-practices.md` |
-| ptc | 多步/并行/循环/条件/后处理任务，代码模式运行时 | `ptc/best-practices.md` |
+| ptc | 多步/并行/循环/条件/后处理任务，PTC 运行时 | `ptc/best-practices.md` |
 | terminal | 命令执行、构建、测试、脚本、持久终端 | `terminal/best-practices.md` |
 | subagent | 并行探索、独立实现、对抗性审查、多智能体协作 | `subagent/best-practices.md` |
 | memory | 长期记忆保存、检索、修正、置顶 | `memory/best-practices.md` |

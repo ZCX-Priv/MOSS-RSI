@@ -126,7 +126,7 @@ function buildHarness(compiled: string, allowCdn: boolean, externals: string[]):
     '}',
     'function __loadExternals(){',
     'if(__externalSpecs.length===0)return Promise.resolve();',
-    'if(!__allowCdn)return Promise.reject(new Error("CDN 资源已禁用（设置 → 工具 → 代码模式 → 允许 CDN 资源）"));',
+    'if(!__allowCdn)return Promise.reject(new Error("CDN 资源已禁用（设置 → 工具 → PTC → 允许 CDN 资源）"));',
     '__installImportMap();',
     'return Promise.all(__externalSpecs.map(function(spec){',
     'try{',

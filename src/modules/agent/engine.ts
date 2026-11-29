@@ -45,10 +45,16 @@ import { ServiceNames } from '../../core/types';
 import type { AskOutcome, AskPayload, AskQuestion, ToolResult } from '../tools/types';
 import { lightenToolResultForEvent } from '../server/routes/history-light';
 import { readSessionTodoStore, getSessionTodoPath } from '../tools/todo/shared/store';
-import { buildStaticSystemPrompt, buildRequestView, MAX_TURNS_NOTICE_MSG_NAME } from '../context/compiler';
+import {
+  buildStaticSystemPrompt,
+  buildRequestView,
+  MAX_TURNS_NOTICE_MSG_NAME,
+  ENV_CONTEXT_MSG_NAME,
+  todayDate,
+} from '../context/compiler';
 import type { PromptExtraSection } from '../context/compiler';
 import { loadPromptFileOrNull, renderTemplate } from '../context/prompt-loader';
-import { buildCodeModePromptExtras } from '../tools/run_code/sdk';
+import { buildPtcPromptExtras } from '../tools/run_code/sdk';
 import { isPtcForbiddenTool } from '../tools/run_code/forbidden';
 import type { RulesEngineServiceImpl } from '../rules/service';
 import type { HooksEngineServiceImpl } from '../hooks/service';
@@ -236,6 +242,22 @@ export function pickLastUserMessage(
   return null;
 }
 
+/** 替换 env-context 中的 `模型:` 行（保留其余内容；无该行时原样返回） */
+function replaceEnvModelLine(content: string, displayName: string, modelId: string): string {
+  const line = `模型: ${displayName}${modelId ? `（ID：${modelId}）` : ''}`;
+  let replaced = false;
+  return content
+    .split('\n')
+    .map((l) => {
+      if (!replaced && l.startsWith('模型: ')) {
+        replaced = true;
+        return line;
+      }
+      return l;
+    })
+    .join('\n');
+}
+
 export class AgentEngineImpl implements AgentEngine {
   private readonly sessions: SessionStore;
   private readonly tasks: TaskStore;
@@ -298,7 +320,7 @@ export class AgentEngineImpl implements AgentEngine {
   /** 按需思维链翻译进行中的任务（键：sessionId#messageKey，防重复触发） */
   private readonly thinkingTranslations = new Map<string, Promise<void>>();
 
-  /** 代码模式嵌套调用的本地序号（仅用于生成稳定、可读的嵌套 toolCallId） */
+  /** PTC 嵌套调用的本地序号（仅用于生成稳定、可读的嵌套 toolCallId） */
   private nestedCodeCallSeq = 0;
 
   /** 同时运行的 agent run 上限（低内存机器自适应，避免多会话并发把 1G 内存打爆） */
@@ -1039,6 +1061,11 @@ export class AgentEngineImpl implements AgentEngine {
     // 取号在下方 turn 循环内逐轮进行（见 turnMessageId），保证 run 内与跨 run 均唯一。
     // 记录本次 run 的工作目录（上下文文件相对路径的存在性校验/归一化匹配基准）
     this.sessions.setLastCwd(session, cwd);
+    // 子代理共享父会话 env-context：同一父会话的兄弟子代理 system+tools+env 前缀一致，
+    // 配合 CacheBarrier 可显著提升并行 fan-out 的缓存命中率。
+    if (input.bus?.kind === 'subagent' && input.bus.parentSessionId) {
+      this.inheritEnvContext(session, input.bus.parentSessionId, cwd, model, modelDisplayName);
+    }
     // 活跃置顶：task.id 即 sessionId；无对应任务时静默返回 null
     this.tasks.touchTask(sessionId);
     // 排队期间收到的智能体消息：在用户消息之后、首次 LLM 请求之前注入
@@ -1064,12 +1091,12 @@ export class AgentEngineImpl implements AgentEngine {
         error: err instanceof Error ? err.message : String(err),
       });
     }
-    // 代码模式 wire：开启 = 原生工具 + run_code 混合；关闭 = 排除 run_code。
+    // PTC wire：开启 = 原生工具 + run_code 混合；关闭 = 排除 run_code。
     // Agent 模板 tools 白名单：非空时只暴露白名单工具（agent 永远并集，保证
     // 子代理能发现/联系同伴；delegate 的嵌套深度由工具运行时守卫拒绝）。
     // 子代理且模板未显式声明 tools 时收窄为只读默认集（需要写权限必须在模板里显式声明）；
     // 主会话空/缺省 = 全部工具。
-    const codeMode = cfg.codeMode;
+    const ptc = cfg.ptc;
     // 运行级白名单覆盖（agent 工具派发时传入）优先于模板配置
     const profileTools = (input.toolAllowlist ?? agentProfile?.tools ?? []).filter(
       (name): name is string => typeof name === 'string' && name.trim() !== '',
@@ -1099,7 +1126,7 @@ export class AgentEngineImpl implements AgentEngine {
     }
     // 子代理不允许运行时创建持久 Agent；嵌套派发由工具运行时守卫按 maxSubagentDepth 拒绝
     const exclude = new Set<string>();
-    if (!codeMode.enabled) exclude.add('run_code');
+    if (!ptc.enabled) exclude.add('run_code');
     const wireOptions: {
       includeOnly?: ReadonlySet<string>;
       exclude?: ReadonlySet<string>;
@@ -1156,7 +1183,7 @@ export class AgentEngineImpl implements AgentEngine {
         // 注册表不可用：跳过该提示段，不影响主流程
       }
     }
-    if (codeMode.enabled) {
+    if (ptc.enabled) {
       const sdkTools = [
         ...(toolRegistry?.listSchemas() ?? []).map((t) => ({
           name: t.name,
@@ -1170,15 +1197,15 @@ export class AgentEngineImpl implements AgentEngine {
           inputSchema: t.inputSchema,
         })),
       ];
-      const section = buildCodeModePromptExtras({
+      const section = buildPtcPromptExtras({
         env: this.env,
-        uiEnabled: codeMode.uiEnabled,
-        allowCdn: codeMode.allowCdn,
-        fullAccess: codeMode.fullAccess,
+        uiEnabled: ptc.uiEnabled,
+        allowCdn: ptc.allowCdn,
+        fullAccess: ptc.fullAccess,
         tools: sdkTools,
       });
       if (section) promptExtras.push(section);
-      else this.logger.warn('agent: code mode prompt missing (agent/prompt/code-mode/ptc.md), skipped');
+      else this.logger.warn('agent: PTC prompt missing (agent/prompt/ptc/main.md), skipped');
     }
 
     // ReAct 循环（maxTurns=0 表示不限制 → Infinity；while 条件与触顶判断天然兼容）
@@ -3606,14 +3633,14 @@ export class AgentEngineImpl implements AgentEngine {
   }
 
   /**
-   * 代码模式嵌套调用（run_code 子进程 → 宿主）。
+   * PTC 嵌套调用（run_code 子进程 → 宿主）。
    *
    * 与 native executeToolCall 的差异：
    *   - 不写 tool 消息、不发 tool-call-start/end（中间结果不回上下文）；
    *   - 仍完整走 safety（executeBuiltinTool/executeMcpTool 内部）、Pre/PostToolUse 钩子、
    *     文件访问规则登记与 todo/context 副作用；
    *   - confirm 事件使用嵌套 toolCallId，前端现有 pending 卡片可直接应答；
-   *   - 允许嵌套 run_code（深度由 config.agent.codeMode.maxNestedDepth 控制）；
+   *   - 允许嵌套 run_code（深度由 config.agent.ptc.maxNestedDepth 控制）；
    *     禁止 ask / agent / todo（程序内硬限制）。
    */
   private async invokeToolFromCode(
@@ -4017,6 +4044,43 @@ export class AgentEngineImpl implements AgentEngine {
       clearTimeout(pending.timer);
       this.pendingConfirms.delete(key);
       pending.resolve(false);
+    }
+  }
+
+  /**
+   * 子代理继承父会话 env-context（共享前缀，提升缓存命中率）。
+   * - 仅当子代理 cwd 与父会话 lastCwd 一致（环境确实相同）时克隆；
+   * - 保留父快照的时间/git 信息不变，只替换 `模型:` 行；
+   * - 父会话无 env-context / 子会话已有 env-context → 跳过，由 ensureEnvContext 正常处理。
+   */
+  private inheritEnvContext(
+    session: Session,
+    parentSessionId: string,
+    cwd: string,
+    model: string,
+    modelDisplayName: string,
+  ): boolean {
+    try {
+      if (session.messages.some((m) => m.name === ENV_CONTEXT_MSG_NAME)) return false;
+      const parent = this.sessions.get(parentSessionId);
+      if (!parent || parent.lastCwd !== cwd) return false;
+      const parentEnvMsg = parent.messages.find((m) => m.name === ENV_CONTEXT_MSG_NAME);
+      if (!parentEnvMsg) return false;
+
+      const content = replaceEnvModelLine(parentEnvMsg.content, modelDisplayName, model);
+      session.messages.unshift({ ...parentEnvMsg, content });
+      session.envContext = parent.envContext
+        ? { ...parent.envContext }
+        : { createdAt: parentEnvMsg.timestamp ?? new Date().toISOString(), date: todayDate() };
+      this.sessions.persistSession(session);
+      return true;
+    } catch (err) {
+      this.logger.warn('agent: inherit env-context failed', {
+        sessionId: session.id,
+        parentSessionId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return false;
     }
   }
 

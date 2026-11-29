@@ -13,6 +13,7 @@ import { hostname, arch, cpus, release } from 'node:os';
 import type { Environment, Platform } from '../../../core/types';
 import type { ContextMessage, ContextSessionLike } from '../types';
 import { buildTerminalInfoText, buildDevToolsText, buildEncodingText } from './env-probe';
+import { locationSuffix, utcOffsetText } from './location';
 import { SYSTEM_SCOPE, systemRoot } from '../../filesys/roots';
 
 /** 消息 name 标识 */
@@ -33,10 +34,24 @@ export function todayDate(): string {
 }
 
 /** 当前时间字符串（env-context 快照用） */
-function nowTimeString(): string {
-  const now = new Date();
+function nowTimeString(now = new Date()): string {
   const pad = (n: number): string => String(n).padStart(2, '0');
-  return `${todayDate()} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+  const date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  return `${date} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+}
+
+/**
+ * 当前时间行（env-context 与子代理 userMessage 共用）：
+ * `当前时间: YYYY-MM-DD HH:mm:ss（Asia/Shanghai，UTC+08:00）· 位置: 中国·上海（IP 定位）`
+ */
+export function formatNowLine(now = new Date()): string {
+  let tz = 'UTC';
+  try {
+    tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  } catch {
+    // 保持 UTC
+  }
+  return `当前时间: ${nowTimeString(now)}（${tz}，${utcOffsetText(now)}）· ${locationSuffix()}`;
 }
 
 function prettyPlatform(p: Platform): string {
@@ -123,8 +138,8 @@ export function buildEnvContextMessage(
   parts.push(`# 开发工具链（启动时实测）\n${buildDevToolsText(env)}`);
   const gitSnapshot = buildGitSnapshot(cwd);
   if (gitSnapshot) parts.push(gitSnapshot);
-  // 时间放最后（用户约定）
-  parts.push(`当前时间: ${nowTimeString()}（${Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC'}）`);
+  // 时间 + 位置放最后（用户约定）
+  parts.push(formatNowLine());
   return {
     role: 'user',
     name: ENV_CONTEXT_MSG_NAME,

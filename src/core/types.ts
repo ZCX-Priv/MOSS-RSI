@@ -260,8 +260,18 @@ export interface AppConfig {
     /** 子代理最大嵌套层级（0=不限制；1=只能派发一层；2=主→子→孙；缺省 2） */
     maxSubagentDepth?: number;
     workingDirectory: string;
-    /** 代码模式（PTC + Intelligent UI）：run_code 限额（输出不设字节预算） */
-    codeMode: {
+    /** 同前缀首请求缓存预热屏障：并行同模板请求只让首个先发，其余等待缓存写入 */
+    cacheWarmup: {
+      enabled: boolean;
+      /** 等待首个同前缀请求完成预热的超时（ms） */
+      timeoutMs: number;
+      /** 预热成功的 key 保留时长（ms） */
+      warmedTtlMs: number;
+      /** 首 chunk 后额外等待（ms） */
+      settleMs: number;
+    };
+    /** PTC（工具调用程序 + Intelligent UI）：run_code 限额（输出不设字节预算） */
+    ptc: {
       enabled: boolean;
       uiEnabled: boolean;
       /** 是否允许内嵌页面 / 智能界面引用外部 CDN 资源 */

@@ -25,7 +25,7 @@ export interface RulesSectionInput {
 }
 
 /**
- * 动态附加段（代码模式 SDK 等）。
+ * 动态附加段（PTC SDK 等）。
  * 不进入 mtime 缓存，由调用方保证字节稳定（工具/配置不变 → 每次请求完全一致）。
  */
 export interface PromptExtraSection {
@@ -179,7 +179,7 @@ export function loadSystemPromptSegments(env: Environment, rulesSection?: RulesS
  * 构建静态系统提示词（纯文本拼接，零变量替换）。
  * 环境信息全部由 env-context 消息承载 → 同一份文件跨会话/跨重启字节级一致（前缀缓存锚点）。
  * @param rulesSection rules 引擎注入的 always 规则段（规则集变更=新缓存周期，低频可接受）
- * @param extras 动态附加段（代码模式 SDK、子代理角色等）
+ * @param extras 动态附加段（PTC SDK、子代理角色等）
  */
 export function buildStaticSystemPrompt(
   env: Environment,
@@ -212,7 +212,7 @@ export function buildStaticSystemPrompt(
 /**
  * 获取系统提示词分段（含 tokens 估算，WebUI 系统标签页数据源）。
  * @param rulesSection rules 引擎注入的 always 规则段
- * @param extras 动态附加段（代码模式 SDK、子代理角色等）
+ * @param extras 动态附加段（PTC SDK、子代理角色等）
  */
 export function getSystemSections(
   env: Environment,

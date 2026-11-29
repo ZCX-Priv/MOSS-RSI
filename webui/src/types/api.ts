@@ -163,7 +163,7 @@ export interface ToolResultMetadata {
   structuredContent?: Record<string, unknown>;
   /** MCP resource 引用（uri/mimeType/text 完整数据） */
   resources?: Array<{ uri: string; mimeType?: string; text?: string }>;
-  /** 代码模式（run_code）结果：程序/日志/嵌套调用/Intelligent UI 规格 */
+  /** PTC（run_code）结果：程序/日志/嵌套调用/Intelligent UI 规格 */
   codeRun?: CodeRunMetadata;
   /** 分页历史轻量投影标记：展开卡片时按 toolCallId 拉取完整结果 */
   __mossLazy?: boolean;
@@ -496,8 +496,8 @@ export interface Session {
 // 配置类型（与后端 src/core/types.ts 对齐）
 // ============================================================================
 
-/** config.agent.codeMode 段（PTC + Intelligent UI） */
-export interface CodeModeConfig {
+/** config.agent.ptc 段（工具调用程序 + Intelligent UI） */
+export interface PtcConfig {
   /** 总开关：关闭后完全不暴露 run_code */
   enabled: boolean;
   /** 是否允许程序内使用 ui.* 构建交互界面 */
@@ -560,7 +560,14 @@ export interface AppConfig {
     maxConcurrentSubagents?: number;
     /** 子代理最大嵌套层级（可选；后端缺省 2） */
     maxSubagentDepth?: number;
-    codeMode: CodeModeConfig;
+    /** 同前缀首请求缓存预热屏障（后端默认开启；仅透传，无 UI） */
+    cacheWarmup?: {
+      enabled: boolean;
+      timeoutMs: number;
+      warmedTtlMs: number;
+      settleMs: number;
+    };
+    ptc: PtcConfig;
   };
   tools: Record<string, { enabled: boolean; requireConfirmation?: boolean; timeout?: number }>;
   mcpServers: Record<string, unknown>;
@@ -683,6 +690,13 @@ export interface ContextEngineConfig {
   hooks?: HooksEngineConfig;
   /** 记忆引擎（可选，旧 config 无此段时用默认值） */
   memory?: MemoryEngineConfig;
+  /** 环境位置探测（可选；仅透传，无 UI） */
+  location?: {
+    enabled: boolean;
+    endpoints: string[];
+    timeoutMs: number;
+    cacheTtlHours: number;
+  };
   /** 单次 LLM 请求体字节上限（可选；旧 config 无此字段时后端按默认 8 MiB） */
   maxRequestBytes?: number;
 }

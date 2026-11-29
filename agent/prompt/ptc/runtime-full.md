@@ -1,6 +1,6 @@
 ## 超级PTC 完全体运行时
 
-当前 `config.agent.codeMode.fullAccess=true`，程序以原生 Bun TypeScript 模块执行：
+当前 `config.agent.ptc.fullAccess=true`，程序以原生 Bun TypeScript 模块执行：
 
 - `import` 必须放在程序最前面（ESM 语言要求）。支持 `node:*` 内置模块、npm 包、本地 `.ts` / `.js` 模块。
 - 相对静态导入直接写 `import ... from './lib.ts'`；相对动态导入用 `await importModule('./lib.ts')`。

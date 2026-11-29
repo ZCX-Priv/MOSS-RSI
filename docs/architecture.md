@@ -272,7 +272,7 @@ agent → subagent → im → file-history → daemon → automation → migrati
     "maxParallelTools": 4,
     "maxConcurrentRuns": 4,
     "maxConcurrentSubagents": 4,
-    "codeMode": { "enabled": true, "uiEnabled": true, "timeoutMs": 120000, "maxCodeChars": 20000, "maxParallelSubCalls": 10 }
+    "ptc": { "enabled": true, "uiEnabled": true, "timeoutMs": 120000, "maxCodeChars": 20000, "maxParallelSubCalls": 10 }
   },
   "security": { "authToken": "", "bindLocalhostOnly": true },
   "remote": { "enabled": false, "lanEnabled": true, "lanPasswordEnabled": true, "lanIpOverride": "" },

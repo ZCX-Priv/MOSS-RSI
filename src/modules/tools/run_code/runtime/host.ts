@@ -178,7 +178,7 @@ export async function runCodeProgram(opts: RunCodeHostOptions): Promise<RunCodeH
         kind: 'capacity',
         message:
           `run_code 并发已达上限（${activePrograms}/${capacity}）。请稍后重试、减少同时运行的 run_code，` +
-          '或在 设置 → 工具 → 代码模式 中调整「最大并发程序」（0 = 不限制）。',
+          '或在 设置 → 工具 → PTC 中调整「最大并发程序」（0 = 不限制）。',
       },
     };
   }

@@ -179,6 +179,43 @@ function migrateLegacyPromptLayout(dest: string): void {
   }
 }
 
+/**
+ * 旧 code-mode 提示词目录迁移：`prompt/code-mode` / `code-mode` → `prompt/ptc`。
+ * 文件重命名：ptc.md → main.md，super-ptc.md → super.md；目标已存在时保留目标（新布局优先）。
+ * 全部复制成功后才删除源目录；失败保留，下次启动重试。
+ */
+function migrateLegacyPtcPrompt(dest: string): void {
+  const targetDir = join(dest, 'prompt', 'ptc');
+  const sources = [join(dest, 'prompt', 'code-mode'), join(dest, 'code-mode')];
+  for (const source of sources) {
+    try {
+      if (!existsSync(source) || !statSync(source).isDirectory()) continue;
+    } catch {
+      continue;
+    }
+    const files = listFilesRecursive(source);
+    let ok = true;
+    for (const file of files) {
+      const rel = relative(source, file).split(sep).join('/');
+      const renamed = rel === 'ptc.md' ? 'main.md' : rel === 'super-ptc.md' ? 'super.md' : rel;
+      const target = join(targetDir, ...renamed.split('/'));
+      try {
+        if (existsSync(target)) continue;
+        mkdirSync(join(target, '..'), { recursive: true });
+        copyFileSync(file, target);
+      } catch {
+        ok = false;
+      }
+    }
+    if (!ok) continue;
+    try {
+      rmSync(source, { recursive: true, force: true });
+    } catch {
+      // 删除失败忽略：文件已迁移，下次启动重试清理
+    }
+  }
+}
+
 /** 读取 manifest（缺失/损坏返回空 manifest） */
 function readManifest(manifestPath: string): SeedManifest {
   try {
@@ -213,7 +250,20 @@ function remapLegacyManifest(files: Record<string, string>): Record<string, stri
     const mapped = `prompt/${rel.slice('prompts/'.length)}`;
     if (!(mapped in out)) out[mapped] = hash;
   }
-  return out;
+  // code-mode → ptc 目录/文件重命名：把旧 manifest 键映射到新路径，
+  // 保证用户修改过的旧提示词在迁移后仍被判定为“用户版”，不会被新版覆盖。
+  const renamed: Record<string, string> = {};
+  for (const [rel, hash] of Object.entries(out)) {
+    if (rel.startsWith('prompt/code-mode/')) {
+      const file = rel.slice('prompt/code-mode/'.length);
+      const name = file === 'ptc.md' ? 'main.md' : file === 'super-ptc.md' ? 'super.md' : file;
+      const mapped = `prompt/ptc/${name}`;
+      if (!(mapped in renamed)) renamed[mapped] = hash;
+      continue;
+    }
+    renamed[rel] = hash;
+  }
+  return renamed;
 }
 
 function writeManifest(manifestPath: string, manifest: SeedManifest): void {
@@ -257,6 +307,7 @@ export function seedBuiltinAgentPrompts(env: Environment): boolean {
       // 复制源可能是历史构建产物：先清理废弃路径，再把旧 prompts/ 层归位
       cleanupDeprecatedSeedPaths(dest);
       migrateLegacyPromptLayout(dest);
+      migrateLegacyPtcPrompt(dest);
       const files: Record<string, string> = {};
       for (const file of listFilesRecursive(src)) {
         const rel = relative(src, file).split(sep).join('/');
@@ -270,6 +321,7 @@ export function seedBuiltinAgentPrompts(env: Environment): boolean {
     // 已初始化：先清理历史遗留的废弃路径，再把旧布局迁入 prompt/，最后做逐文件内容指纹同步
     cleanupDeprecatedSeedPaths(dest);
     migrateLegacyPromptLayout(dest);
+    migrateLegacyPtcPrompt(dest);
     const manifestPath = join(dest, MANIFEST_FILE);
     const oldManifest = readManifest(manifestPath);
     const previousFiles = remapLegacyManifest(oldManifest.files);

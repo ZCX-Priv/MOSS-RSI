@@ -1,4 +1,4 @@
-# PTC / 代码模式最佳实践
+# PTC 最佳实践
 
 ## 适用场景与入口判据
 
@@ -44,8 +44,8 @@ return { texts };
 ## 嵌套与限额
 
 - `tools.run_code` 可以嵌套调用；顶层算第 1 层，嵌套一次 +1。
-- 最大嵌套层数由设置中的 `agent.codeMode.maxNestedDepth` 控制（0 = 不限制）。
-- 同时运行的 `run_code` 子进程上限由 `agent.codeMode.maxConcurrentPrograms` 控制（0 = 不限制）。
+- 最大嵌套层数由设置中的 `agent.ptc.maxNestedDepth` 控制（0 = 不限制）。
+- 同时运行的 `run_code` 子进程上限由 `agent.ptc.maxConcurrentPrograms` 控制（0 = 不限制）。
 - 最大并行子调用数由 `maxParallelSubCalls` 控制。
 
 ## 完全体（fullAccess）
@@ -63,7 +63,7 @@ return { texts };
 ## UI 与产物
 
 - 需要渲染智能界面时使用 `ui` 命名空间（如 `ui.render`）；大段 UI 先按块建变量再组装。
-- UI SDK 的完整说明在 `agent/prompt/code-mode/ui-sdk.md`，需要时再读取。
+- UI SDK 的完整说明在 `agent/prompt/ptc/ui-sdk.md`，需要时再读取。
 - 任务产出文件或修改代码时，在最终总结末尾用独立行列出关键产物路径。
 
 ## 常见失误
@@ -77,5 +77,5 @@ return { texts };
 
 ## 相关源码与提示词
 
-- `agent/prompt/code-mode/ptc.md`、`super-ptc.md`、`runtime-full.md`、`runtime-sandbox.md`、`ai-recipes.md`、`ui-sdk.md`
+- `agent/prompt/ptc/main.md`、`super.md`、`runtime-full.md`、`runtime-sandbox.md`、`ai-recipes.md`、`ui-sdk.md`
 - `src/modules/tools/run_code/`

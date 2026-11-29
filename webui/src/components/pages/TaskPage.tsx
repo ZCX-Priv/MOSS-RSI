@@ -1500,7 +1500,7 @@ export function TaskPage({ onOpenOverlay }: TaskPageProps) {
 
   /** 虚拟列表条目：消息 / 待办头 / 正文 / 连续过程段 / 简洁挡一轮（子消息复用 renderMessage） */
   const renderItem = useCallback(
-    (item: ChatListItem, index: number, inViewport: boolean) => {
+    (item: ChatListItem, index: number, inViewport: boolean, stickyActive: boolean) => {
       if (item.kind === 'round') {
         return (
           <div className="min-w-0 px-4 pb-4 pt-0.5">
@@ -1508,6 +1508,7 @@ export function TaskPage({ onOpenOverlay }: TaskPageProps) {
               round={item.round}
               sessionId={taskId}
               level={stepDisplay}
+              sticky={stickyActive}
               renderChild={(child, mode) => renderMessage(child, index, inViewport, mode)}
             />
           </div>
@@ -1528,6 +1529,7 @@ export function TaskPage({ onOpenOverlay }: TaskPageProps) {
               sessionId={taskId}
               level={stepDisplay}
               foldable={stepDisplay !== 'detailed' && stepDisplay !== 'raw'}
+              sticky={stickyActive}
               renderChild={(child, mode) => renderMessage(child, index, inViewport, mode)}
             />
           </div>
@@ -1550,6 +1552,7 @@ export function TaskPage({ onOpenOverlay }: TaskPageProps) {
               sessionId={taskId}
               level={stepDisplay}
               foldable={stepDisplay !== 'detailed' && stepDisplay !== 'raw'}
+              sticky={stickyActive}
               renderChild={(child, mode) => renderMessage(child, index, inViewport, mode)}
             />
           </div>

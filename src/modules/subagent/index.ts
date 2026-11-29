@@ -31,6 +31,7 @@ class SubagentModule implements Module {
         eventBus: ctx.eventBus,
         logger: ctx.logger,
         services: ctx.services,
+        env: ctx.env,
       });
       ctx.services.register(ServiceNames.SUBAGENT_RUNNER, this.runner, {
         scope: 'subagent',

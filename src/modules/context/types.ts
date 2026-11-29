@@ -169,6 +169,25 @@ export interface ToolResultSummaryConfig {
   minChars: number;
 }
 
+/** 环境位置探测（城市级 IP 定位；失败回退时区） */
+export interface LocationConfig {
+  enabled: boolean;
+  /** 按顺序尝试的 IP 定位端点 */
+  endpoints: string[];
+  /** 单端点超时（ms） */
+  timeoutMs: number;
+  /** 结果缓存时长（小时） */
+  cacheTtlHours: number;
+}
+
+export interface LocationResult {
+  /** 展示文本：中国·上海 / 时区 Asia/Shanghai（UTC+08:00） */
+  text: string;
+  source: 'ip' | 'timezone';
+  /** 采集时间（ms） */
+  at: number;
+}
+
 export interface ContextEngineConfig {
   compaction: CompactionConfig;
   healer: HealerConfig;
@@ -187,6 +206,8 @@ export interface ContextEngineConfig {
   thinking: ThinkingReplayConfig;
   /** 上下文过半提醒（默认开；每轮注入、不持久化） */
   pressureReminder: ContextPressureConfig;
+  /** 环境位置探测（默认开；会话首条 env-context 使用） */
+  location: LocationConfig;
   /**
    * 单次 LLM 请求体字节上限（序列化后的 JSON body）。
    * 用途：token 预算看不到图片 base64 字节，服务端却按字节判 413；
@@ -232,6 +253,13 @@ export const DEFAULT_CONTEXT_PRESSURE_CONFIG: ContextPressureConfig = {
   ratio: 0.5,
   growthTokens: 8000,
   bandStep: 0.1,
+};
+
+export const DEFAULT_LOCATION_CONFIG: LocationConfig = {
+  enabled: true,
+  endpoints: ['https://ipapi.co/json/', 'https://ipinfo.io/json'],
+  timeoutMs: 1500,
+  cacheTtlHours: 24,
 };
 
 export const DEFAULT_HEALER_CONFIG: HealerConfig = {
@@ -295,6 +323,7 @@ export const DEFAULT_CONTEXT_CONFIG: ContextEngineConfig = {
   imageOptimization: { ...DEFAULT_IMAGE_OPTIMIZATION_CONFIG },
   thinking: { ...DEFAULT_THINKING_REPLAY_CONFIG },
   pressureReminder: { ...DEFAULT_CONTEXT_PRESSURE_CONFIG },
+  location: { ...DEFAULT_LOCATION_CONFIG },
   maxRequestBytes: DEFAULT_MAX_REQUEST_BYTES,
 };
 

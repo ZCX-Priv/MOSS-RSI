@@ -184,7 +184,13 @@ export interface VirtualListProps<T> {
    * 传「当前视口」而非「上一帧也可见」：新滚入视口的条目若先占位再升级，
    * 长块高度变化会造成上滑时闪屏与位置抖动。
    */
-  renderItem: (item: T, index: number, inViewport: boolean) => ReactNode;
+  renderItem: (
+    item: T,
+    index: number,
+    inViewport: boolean,
+    /** 该条目是否为「视口顶部当前活动条目」：仅它允许折叠栏吸顶，避免多条 sticky 叠字 */
+    stickyActive: boolean,
+  ) => ReactNode;
   /** 附加到滚动容器的 className（默认已含 h-full overflow-y-auto） */
   className?: string;
   /** 内容最顶部的常驻节点（如「上滑加载更早」提示） */
@@ -247,6 +253,9 @@ export function VirtualList<T>({
   const [range, setRange] = useState<{ start: number; end: number }>({ start: 0, end: 0 });
   /** 精确视口区间（不含 overscan）：宿主据此判定「首屏可见项」→ 可见项首帧渲染终态 */
   const [visibleRange, setVisibleRange] = useState<{ start: number; end: number }>({ start: 0, end: 0 });
+  /** 视口顶部所属条目下标：只有该条目的折叠栏允许 sticky（避免虚拟列表多条同时吸附叠字） */
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const activeIndexRef = useRef(-1);
   /** 布局版本号：前缀和变化时递增以触发重渲染（应用新 spacer 高度）；
    *  同时作为「实测+重排+贴底」effect 的触发依赖（布局窗口变化后才需要重新校准） */
   const [layoutSeq, setLayoutSeq] = useState(0);
@@ -498,6 +507,12 @@ export function VirtualList<T>({
       const effectiveTop = bottomIntent
         ? Math.max(0, Math.min(total, chromeTotal - sc.clientHeight - headerH))
         : Math.max(0, Math.min(total, sc.scrollTop - headerH));
+      // 当前活动条目：视口顶部落在哪条消息内。只允许它的折叠栏 sticky。
+      const nextActive = findItemAt(prefixRef.current, effectiveTop);
+      if (activeIndexRef.current !== nextActive) {
+        activeIndexRef.current = nextActive;
+        setActiveIndex(nextActive);
+      }
       // 速度预测 + 单帧跳变：跳变幅度直接计入 overscan（覆盖拖动滚动条一步到位），
       // 由 MAX_DYNAMIC_OVERSCAN_PX 与 MAX_RENDER_ITEMS 双重兜底，不会无限挂载。
       const jumpPx = Math.max(
@@ -1259,7 +1274,7 @@ export function VirtualList<T>({
         const inViewport = index >= visibleRange.start && index < visibleRange.end;
         return (
           <div key={key} data-vl-key={key} ref={cellRef} style={{ contain: 'layout style' }}>
-            {renderItem(item, index, inViewport)}
+            {renderItem(item, index, inViewport, index === activeIndex)}
           </div>
         );
       })}

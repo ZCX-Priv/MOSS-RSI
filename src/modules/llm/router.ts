@@ -6,6 +6,7 @@ import { flattenModels } from '../../core/provider-utils';
 import { getProvider } from './providers';
 import { httpRequest, type HttpResponse } from './client';
 import { parseSSEStream } from './stream';
+import { CacheBarrier, buildCacheKey, type CacheBarrierConfig } from './cache-barrier';
 import { LLMError } from './types';
 import { serializedBodyBytes, shrinkUnifiedRequest, type ShrinkOptions } from './request-budget';
 import { DEFAULT_MAX_REQUEST_BYTES, MIN_MAX_REQUEST_BYTES } from '../context/types';
@@ -30,6 +31,8 @@ export class LLMRouterImpl implements LLMRouter {
   private readonly config: ConfigService;
   private readonly eventBus: EventBus;
   private readonly logger: Logger;
+  /** 同前缀首请求缓存预热屏障（DeepSeek 等异步写缓存的 provider） */
+  private readonly cacheBarrier = new CacheBarrier();
 
   constructor(config: ConfigService, eventBus: EventBus, logger: Logger) {
     this.config = config;
@@ -40,84 +43,120 @@ export class LLMRouterImpl implements LLMRouter {
   async complete(req: UnifiedRequest, signal?: AbortSignal): Promise<UnifiedResponse> {
     const cfg = this.resolveModel(req.model);
     const provider = getProvider(cfg.format);
+    const warm = this.resolveCacheWarmup();
+    const cacheKey = buildCacheKey(req, cfg.model, cfg.endpoint);
+    const release = await this.cacheBarrier.acquire(cacheKey, warm, signal);
 
-    const resp = await this.sendWithByteGuard(
-      provider,
-      cfg,
-      req,
-      false,
-      provider.resolveEndpoint(cfg),
-      signal,
-    );
-
-    if (!resp.text) {
-      throw new LLMError('Empty response body', resp.status, false);
-    }
-
-    let raw: unknown;
     try {
-      raw = JSON.parse(resp.text);
-    } catch (err) {
-      throw new LLMError(
-        `Invalid JSON response: ${err instanceof Error ? err.message : err}`,
-        resp.status,
+      const resp = await this.sendWithByteGuard(
+        provider,
+        cfg,
+        req,
         false,
-        resp.text,
+        provider.resolveEndpoint(cfg),
+        signal,
       );
+
+      if (!resp.text) {
+        throw new LLMError('Empty response body', resp.status, false);
+      }
+
+      let raw: unknown;
+      try {
+        raw = JSON.parse(resp.text);
+      } catch (err) {
+        throw new LLMError(
+          `Invalid JSON response: ${err instanceof Error ? err.message : err}`,
+          resp.status,
+          false,
+          resp.text,
+        );
+      }
+
+      const result = provider.transformResponse(raw);
+
+      // 响应后 hook
+      await this.eventBus.broadcast('llm:response:after', {
+        provider: cfg.format,
+        model: cfg.model,
+        usage: result.usage,
+      });
+
+      return result;
+    } finally {
+      release();
     }
-
-    const result = provider.transformResponse(raw);
-
-    // 响应后 hook
-    await this.eventBus.broadcast('llm:response:after', {
-      provider: cfg.format,
-      model: cfg.model,
-      usage: result.usage,
-    });
-
-    return result;
   }
 
   async *stream(req: UnifiedRequest, signal?: AbortSignal): AsyncIterable<StreamDelta> {
     const cfg = this.resolveModel(req.model);
     const provider = getProvider(cfg.format);
+    const warm = this.resolveCacheWarmup();
+    const cacheKey = buildCacheKey(req, cfg.model, cfg.endpoint);
+    const release = await this.cacheBarrier.acquire(cacheKey, warm, signal);
+    let released = false;
+    const releaseOnce = (): void => {
+      if (released) return;
+      released = true;
+      release();
+    };
 
-    const resp = await this.sendWithByteGuard(
-      provider,
-      cfg,
-      req,
-      true,
-      this.resolveStreamEndpoint(provider, cfg),
-      signal,
-    );
+    try {
+      const resp = await this.sendWithByteGuard(
+        provider,
+        cfg,
+        req,
+        true,
+        this.resolveStreamEndpoint(provider, cfg),
+        signal,
+      );
 
-    if (!resp.stream) {
-      throw new LLMError('No stream in response', resp.status, false);
-    }
-    // 双保险：client.ts 已检查流式状态码，这里再校验一次
-    if (resp.status >= 400) {
-      throw new LLMError(`LLM stream HTTP ${resp.status}`, resp.status, false);
-    }
-
-    // 空闲超时可配置（config.agent.llmStreamIdleTimeoutMs）：长程任务/推理型模型长思考
-    // 需要放宽，避免 5 分钟空档把仍在思考的 run 误判为超时而中断
-    const idleTimeoutMs = this.resolveStreamIdleTimeoutMs();
-
-    for await (const chunkText of parseSSEStream(resp.stream, { idleTimeoutMs })) {
-      const delta = provider.transformStreamChunk(chunkText);
-      if (delta === null) continue;
-      if (Array.isArray(delta)) {
-        for (const d of delta) yield d;
-      } else {
-        yield delta;
+      if (!resp.stream) {
+        throw new LLMError('No stream in response', resp.status, false);
       }
-    }
+      // 双保险：client.ts 已检查流式状态码，这里再校验一次
+      if (resp.status >= 400) {
+        throw new LLMError(`LLM stream HTTP ${resp.status}`, resp.status, false);
+      }
 
-    await this.eventBus.broadcast('llm:response:after', {
-      provider: cfg.format,
-      model: cfg.model,
-      stream: true,
-    });
+      // 空闲超时可配置（config.agent.llmStreamIdleTimeoutMs）：长程任务/推理型模型长思考
+      // 需要放宽，避免 5 分钟空档把仍在思考的 run 误判为超时而中断
+      const idleTimeoutMs = this.resolveStreamIdleTimeoutMs();
+
+      for await (const chunkText of parseSSEStream(resp.stream, { idleTimeoutMs })) {
+        const delta = provider.transformStreamChunk(chunkText);
+        if (delta === null) continue;
+        // 首个 delta 说明服务端已处理完输入（前缀缓存写入窗口开始）；
+        // 释放等待者，让同前缀并行请求开始命中缓存。
+        releaseOnce();
+        if (Array.isArray(delta)) {
+          for (const d of delta) yield d;
+        } else {
+          yield delta;
+        }
+      }
+
+      await this.eventBus.broadcast('llm:response:after', {
+        provider: cfg.format,
+        model: cfg.model,
+        stream: true,
+      });
+    } finally {
+      releaseOnce();
+    }
+  }
+
+  /** 读取缓存预热配置（旧配置缺失时默认关闭，避免意外串行） */
+  private resolveCacheWarmup(): CacheBarrierConfig {
+    const warm = this.config.getAppConfig().agent.cacheWarmup;
+    return (
+      warm ?? {
+        enabled: false,
+        timeoutMs: 8000,
+        warmedTtlMs: 1_800_000,
+        settleMs: 300,
+      }
+    );
   }
 
   // ========================================================================
