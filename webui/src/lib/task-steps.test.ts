@@ -278,7 +278,7 @@ describe('待办节点位置与多待办合并', () => {
     expect(nodes[0].blocks.map((block) => block.kind)).toEqual(['todoCard', 'body', 'run']);
   });
 
-  it('多个 in_progress 合并为一个节点（标题 & 连接），全部结束后才收口', () => {
+  it('同批次累计标题；批次结束收口，下一项另开新节点', () => {
     const foldKeys = createFoldKeyStore();
     const m1 = assistant('a1', {
       toolCalls: [todoCall('t-todo-1')],
@@ -287,10 +287,10 @@ describe('待办节点位置与多待办合并', () => {
     const first = buildChatItems([user('u1'), m1], 'standard', { foldKeys });
     let nodes = todoSteps(first);
     expect(nodes).toHaveLength(1);
-    expect(nodes[0].title).toBe('任务1&任务2');
+    expect(nodes[0].title).toBe('任务1 & 任务2');
     expect(nodes[0].status).toBe('in_progress');
 
-    // 1 完成、2 仍在进行：同一节点继续，标题只保留进行中项
+    // 1 完成、2 仍在进行：同一批次节点继续，标题继续累计两项
     const m2 = assistant('a2', {
       content: '继续',
       toolCalls: [todoCall('t-todo-2')],
@@ -300,19 +300,42 @@ describe('待办节点位置与多待办合并', () => {
     nodes = todoSteps(second);
     expect(nodes).toHaveLength(1);
     expect(nodes[0].key).toBe(todoSteps(first)[0].key);
-    expect(nodes[0].title).toBe('任务2');
+    expect(nodes[0].title).toBe('任务1 & 任务2');
     expect(nodes[0].status).toBe('in_progress');
 
-    // 全部结束：节点收口为 completed
+    // 1&2 全部完成、3 开始：旧批次以「任务1 & 任务2」收口，3 另开新节点
     const m3 = assistant('a3', {
-      content: '完成',
+      content: '进入下一项',
       toolCalls: [todoCall('t-todo-3')],
-      todoSnapshot: [todoItem('1', 'completed'), todoItem('2', 'completed')],
+      todoSnapshot: [
+        todoItem('1', 'completed'),
+        todoItem('2', 'completed'),
+        todoItem('3', 'in_progress'),
+      ],
     });
     const third = buildChatItems([user('u1'), m1, m2, m3], 'standard', { foldKeys });
     nodes = todoSteps(third);
-    expect(nodes).toHaveLength(1);
+    expect(nodes).toHaveLength(2);
+    expect(nodes[0].title).toBe('任务1 & 任务2');
     expect(nodes[0].status).toBe('completed');
+    expect(nodes[1].title).toBe('任务3');
+    expect(nodes[1].status).toBe('in_progress');
+
+    // 3 完成：第二个节点收口
+    const m4 = assistant('a4', {
+      content: '完成',
+      toolCalls: [todoCall('t-todo-4')],
+      todoSnapshot: [
+        todoItem('1', 'completed'),
+        todoItem('2', 'completed'),
+        todoItem('3', 'completed'),
+      ],
+    });
+    const fourth = buildChatItems([user('u1'), m1, m2, m3, m4], 'standard', { foldKeys });
+    nodes = todoSteps(fourth);
+    expect(nodes).toHaveLength(2);
+    expect(nodes[1].title).toBe('任务3');
+    expect(nodes[1].status).toBe('completed');
   });
 });
 

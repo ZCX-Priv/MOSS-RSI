@@ -163,7 +163,11 @@ import { api } from '../../api/http';
 import { wsClient } from '../../api/ws';
 import { hydrateAgentBus } from '../../lib/agent-bus';
 import { copyText } from '../../lib/clipboard';
-import { usePersistentState } from '../../lib/ui-state';
+import { setUiState, usePersistentState } from '../../lib/ui-state';
+import {
+  thinkingManualClosedStateKey,
+  thinkingOpenStateKey,
+} from '../../lib/thinking-ui';
 import type { TaskMessage, TodoItem, SidebarTab, CompactPreview, ContextStats, AskQuestion } from '../../types/api';
 
 // 稳定引用的空数组，避免 useStore 选择器每次返回新 [] 触发 useSyncExternalStore 无限循环
@@ -1518,7 +1522,7 @@ export function TaskPage({ onOpenOverlay }: TaskPageProps) {
       }
       if (item.kind === 'todo') {
         return (
-          <div className="min-w-0 px-4 pb-1 pt-0.5">
+          <div className="min-w-0 px-4 pb-1 pt-0">
             <TodoFoldRow
               todo={item.todo}
               sessionId={taskId}
@@ -1530,10 +1534,10 @@ export function TaskPage({ onOpenOverlay }: TaskPageProps) {
         );
       }
       if (item.kind === 'body') {
-        // 正文后紧跟待办节点：收紧底部留白，避免包裹层内外边距叠加出现大空隙
+        // 正文后紧跟待办节点：与「工具行 → 正文」对齐，只保留待办标题栏自身的行内边距
         const followedByTodo = chatItems[index + 1]?.kind === 'todo';
         return (
-          <div className={cn('min-w-0 px-4', followedByTodo ? 'pb-1' : 'pb-3')}>
+          <div className={cn('min-w-0 px-4', followedByTodo ? 'pb-0' : 'pb-3')}>
             {renderMessage(item.message, index, inViewport, 'body')}
           </div>
         );
@@ -2698,22 +2702,9 @@ const MessageBubble = memo(function MessageBubble({ sessionId, message, orderBas
   // key 带会话与挡位：旧消息 id 可能是 `h<index>`，不带会话前缀会跨会话冲突；切挡位按新默认值重置。
   // 所有挡位（含详细 / 原始内容）默认收起，只显示状态行。
   const [thinkingOpen, setThinkingOpen] = usePersistentState(
-    `${sessionId}:${message.id}:thinking:${stepDisplay}`,
+    thinkingOpenStateKey(sessionId, message.id, stepDisplay),
     false,
   );
-  // 思考流式时自动展开思考正文；思考结束/开始调用工具（true→false）时自动收起；
-  // 下一次思考开始再自动展开。ref 记上一次状态：历史已完成消息挂载时保持持久化的展开状态。
-  const prevThinkingStreamingRef = useRef(message.thinkingStreaming === true);
-  useEffect(() => {
-    if (!showThinking) return;
-    const streaming = message.thinkingStreaming === true;
-    if (streaming) {
-      setThinkingOpen(true);
-    } else if (prevThinkingStreamingRef.current) {
-      setThinkingOpen(false);
-    }
-    prevThinkingStreamingRef.current = streaming;
-  }, [showThinking, message.thinkingStreaming, setThinkingOpen]);
   // 原文/译文显示选择：按消息记住；默认原文，点击「译文」后才按需翻译
   const [thinkingView, setThinkingView] = usePersistentState<ThinkingView>(
     `${sessionId}:${message.id}:thinkingView`,
@@ -3014,7 +3005,20 @@ const MessageBubble = memo(function MessageBubble({ sessionId, message, orderBas
           open={thinkingOpen}
           onToggle={(e) => setThinkingOpen((e.currentTarget as HTMLDetailsElement).open)}
         >
-          <summary className="flex min-w-0 cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+          <summary
+            className="flex min-w-0 cursor-pointer items-center gap-1.5 text-xs text-muted-foreground"
+            onClick={(e) => {
+              // 仅用户点击触发（程序化 setUiState 不触发 click）：记录本次是手动收起还是手动展开，
+              // 供聚合行展开时决定是否强制展开该思考正文。
+              const details = e.currentTarget.parentElement;
+              if (details instanceof HTMLDetailsElement) {
+                setUiState(
+                  thinkingManualClosedStateKey(sessionId, message.id, stepDisplay),
+                  details.open,
+                );
+              }
+            }}
+          >
             <ChevronRight className="size-3.5 shrink-0 transition-transform group-open:rotate-90" />
             {message.thinkingStreaming ? (
               <Loader2 className="size-3.5 shrink-0 animate-spin" />

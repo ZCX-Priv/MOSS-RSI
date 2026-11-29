@@ -13,17 +13,22 @@
 //
 // 计时：仅步骤层级行（待办节点 / 一轮回复 / 无待办时的顶层过程行）显示整步墙钟总时长；
 // 待办节点内部的过程行不再显示每次调用时长。所有计时紧跟标题内联展示（不再贴最右）。
-// 过程段摘要动态化：思考中 →「思考中 · 思考时长」；纯思考结束 →「已完成思考 · 思考时长」；
-// 一旦聚合内含工具 → 直接显示工具操作汇总。简洁/标准挡不显示思考预览。
-// 自动开合：思考流式时展开过程行（内部思考正文同步展开）；思考结束/调工具时收起。
+// 过程段摘要动态化：思考中 →「思考中 · 思考时长 · 最新片段」；纯思考结束 →「已完成思考 · 思考时长」；
+// 一旦聚合内含工具 → 直接显示工具操作汇总。流式预览仅聚合行展示，消息级思考行不展示。
+// 开合策略：不再自动展开（思考开始不会拉开收起中的聚合行；后续轮次也不自动展开）。
+// - 手动展开聚合行：运行中联动展开内部思考正文；运行结束后手动展开不自动展开内容；
+// - 手动收起聚合行：联动收起内部思考正文；
+// - 自动收起：思考结束收起思考正文；聚合运行结束收起聚合行 + 思考正文。
+// 阶梯吸顶：待办栏吸附滚动区顶部；内部过程栏通过 --todo-fold-header-h 吸附在待办栏下方；
+// 一轮回复栏吸附顶部。内容滚完后随内容一起滚走。
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { ChevronRight, Circle, CircleCheck, CircleX, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { usePersistentState } from '../../lib/ui-state';
+import { getUiState, setUiState, usePersistentState } from '../../lib/ui-state';
 import {
   hasStats,
   type CompactRound,
@@ -32,9 +37,14 @@ import {
   type StepStatus,
   type TodoStep,
 } from '../../lib/task-steps';
-import { formatThinkingSeconds } from '../../lib/thinking-preview';
+import { formatThinkingSeconds, thinkingPreview } from '../../lib/thinking-preview';
+import {
+  thinkingManualClosedStateKey,
+  thinkingOpenStateKey,
+} from '../../lib/thinking-ui';
 import type { StepDisplayLevel } from '../../store';
 import type { TaskMessage } from '../../types/api';
+import { ThinkingPreview } from './ThinkingPreview';
 import { TodoProgressCard } from './TodoProgressCard';
 
 /** 子消息渲染模式：all = 完整消息；body = 仅正文；thinking = 仅思考；tools = 仅工具卡 */
@@ -73,6 +83,28 @@ function useStepNow(running: boolean): number {
     return () => window.clearInterval(id);
   }, [running]);
   return nowMs;
+}
+
+/** 测量吸顶标题栏实际高度（阶梯置顶偏移用；换行/缩放时随 ResizeObserver 更新） */
+function useElementHeight(ref: { current: HTMLElement | null }, enabled: boolean): number {
+  const [height, setHeight] = useState(0);
+  useLayoutEffect(() => {
+    if (!enabled) {
+      setHeight(0);
+      return;
+    }
+    const el = ref.current;
+    if (!el) {
+      setHeight(0);
+      return;
+    }
+    const update = (): void => setHeight(el.getBoundingClientRect().height);
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ref, enabled]);
+  return height;
 }
 
 /** 整步墙钟耗时（毫秒）：运行中用当前时刻，结束后用冻结终止时刻；缺数据返回 null */
@@ -154,6 +186,46 @@ function thinkingDurationMs(messages: readonly TaskMessage[], nowMs: number): nu
     if (ms !== null) total = (total ?? 0) + ms;
   }
   return total;
+}
+
+/** 聚合内最后一条流式思考消息的尾部预览 */
+function latestStreamingThinkingPreview(messages: readonly TaskMessage[]): string {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i];
+    if ((message.thinking ?? '').trim() && message.thinkingStreaming) {
+      return thinkingPreview(message.thinking);
+    }
+  }
+  return '';
+}
+
+/** 收起聚合内的思考正文（不修改手动收起标记） */
+function collapseInnerThinking(
+  sessionId: string,
+  level: StepDisplayLevel,
+  messages: readonly TaskMessage[],
+): void {
+  for (const message of messages) {
+    setUiState(thinkingOpenStateKey(sessionId, message.id, level), false);
+  }
+}
+
+/**
+ * 聚合行手动展开时联动展开思考正文：
+ * - 仅当该聚合仍在运行中才展开；运行结束后手动展开不自动展开内容；
+ * - 跳过用户手动收起过的行（会话内保留用户意图）。
+ */
+function expandInnerThinking(
+  sessionId: string,
+  level: StepDisplayLevel,
+  messages: readonly TaskMessage[],
+  running: boolean,
+): void {
+  if (!running) return;
+  for (const message of messages) {
+    if (getUiState(thinkingManualClosedStateKey(sessionId, message.id, level), false)) continue;
+    setUiState(thinkingOpenStateKey(sessionId, message.id, level), true);
+  }
 }
 
 function StatusIcon({ status }: { status: StepStatus }) {
@@ -239,16 +311,27 @@ export function TodoFoldRow({
   // 墙钟计时：进行中实时递增，完成后冻结
   const running = todo.status === 'in_progress';
   const nowMs = useStepNow(running);
+  // 吸顶标题栏高度：作为内部过程栏的阶梯置顶偏移
+  const headerRef = useRef<HTMLButtonElement | null>(null);
+  const headerHeight = useElementHeight(headerRef, foldable);
 
   return (
-    <div className={cn('flex min-w-0 flex-col', className)}>
+    <div
+      className={cn('flex min-w-0 flex-col', className)}
+      style={
+        headerHeight > 0
+          ? ({ '--todo-fold-header-h': `${headerHeight}px` } as CSSProperties)
+          : undefined
+      }
+    >
       {foldable ? (
         <button
+          ref={headerRef}
           type="button"
           aria-expanded={open}
           title={open ? t('task.step.collapse') : t('task.step.expand')}
           onClick={toggleOpen}
-          className="flex w-full min-w-0 cursor-pointer items-center gap-1.5 py-1 text-left"
+          className="sticky top-0 z-10 flex w-full min-w-0 cursor-pointer items-center gap-1.5 bg-background pt-1 pb-1.5 text-left"
         >
           <ChevronRight
             className={cn(
@@ -267,7 +350,7 @@ export function TodoFoldRow({
           />
         </button>
       ) : (
-        <div className="flex w-full min-w-0 items-center gap-1.5 py-1">
+        <div className="sticky top-0 z-10 flex w-full min-w-0 items-center gap-1.5 bg-background py-1">
           <StatusIcon status={todo.status} />
           <span className={titleClassName}>{todo.title}</span>
           <StepElapsed
@@ -281,7 +364,7 @@ export function TodoFoldRow({
       )}
 
       {expanded && todo.blocks.length > 0 && (
-        <div className="mt-0.5 ml-[7px] flex min-w-0 flex-col gap-1 border-l border-border/60 pl-3">
+        <div className="ml-[7px] flex min-w-0 flex-col gap-1 border-l border-border/60 pl-3">
           {todo.blocks.map((block) => {
             if (block.kind === 'body') {
               return (
@@ -330,9 +413,10 @@ export interface ProcessFoldRowProps {
 
 /**
  * 连续过程段：工具栏式摘要行（左箭头 + 图标 + 灰色统计 + 内联计时）。
- * 思考流式时摘要为「思考中 · 思考时长」；纯思考结束为「已完成思考 · 思考时长」；
+ * 思考流式时摘要为「思考中 · 思考时长 · 最新片段」；纯思考结束为「已完成思考 · 思考时长」；
  * 含工具时直接显示工具操作汇总 + 步骤总时长（仅步骤层级行）。
- * 自动开合：思考流式时展开；思考结束/开始调工具时收起；下一次思考再展开。
+ * 不自动展开：思考开始不会拉开收起中的聚合行；手动开合联动内部思考正文。
+ * 自动收起：思考结束收起思考正文；聚合运行结束收起聚合行与思考正文。
  */
 export function ProcessFoldRow({
   run,
@@ -353,6 +437,9 @@ export function ProcessFoldRow({
   const thinkingStreaming = isThinkingStreaming(thinkingMessages);
   const nowMs = useStepNow(run.running || thinkingStreaming);
   const thinkMs = thinkingDurationMs(thinkingMessages, nowMs);
+  const thinkingPreviewText = thinkingStreaming
+    ? latestStreamingThinkingPreview(thinkingMessages)
+    : '';
   // 纯思考行展示思考专属时长；含工具行展示步骤总时长（且仅步骤层级行展示）
   const showThinkingDuration = !hasToolStats && run.hasThinking;
   const label = thinkingStreaming
@@ -363,14 +450,31 @@ export function ProcessFoldRow({
         ? t('task.thinkingDone')
         : summary;
 
-  // 自动开合：思考流式时展开；思考结束/开始调工具（true→false）时收起。
-  // ref 记上一次状态：历史已完成行挂载时保持用户持久化的展开状态。
+  // 思考结束（开始调工具/正文）：收起已完成的思考正文（聚合行保持）
   const prevThinkingStreamingRef = useRef(thinkingStreaming);
   useEffect(() => {
-    if (thinkingStreaming) setOpen(true);
-    else if (prevThinkingStreamingRef.current) setOpen(false);
+    if (prevThinkingStreamingRef.current && !thinkingStreaming) {
+      collapseInnerThinking(sessionId, level, thinkingMessages);
+    }
     prevThinkingStreamingRef.current = thinkingStreaming;
-  }, [thinkingStreaming, setOpen]);
+  }, [thinkingStreaming, sessionId, level, thinkingMessages]);
+
+  // 聚合运行结束：自动收起聚合行 + 内部思考正文（ref 避免历史已完成行挂载时误收）
+  const prevRunningRef = useRef(run.running);
+  useEffect(() => {
+    if (prevRunningRef.current && !run.running) {
+      setOpen(false);
+      collapseInnerThinking(sessionId, level, thinkingMessages);
+    }
+    prevRunningRef.current = run.running;
+  }, [run.running, setOpen, sessionId, level, thinkingMessages]);
+
+  const handleToggle = (): void => {
+    const next = !open;
+    setOpen(next);
+    if (next) expandInnerThinking(sessionId, level, thinkingMessages, run.running);
+    else collapseInnerThinking(sessionId, level, thinkingMessages);
+  };
 
   // 逐条渲染片段：只在需要显示时构造 React 元素（收起态不为隐藏内容做无效工作）
   const renderParts = (): ReactNode =>
@@ -390,8 +494,9 @@ export function ProcessFoldRow({
         type="button"
         aria-expanded={open}
         title={open ? t('task.step.collapse') : t('task.step.expand')}
-        onClick={() => setOpen(!open)}
-        className="flex w-full min-w-0 cursor-pointer items-center gap-1.5 py-0.5 text-left"
+        onClick={handleToggle}
+        style={{ top: 'var(--todo-fold-header-h, 0px)' }}
+        className="sticky z-10 flex w-full min-w-0 cursor-pointer items-center gap-1.5 bg-background py-0.5 text-left"
       >
         <ChevronRight
           className={cn(
@@ -408,7 +513,13 @@ export function ProcessFoldRow({
           <span className="min-w-0 shrink truncate" title={label}>
             {label}
           </span>
-          {thinkingStreaming || showThinkingDuration ? (
+          {thinkingStreaming ? (
+            <>
+              <InlineElapsed ms={thinkMs} />
+              {/* 流式思考预览仅聚合行展示；结束后预览消失 */}
+              <ThinkingPreview text={thinkingPreviewText} className="text-xs" />
+            </>
+          ) : showThinkingDuration ? (
             <InlineElapsed ms={thinkMs} />
           ) : showTotalTimer ? (
             <StepElapsed
@@ -453,6 +564,9 @@ export function RoundFoldNode({
   const thinkingStreaming = isThinkingStreaming(round.messages);
   const nowMs = useStepNow(round.running || thinkingStreaming);
   const thinkMs = thinkingDurationMs(round.messages, nowMs);
+  const thinkingPreviewText = thinkingStreaming
+    ? latestStreamingThinkingPreview(round.messages)
+    : '';
   // 纯思考行展示思考专属时长；含工具行展示本轮总时长
   const showThinkingDuration = !hasToolStats && round.hasThinking;
   const label = thinkingStreaming
@@ -465,16 +579,23 @@ export function RoundFoldNode({
   const finalBody = round.finalBodyId
     ? round.messages.find((message) => message.id === round.finalBodyId)
     : undefined;
+  // 一轮回复不参与自动开合：仅手动开合 + 联动内部思考正文
+  const handleToggle = (): void => {
+    const next = !open;
+    setOpen(next);
+    if (next) expandInnerThinking(sessionId, level, round.messages, round.running);
+    else collapseInnerThinking(sessionId, level, round.messages);
+  };
 
   return (
-    <div className={cn('flex min-w-0 flex-col gap-2', className)}>
+    <div className={cn('flex min-w-0 flex-col', className)}>
       {round.hasFold && (
         <button
           type="button"
           aria-expanded={open}
           title={open ? t('task.step.collapse') : t('task.step.expand')}
-          onClick={() => setOpen(!open)}
-          className="flex w-full min-w-0 cursor-pointer items-center gap-1.5 py-0.5 text-left"
+          onClick={handleToggle}
+          className="sticky top-0 z-10 flex w-full min-w-0 cursor-pointer items-center gap-1.5 bg-background pt-0.5 pb-2 text-left"
         >
           <ChevronRight
             className={cn(
@@ -491,7 +612,13 @@ export function RoundFoldNode({
             <span className="min-w-0 shrink truncate" title={label}>
               {label}
             </span>
-            {thinkingStreaming || showThinkingDuration ? (
+            {thinkingStreaming ? (
+              <>
+                <InlineElapsed ms={thinkMs} />
+                {/* 流式思考预览仅聚合行展示；结束后预览消失 */}
+                <ThinkingPreview text={thinkingPreviewText} className="text-xs" />
+              </>
+            ) : showThinkingDuration ? (
               <InlineElapsed ms={thinkMs} />
             ) : (
               <StepElapsed
@@ -504,21 +631,23 @@ export function RoundFoldNode({
           </span>
         </button>
       )}
-      {open
-        ? round.blocks.map((block) =>
-            block.kind === 'message' ? (
-              <div key={block.key} className="min-w-0">
-                {renderChild(block.message, 'all')}
-              </div>
-            ) : (
-              <div key={block.key} className="min-w-0">
-                <TodoProgressCard todos={block.todos} variant="inline" />
-              </div>
-            ),
-          )
-        : finalBody && (
-            <div className="min-w-0">{renderChild(finalBody, 'body')}</div>
-          )}
+      <div className="flex min-w-0 flex-col gap-2">
+        {open
+          ? round.blocks.map((block) =>
+              block.kind === 'message' ? (
+                <div key={block.key} className="min-w-0">
+                  {renderChild(block.message, 'all')}
+                </div>
+              ) : (
+                <div key={block.key} className="min-w-0">
+                  <TodoProgressCard todos={block.todos} variant="inline" />
+                </div>
+              ),
+            )
+          : finalBody && (
+              <div className="min-w-0">{renderChild(finalBody, 'body')}</div>
+            )}
+      </div>
     </div>
   );
 }

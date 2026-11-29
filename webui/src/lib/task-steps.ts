@@ -41,16 +41,16 @@ export type TodoBlock =
 
 /**
  * 待办步骤（可折叠容器）：
- * 从 todo 工具真正被调用（正文之后）的位置开始，到快照中的 in_progress 全部结束为止；
- * 多个 in_progress 合并为同一节点（标题用 `&` 连接），其间所有内容（正文 + 过程段）
- * 都收在 blocks 里；结束时整段折叠进折叠行。
+ * 从 todo 工具真正被调用（正文之后）的位置开始，到本批次 in_progress 全部结束为止；
+ * 同一批次内的多个待办合并为同一节点（标题用 ` & ` 累计连接），其间所有内容
+ * （正文 + 过程段）都收在 blocks 里；批次结束即收口，下一批另开新节点。
  */
 export interface TodoStep {
   /** `todo:<开节点消息 id>`（虚拟列表稳定 key；一条消息最多开一个节点） */
   key: string;
-  /** 开节点时的首个 in_progress 待办 id（多待办合并节点只用于标识） */
+  /** 开节点时的首个 in_progress 待办 id（批次节点只用于标识） */
   todoId: string;
-  /** 折叠行标题：当前全部 in_progress 待办用 `&` 连接 */
+  /** 折叠行标题：本批次全部进入过 in_progress 的待办用 ` & ` 连接 */
   title: string;
   status: StepStatus;
   blocks: TodoBlock[];
@@ -309,7 +309,7 @@ function todoStepKey(message: TaskMessage): string {
   return `todo:${message.id}`;
 }
 
-/** 新建多待办合并节点：标题为全部 in_progress 项（`&` 连接） */
+/** 新建多待办批次节点：标题为批次全部项（` & ` 连接） */
 function createTodoStep(
   running: readonly TodoItem[],
   message: TaskMessage,
@@ -318,7 +318,7 @@ function createTodoStep(
   return {
     key: todoStepKey(message),
     todoId: running[0]?.id ?? '',
-    title: running.map((item) => item.text).join('&'),
+    title: running.map((item) => item.text).join(' & '),
     status: 'in_progress',
     blocks: [],
     ...(startedAtMs !== null ? { startedAtMs, endedAtMs: startedAtMs } : {}),
@@ -511,11 +511,9 @@ function buildBlockItems(
   const noTodoFold = raw || level === 'detailed';
   const items: ChatListItem[] = [];
   let todo: TodoStep | null = null;
-  /** 当前待办节点内曾处于 in_progress 的 todo id（收口时据此判定 blocked / completed） */
-  let todoTrackedIds = new Set<string>();
+  /** 当前批次内进入过 in_progress 的待办（id → 最新文本，保持进入顺序；标题累计用） */
+  let todoBatch = new Map<string, string>();
   let run: ProcessRun | null = null;
-  /** 上一份 todo 快照（用于识别「本次同时完成多项」） */
-  let prevSnapshot: readonly TodoItem[] | null = null;
   /** 待压入的操作栏：延迟到 todo 容器收口之后，保证它排在所有折叠行后面 */
   let pendingFooter: TaskMessage | null = null;
   /** 本次构建已占用的 run 身份：拆分出的后续段必须换新 id（防同 key 冲突） */
@@ -575,7 +573,7 @@ function buildBlockItems(
     if (!todo) return;
     items.push({ kind: 'todo', key: todo.key, todo });
     todo = null;
-    todoTrackedIds = new Set();
+    todoBatch = new Map();
   };
 
   /** 当前待办节点计时：把本消息的最后活动时刻并入 endedAtMs */
@@ -629,39 +627,35 @@ function buildBlockItems(
 
     // ① todo 快照：只判定状态与「是否需要开新节点」；容器开合延后到正文之后
     //    （todoSnapshot 是 todo 工具调用完成时刻的快照，而工具调用发生在正文之后）
-    /** 本条消息中处于 in_progress 的全部待办：多待办并行 → 合并进同一个节点 */
+    /** 本条消息中处于 in_progress 的全部待办：同批次并行 → 合并进同一个节点 */
     let openRunning: TodoItem[] = [];
     let pendingClose = false;
     if (!noTodoFold && message.todoSnapshot !== undefined) {
       const snapshot = message.todoSnapshot;
       const running = inProgressItems(snapshot);
-      // 本次快照中从非 completed 变为 completed 的待办
-      const previous = prevSnapshot;
-      prevSnapshot = snapshot;
-      const completedNow = previous
-        ? snapshot.filter((item) => {
-            if (item.status !== 'completed') return false;
-            const before = previous.find((p) => p.id === item.id);
-            return before !== undefined && before.status !== 'completed';
-          })
-        : [];
       if (todo) {
-        if (running.length > 0) {
-          // 多待办合并节点：标题用 & 连接当前全部进行中项，节点保持打开
-          for (const item of running) todoTrackedIds.add(item.id);
-          todo.title = running.map((item) => item.text).join('&');
+        // 用快照刷新本批次项的文本（完成项保留在标题里，标题持续累计）
+        for (const item of snapshot) {
+          if (todoBatch.has(item.id)) todoBatch.set(item.id, item.text);
+        }
+        const batchRunning = running.filter((item) => todoBatch.has(item.id));
+        if (batchRunning.length > 0) {
+          // 批次仍在进行：把新出现的并行项并入，标题累计展示整批
+          for (const item of running) {
+            if (!todoBatch.has(item.id)) todoBatch.set(item.id, item.text);
+          }
+          todo.title = [...todoBatch.values()].join(' & ');
           todo.status = 'in_progress';
         } else {
-          // 全部 in_progress 已结束：blocked 优先于 completed，等卡片/工具入容器后再收口
-          const tracked = snapshot.filter((item) => todoTrackedIds.has(item.id));
+          // 本批次全部结束：blocked 优先于 completed，标题保留整批，等卡片/工具入容器后再收口
+          const tracked = snapshot.filter((item) => todoBatch.has(item.id));
           todo.status = tracked.some((item) => item.status === 'blocked')
             ? 'blocked'
             : 'completed';
-          // 多项待办同时完成：折叠行标题显示 todo1&todo2
-          if (completedNow.length > 1) {
-            todo.title = completedNow.map((item) => item.text).join('&');
-          }
+          todo.title = [...todoBatch.values()].join(' & ');
           pendingClose = true;
+          // 同一快照里已开始下一批：正文之后为它另开节点
+          if (running.length > 0) openRunning = running;
         }
       } else if (running.length > 0) {
         openRunning = running;
@@ -678,9 +672,11 @@ function buildBlockItems(
 
     // ③ 待办节点从 todo 调用处开启（正文之后）：先收口旧节点/过程段，再压卡片与工具
     if (openRunning.length > 0) {
+      // 旧批次已在正文前收口；本消息剩余内容属于新批次，不能再被旧批次的 pendingClose 收口
       closeTodo();
+      pendingClose = false;
       todo = createTodoStep(openRunning, message, timeMs(message.timestamp));
-      todoTrackedIds = new Set(openRunning.map((item) => item.id));
+      todoBatch = new Map(openRunning.map((item) => [item.id, item.text]));
     }
     // todo 进度卡：所有挡位都显示；有 todo 容器时放进折叠内，否则作为顶层项
     if (message.todoSnapshot && message.todoSnapshot.length > 0) {
