@@ -68,8 +68,45 @@
   },
   "config": {
     "defaults": {
-      "enabled": true
+      "enabled": true,
+      "maxFileSizeMb": 50,
+      "defaultLimitLines": 2000,
+      "maxLineLength": 2000
     },
-    "schema": {}
+    "schema": {
+      "maxFileSizeMb": {
+        "type": "integer",
+        "min": 1,
+        "max": 2048,
+        "label": "文件大小上限",
+        "label_en": "Max file size",
+        "description": "超过该大小的文件不再直接读取，提示改用程序处理",
+        "description_en": "Files larger than this are not read directly; the model is asked to use a program",
+        "unit": "MB",
+        "unit_en": "MB"
+      },
+      "defaultLimitLines": {
+        "type": "integer",
+        "min": 100,
+        "max": 10000,
+        "label": "精确模式默认行数",
+        "label_en": "Default precise-mode lines",
+        "description": "mode=precise 未显式传 limit 时读取的行数",
+        "description_en": "Lines read in mode=precise when limit is omitted",
+        "unit": "行",
+        "unit_en": "lines"
+      },
+      "maxLineLength": {
+        "type": "integer",
+        "min": 200,
+        "max": 10000,
+        "label": "单行截断长度",
+        "label_en": "Max line length",
+        "description": "minified 文件读取时每行最多保留的字符数",
+        "description_en": "Maximum characters kept per line when reading minified files",
+        "unit": "字符",
+        "unit_en": "chars"
+      }
+    }
   }
 }

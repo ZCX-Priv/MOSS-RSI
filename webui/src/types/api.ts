@@ -1617,6 +1617,74 @@ export interface AgentDetail extends AgentItem {
 }
 
 // ============================================================================
+// 工作台（/api/workspaces）
+// ============================================================================
+
+/** 工作台市场列表项 */
+export interface WorkspaceSummary {
+  id: string;
+  name: string;
+  description: string;
+  /** 图标缺失时的回退 emoji */
+  iconEmoji: string;
+  /** icon.png 的 mtime（拼到图标 URL 上避免缓存过期） */
+  iconVersion: number;
+  order: number;
+  version: string;
+  installed: boolean;
+  installedAt?: string;
+  skillCount: number;
+  mcpCount: number;
+}
+
+/** 工作台 Skill 清单项 */
+export interface WorkspaceSkillItem {
+  source: 'market' | 'local';
+  name: string;
+  title: string;
+  description?: string;
+  canonicalName?: string;
+  iconUrl?: string;
+  installed: boolean;
+}
+
+/** 工作台 MCP 清单项 */
+export interface WorkspaceMcpItem {
+  source: 'market' | 'local';
+  name: string;
+  title: string;
+  description?: string;
+  marketSource?: McpMarketSource;
+  id?: string;
+  installed: boolean;
+  /** 需要填写的凭证（无凭证时为空数组） */
+  credentials: McpMarketEnvField[];
+  credentialsError?: string;
+  optionLabel?: string;
+}
+
+/** 工作台安装页详情（GET /api/workspaces/:id） */
+export interface WorkspaceDetail {
+  workspace: WorkspaceSummary;
+  skills: WorkspaceSkillItem[];
+  mcps: WorkspaceMcpItem[];
+}
+
+/** 工作台安装逐项结果 */
+export interface WorkspaceInstallResultItem {
+  kind: 'skill' | 'mcp';
+  name: string;
+  ok: boolean;
+  message?: string;
+}
+
+/** 工作台安装结果（POST /api/workspaces/:id/install） */
+export interface WorkspaceInstallResult {
+  installed: boolean;
+  results: WorkspaceInstallResultItem[];
+}
+
+// ============================================================================
 // 一次性子代理（POST /api/subagents/run）
 // ============================================================================
 
@@ -1722,10 +1790,15 @@ export interface ToolItem {
   /** 可编辑参数字段定义（来自 tool.json config 段，排除 enabled/requireConfirmation） */
   configFields?: Array<{
     key: string;
-    type: 'boolean' | 'integer' | 'string';
+    type: 'boolean' | 'integer' | 'string' | 'enum';
     default: unknown;
     min?: number;
     max?: number;
+    step?: number;
+    options?: Array<{ value: string; label: string }>;
+    label?: string;
+    description?: string;
+    unit?: string;
   }>;
   /** 当前生效配置值（defaults 与 config.json 覆盖值合并） */
   configValues?: Record<string, unknown>;
@@ -2193,8 +2266,31 @@ export interface ComputerHealth {
   checkedAt: number;
 }
 
+export type ComputerInstallPhase =
+  | 'idle'
+  | 'preparing'
+  | 'downloading'
+  | 'verifying'
+  | 'extracting'
+  | 'configuring'
+  | 'connecting'
+  | 'done'
+  | 'error';
+
+export interface ComputerInstallStatus {
+  running: boolean;
+  phase: ComputerInstallPhase;
+  percent: number;
+  received: number;
+  total: number;
+  message: string | null;
+  error: string | null;
+}
+
 export interface ComputerStatus {
   installed: boolean;
+  controlEnabled: boolean;
+  install: ComputerInstallStatus;
   driverPath: string | null;
   version: string | null;
   connection: ComputerConnectionState;
@@ -2327,6 +2423,8 @@ export interface BrowserInstallerBrowser {
   at?: number;
 }
 
+export type BrowserExtensionInstallMethod = 'auto' | 'registry' | 'ui';
+
 export interface BrowserInstallerStatus {
   enabled: boolean;
   running: boolean;
@@ -2334,10 +2432,31 @@ export interface BrowserInstallerStatus {
   checked: boolean;
   current: string | null;
   browsers: BrowserInstallerBrowser[];
+  method: BrowserExtensionInstallMethod | null;
+  progress: { percent: number; step: string } | null;
+}
+
+export interface BrowserPolicyEntry {
+  browserId: string;
+  name: string;
+  policyRoot: string;
+  applied: boolean;
+  error?: string;
+}
+
+export interface BrowserRegistryStatus {
+  supported: boolean;
+  extensionId: string | null;
+  updateUrl: string | null;
+  policies: BrowserPolicyEntry[];
+  applied: boolean;
+  requiresRestart: boolean;
+  error: string | null;
 }
 
 /** 浏览器控制模式：内置 / 插件（扩展）/ 外部 CDP */
 export type BrowserMode = 'builtin' | 'extension' | 'cdp';
+export type BrowserModePreference = BrowserMode | 'auto';
 
 export interface BrowserTabInfo {
   tab: string;
@@ -2372,8 +2491,10 @@ export interface BrowserCdpStatus {
 }
 
 export interface BrowserStatus {
-  /** 当前默认控制模式（tools.browser.mode） */
+  /** 当前实际生效的控制模式 */
   mode: BrowserMode;
+  modePreference: BrowserModePreference;
+  controlEnabled: boolean;
   bridge: BrowserBridgeStatus;
   instances: BrowserInstanceInfo[];
   builtin: BrowserBuiltinStatus;
@@ -2381,6 +2502,7 @@ export interface BrowserStatus {
   extension: BrowserExtensionStatus;
   cft: BrowserCftStatus;
   installer: BrowserInstallerStatus;
+  registry: BrowserRegistryStatus;
   tabs: BrowserTabInfo[];
   currentTab: string | null;
   config: {

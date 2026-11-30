@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { existsSync, statSync, watch, mkdirSync, readdirSync, type FSWatcher } from 'node:fs';
 import { ToolRegistryImpl } from './registry';
 import { createSkillRegistry } from './shared/skill-registry';
+import { createWorkspaceRegistry } from './shared/workspace-registry';
 import { createCommandRegistry } from './use_command/registry';
 import { builtinToolNames } from './manifest';
 import {
@@ -20,11 +21,13 @@ import {
 } from './loader';
 import type { Tool } from './types';
 import type { SkillRegistry } from './shared/skill-registry';
+import type { WorkspaceRegistry } from './shared/workspace-registry';
 
 class ToolsModule implements Module {
 
   private registry: ToolRegistryImpl | null = null;
   private skillRegistry: SkillRegistry | null = null;
+  private workspaceRegistry: WorkspaceRegistry | null = null;
   /** 已加载的内置工具（含 disabled 的，供 config 热重载启用时直接注册） */
   private loadedBuiltinTools: Tool[] = [];
   private builtinWatcher?: FSWatcher;
@@ -38,6 +41,8 @@ class ToolsModule implements Module {
     // 技能/命令注册表立即返回：技能播种与文件扫描在 warmup 后台执行
     const skillRegistry = createSkillRegistry(ctx.env, ctx.logger, ctx.eventBus, ctx.config);
     this.skillRegistry = skillRegistry;
+    const workspaceRegistry = createWorkspaceRegistry(ctx.env, ctx.logger);
+    this.workspaceRegistry = workspaceRegistry;
     const commandRegistry = createCommandRegistry(ctx.env, ctx.logger, ctx.eventBus);
 
     // 1. 加载并注册内置工具（生产读预生成清单，一次 IO；按 config 过滤启用状态）
@@ -48,6 +53,9 @@ class ToolsModule implements Module {
       scope: 'tools',
     });
     ctx.services.register(ServiceNames.SKILL_REGISTRY, skillRegistry, {
+      scope: 'tools',
+    });
+    ctx.services.register(ServiceNames.WORKSPACE_REGISTRY, workspaceRegistry, {
       scope: 'tools',
     });
     ctx.services.register(ServiceNames.COMMAND_REGISTRY, commandRegistry, {

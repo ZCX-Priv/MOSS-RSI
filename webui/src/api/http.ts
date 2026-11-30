@@ -28,6 +28,9 @@ import type {
   MarketSkillItem,
   MarketSkillContent,
   MarketCategoryItem,
+  WorkspaceSummary,
+  WorkspaceDetail,
+  WorkspaceInstallResult,
   CommandItem,
   CommandUpsertBody,
   ToolItem,
@@ -89,6 +92,7 @@ import type {
   ComputerWindowInfo,
   ComputerCaptureMeta,
   BrowserStatus,
+  BrowserModePreference,
   MigrationSource,
   MigrationSourceId,
   ExternalSessionMeta,
@@ -99,6 +103,12 @@ import type {
 import i18n from '../i18n';
 
 const BASE_URL = '';
+
+/** 工作台图标地址（iconVersion 来自列表/详情，用于避免浏览器缓存旧图） */
+export function workspaceIconUrl(id: string, version?: number): string {
+  const qs = version && version > 0 ? `?v=${Math.round(version)}` : '';
+  return `${BASE_URL}/api/workspaces/${encodeURIComponent(id)}/icon${qs}`;
+}
 
 function getAuthToken(): string {
   return localStorage.getItem('moss-token') ?? '';
@@ -442,8 +452,8 @@ export const api = {
   getComputerHealth: () =>
     request<{ health: ComputerHealth | null }>('GET', '/api/computer/health'),
   installComputerDriver: () =>
-    request<{ ok: boolean; output: string }>('POST', '/api/computer/install'),
-  controlComputer: (action: 'pause' | 'resume' | 'reconnect') =>
+    request<ComputerStatus>('POST', '/api/computer/install'),
+  controlComputer: (action: 'enable' | 'disable' | 'pause' | 'resume' | 'reconnect') =>
     request<ComputerStatus>('POST', '/api/computer/control', { action }),
 
   // ==========================================================================
@@ -463,6 +473,15 @@ export const api = {
     request<BrowserStatus>('POST', '/api/browser/chrome-for-testing', { action: 'download' }),
   runBrowserInstaller: () =>
     request<BrowserStatus>('POST', '/api/browser/install', { action: 'run' }),
+  setBrowserControl: (action: 'enable' | 'disable') =>
+    request<BrowserStatus>('POST', '/api/browser/control', { action }),
+  /** 切换浏览器模式偏好（auto/builtin/extension/cdp），服务端会执行严格隔离 */
+  setBrowserMode: (mode: BrowserModePreference) =>
+    request<BrowserStatus>('POST', '/api/browser/mode', { mode }),
+  installBrowserExtension: (method: 'auto' | 'registry' | 'ui') =>
+    request<BrowserStatus>('POST', '/api/browser/extension/install', { method }),
+  uninstallBrowserExtensionRegistry: () =>
+    request<BrowserStatus>('POST', '/api/browser/extension/uninstall', { method: 'registry' }),
   /** 面板实时画面：带 Authorization 直接拉二进制（不能走 <img src>，否则 token 丢失） */
   fetchComputerScreenshot: async (opts: {
     target: 'auto' | 'desktop' | 'window';
@@ -775,6 +794,23 @@ export const api = {
   /** 安装 SkillHub 技能：后端下载 zip 写入本地技能目录并启用 */
   installMarketSkill: (data: { canonicalName: string; iconUrl?: string }) =>
     request<{ name: string; installed: boolean }>('POST', '/api/skills/market/install', data),
+  // ==========================================================================
+  // 工作台（/api/workspaces）
+  // ==========================================================================
+  listWorkspaces: () => request<{ workspaces: WorkspaceSummary[] }>('GET', '/api/workspaces'),
+  getWorkspace: (id: string) =>
+    request<WorkspaceDetail>('GET', `/api/workspaces/${encodeURIComponent(id)}`),
+  installWorkspace: (id: string, env: Record<string, Record<string, string>>) =>
+    request<WorkspaceInstallResult>(
+      'POST',
+      `/api/workspaces/${encodeURIComponent(id)}/install`,
+      { env },
+    ),
+  uninstallWorkspace: (id: string) =>
+    request<{ uninstalled: boolean }>(
+      'POST',
+      `/api/workspaces/${encodeURIComponent(id)}/uninstall`,
+    ),
   getSkill: (name: string) => request<{ skill: SkillDetail }>('GET', `/api/skills/${name}`),
   updateSkill: (name: string, patch: { enabled: boolean }) =>
     request<{ name: string; enabled: boolean }>('PATCH', `/api/skills/${encodeURIComponent(name)}`, patch),

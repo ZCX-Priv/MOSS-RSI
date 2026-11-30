@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Progress } from '@/components/ui/progress';
 import {
   Select,
   SelectContent,
@@ -222,15 +223,16 @@ export function ComputerPanel({ sessionId, active }: ComputerPanelProps) {
     }
   }, [sessionId, t]);
 
-  // 状态轮询（仅面板 active 且平台支持）
+  // 状态轮询（仅面板 active 且平台支持；安装中加快到 1s）
   useEffect(() => {
     if (!enabled) return;
     void refreshStatus();
+    const interval = statusRef.current?.install.running ? 1000 : STATUS_POLL_MS;
     const timer = setInterval(() => {
       void refreshStatus();
-    }, STATUS_POLL_MS);
+    }, interval);
     return () => clearInterval(timer);
-  }, [enabled, refreshStatus]);
+  }, [enabled, refreshStatus, status?.install.running]);
 
   // 连接后加载窗口列表（仅在屏幕可见范围变化时重新拉取）
   useEffect(() => {
@@ -333,16 +335,17 @@ export function ComputerPanel({ sessionId, active }: ComputerPanelProps) {
     setError(null);
     setInstallOutput(null);
     try {
-      const result = await api.installComputerDriver();
-      setInstallOutput(result.output);
-      if (!result.ok) setError(result.output);
+      const next = await api.installComputerDriver();
+      setStatus({ ...next, activities });
+      setInstallOutput(next.install.error ?? next.install.message ?? null);
+      if (next.install.error) setError(next.install.error);
       await refreshStatus();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setInstalling(false);
     }
-  }, [refreshStatus]);
+  }, [activities, refreshStatus]);
 
   const handleControl = useCallback(
     async (action: 'pause' | 'resume' | 'reconnect') => {
@@ -351,6 +354,23 @@ export function ComputerPanel({ sessionId, active }: ComputerPanelProps) {
         const next = await api.controlComputer(action);
         setStatus({ ...next, activities });
         if (action === 'reconnect') {
+          void loadWindows();
+          void refreshShot();
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [activities, loadWindows, refreshShot],
+  );
+
+  const handleControlToggle = useCallback(
+    async (enabled: boolean) => {
+      setError(null);
+      try {
+        const next = await api.controlComputer(enabled ? 'enable' : 'disable');
+        setStatus({ ...next, activities });
+        if (enabled) {
           void loadWindows();
           void refreshShot();
         }
@@ -425,10 +445,26 @@ export function ComputerPanel({ sessionId, active }: ComputerPanelProps) {
         {status?.version && (
           <span className="text-[11px] text-muted-foreground">{status.version}</span>
         )}
+        {status && (
+          <Switch
+            checked={status.controlEnabled}
+            onCheckedChange={(checked) => void handleControlToggle(checked)}
+            aria-label={t('computer.controlEnabled')}
+            title={t('computer.controlEnabled')}
+          />
+        )}
         <div className="ml-auto flex items-center gap-1">
           {status && !status.installed && (
-            <Button size="sm" onClick={handleInstall} disabled={installing}>
-              {installing ? <Loader2 className="animate-spin" /> : <Download />}
+            <Button
+              size="sm"
+              onClick={handleInstall}
+              disabled={installing || status.install.running}
+            >
+              {installing || status.install.running ? (
+                <Loader2 className="animate-spin" />
+              ) : (
+                <Download />
+              )}
               {t('computer.installDriver')}
             </Button>
           )}
@@ -470,6 +506,19 @@ export function ComputerPanel({ sessionId, active }: ComputerPanelProps) {
           </Button>
         </div>
       </div>
+
+      {status?.install && (status.install.running || status.install.phase !== 'idle') && (
+        <div className="flex flex-col gap-1 border-b border-border px-3 py-2">
+          <Progress value={status.install.percent} />
+          <span className="text-[11px] text-muted-foreground">
+            {t(`computer.installPhase.${status.install.phase}`)}
+            {status.install.message ? ` · ${status.install.message}` : ''}
+          </span>
+          {status.install.error && (
+            <span className="break-all text-[11px] text-destructive">{status.install.error}</span>
+          )}
+        </div>
+      )}
 
       {/* 暂停横幅 */}
       {status?.paused && (

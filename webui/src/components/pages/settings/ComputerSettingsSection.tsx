@@ -16,12 +16,15 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Progress } from '@/components/ui/progress';
 import { Switch } from '@/components/ui/switch';
 import { api } from '@/api/http';
 import { useTools } from '@/hooks/useTools';
 import { usePlatform } from '@/hooks/usePlatform';
 import type { ComputerConnectionState, ComputerStatus } from '@/types/api';
 import { Row, Section } from './browser-shared';
+import { ToolConfigFields } from './ToolConfigFields';
+import { formatBytes } from './browser-shared';
 
 const POLL_MS = 5000;
 
@@ -74,7 +77,7 @@ export function ComputerSettingsSection() {
   const { t } = useTranslation();
   const { platform } = usePlatform();
   const mobileUnavailable = platform.isAndroid;
-  const { tools, saveToolConfig } = useTools();
+  const { tools, saveToolConfig, reload } = useTools();
   const computerTool = tools.find((tool) => tool.name === 'computer');
   const values = computerTool?.configValues ?? {};
 
@@ -108,17 +111,17 @@ export function ComputerSettingsSection() {
   useEffect(() => {
     if (mobileUnavailable) return;
     void refresh();
+    const interval = status?.install.running ? 1000 : POLL_MS;
     const timer = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       void refresh();
-    }, POLL_MS);
+    }, interval);
     return () => clearInterval(timer);
-  }, [refresh, mobileUnavailable]);
+  }, [refresh, mobileUnavailable, status?.install.running]);
 
   const saveConfig = useCallback(
-    (patch: Record<string, unknown>) => {
-      void saveToolConfig('computer', patch).catch(() => undefined);
-    },
+    (patch: Record<string, unknown>) =>
+      saveToolConfig('computer', patch).then(() => undefined).catch(() => undefined),
     [saveToolConfig],
   );
 
@@ -141,9 +144,9 @@ export function ComputerSettingsSection() {
   const install = useCallback(async () => {
     setBusy('install');
     try {
-      const result = await api.installComputerDriver();
-      if (result.ok) toast.success(t('settings.computer.installDone'));
-      else toast.error(result.output || t('settings.computer.installFailed'));
+      const next = await api.installComputerDriver();
+      setStatus(next);
+      toast.success(t('settings.computer.installStarted'));
       await refresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
@@ -151,6 +154,28 @@ export function ComputerSettingsSection() {
       if (mountedRef.current) setBusy(null);
     }
   }, [refresh, t]);
+
+  const toggleControl = useCallback(
+    async (enabled: boolean) => {
+      setBusy('control');
+      try {
+        const next = await api.controlComputer(enabled ? 'enable' : 'disable');
+        setStatus(next);
+        // 控制开关决定 computer 工具是否出现在工具列表/模型清单，立即同步
+        void reload();
+        toast.success(
+          enabled
+            ? t('settings.computer.controlEnabledToast')
+            : t('settings.computer.controlDisabledToast'),
+        );
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : String(err));
+      } finally {
+        if (mountedRef.current) setBusy(null);
+      }
+    },
+    [t],
+  );
 
   const runHealth = useCallback(async () => {
     setBusy('health');
@@ -227,7 +252,8 @@ export function ComputerSettingsSection() {
     saveConfig({ [key]: next });
   };
 
-  const installDisabled = status?.installed === true || busy === 'install';
+  const installDisabled =
+    status?.installed === true || busy === 'install' || status?.install.running === true;
   const paused = status?.paused === true;
 
   // 移动端（Android 后端）：电脑控制整体不可用
@@ -272,6 +298,31 @@ export function ComputerSettingsSection() {
       ) : null}
 
       {status && (
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span className="text-sm font-medium text-foreground">
+              {t('settings.computer.controlEnabled')}
+            </span>
+            <span className="text-xs text-muted-foreground">
+              {t('settings.computer.controlEnabledDesc')}
+            </span>
+          </div>
+          <Switch
+            checked={status.controlEnabled}
+            disabled={busy === 'control'}
+            onCheckedChange={(checked) => void toggleControl(checked)}
+            aria-label={t('settings.computer.controlEnabled')}
+          />
+        </div>
+      )}
+
+      {status && !status.controlEnabled && (
+        <div className="rounded-xl border border-border bg-muted/30 px-4 py-3 text-xs text-muted-foreground">
+          {t('settings.computer.controlDisabledHint')}
+        </div>
+      )}
+
+      {status && status.controlEnabled && (
         <>
           <Section title={t('settings.computer.statusTitle')} desc={t('settings.computer.statusDesc')}>
             <Row>
@@ -291,7 +342,7 @@ export function ComputerSettingsSection() {
                   disabled={installDisabled}
                   onClick={() => void install()}
                 >
-                  {busy === 'install' ? (
+                  {status.install.running || busy === 'install' ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
                     <Download className="h-4 w-4" />
@@ -361,6 +412,29 @@ export function ComputerSettingsSection() {
                 </Button>
               </div>
             </Row>
+            {(status.install.running || status.install.phase !== 'idle') && (
+              <Row>
+                <div className="flex w-full flex-col gap-1">
+                  <Progress value={status.install.percent} />
+                  <span className="text-xs text-muted-foreground">
+                    {t(`settings.computer.installPhase.${status.install.phase}`)}
+                    {status.install.message ? ` · ${status.install.message}` : ''}
+                  </span>
+                  {status.install.total > 0 && (
+                    <span className="text-xs text-muted-foreground">
+                      {t('settings.computer.installBytes', {
+                        received: formatBytes(status.install.received),
+                        total: formatBytes(status.install.total),
+                        percent: status.install.percent,
+                      })}
+                    </span>
+                  )}
+                  {status.install.error && (
+                    <span className="break-all text-xs text-destructive">{status.install.error}</span>
+                  )}
+                </div>
+              </Row>
+            )}
             <Row last>
               <div className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
                 <span className="break-all">
@@ -567,6 +641,33 @@ export function ComputerSettingsSection() {
               />
             </Row>
           </Section>
+
+          {computerTool?.configFields && computerTool.configFields.length > 0 && (
+            <Section
+              title={t('settings.computer.advancedTitle')}
+              desc={t('settings.computer.advancedDesc')}
+            >
+              <Row last>
+                <div className="w-full">
+                  <ToolConfigFields
+                    toolName="computer"
+                    fields={computerTool.configFields}
+                    values={values}
+                    exclude={[
+                      'controlEnabled',
+                      'timeout',
+                      'maxImageDimension',
+                      'maxTreeElements',
+                      'allowForeground',
+                      'respectUserInput',
+                      'restoreCursor',
+                    ]}
+                    save={saveConfig}
+                  />
+                </div>
+              </Row>
+            </Section>
+          )}
 
           <p className="text-xs text-muted-foreground">{t('settings.computer.hint')}</p>
         </>

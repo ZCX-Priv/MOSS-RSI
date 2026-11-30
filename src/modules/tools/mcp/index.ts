@@ -16,6 +16,7 @@ import {
   type McpMarketSource,
 } from '../../mcp/market';
 import { ServiceNames } from '../../../core/types';
+import { allowedMcpNames } from '../shared/workspace-access';
 
 interface McpParams {
   action?: string;
@@ -50,8 +51,9 @@ function runList(p: McpParams, ctx: ToolContext): ToolResult {
   }
 
   try {
-    const servers = mgr.listServers();
-    const tools = mgr.listTools(p.server);
+    const allowed = allowedMcpNames(ctx);
+    const servers = mgr.listServers().filter((server) => !allowed || allowed.has(server.name));
+    const tools = mgr.listTools(p.server).filter((tool) => !allowed || allowed.has(tool.server));
 
     const lines: string[] = [];
     lines.push(t('tools.listMcpServersHeader'));
@@ -108,12 +110,22 @@ async function runCall(p: McpParams, ctx: ToolContext): Promise<ToolResult> {
   if (mgr.isServerEnabled(p.server) !== true) {
     return errorText(`Error: ${t('tools.useMcpServerDisabled', { server: p.server })}`);
   }
+  const allowed = allowedMcpNames(ctx);
+  if (allowed && !allowed.has(p.server)) {
+    return errorText(`Error: ${t('tools.mcpNotInWorkspace', { server: p.server })}`);
+  }
 
   try {
     // 超时：优先 toolConfig.timeout（config.tools.mcp），回退 config.mcp.callTimeoutMs（120s）
     const timeoutMs =
       (typeof ctx.toolConfig?.timeout === 'number' ? ctx.toolConfig.timeout : undefined) ??
       120000;
+    const maxResultChars =
+      typeof ctx.toolConfig?.maxResultChars === 'number' &&
+      Number.isFinite(ctx.toolConfig.maxResultChars) &&
+      ctx.toolConfig.maxResultChars >= 1000
+        ? Math.min(500_000, Math.trunc(ctx.toolConfig.maxResultChars))
+        : 100_000;
     const result = await mgr.callTool(p.server, p.tool, p.arguments ?? {}, {
       timeoutMs,
       signal: ctx.signal,
@@ -124,7 +136,10 @@ async function runCall(p: McpParams, ctx: ToolContext): Promise<ToolResult> {
       .map(c => ({ uri: c.uri, mimeType: c.mimeType, text: c.text, blob: c.blob }));
     const content = result.content.map(c => {
       if (c.type === 'text') {
-        return { type: 'text' as const, text: c.text };
+        const text = c.text.length > maxResultChars
+          ? `${c.text.slice(0, maxResultChars)}\n…（已截断，共 ${c.text.length} 字符）`
+          : c.text;
+        return { type: 'text' as const, text };
       }
       if (c.type === 'image') {
         return {
@@ -171,7 +186,11 @@ function marketSource(p: McpParams): McpMarketSource {
 async function runMarketSearch(p: McpParams, ctx: ToolContext): Promise<ToolResult> {
   const market = resolveMarket(ctx);
   if (!market) return errorText(`Error: ${t('tools.mcpMarketUnavailable', { message: 'service unavailable' })}`);
-  const limit = Math.min(20, Math.max(1, typeof p.limit === 'number' ? Math.trunc(p.limit) : 12));
+  const configuredPageSize =
+    typeof ctx.toolConfig?.marketPageSize === 'number' && Number.isFinite(ctx.toolConfig.marketPageSize)
+      ? Math.min(20, Math.max(1, Math.trunc(ctx.toolConfig.marketPageSize)))
+      : 12;
+  const limit = Math.min(20, Math.max(1, typeof p.limit === 'number' ? Math.trunc(p.limit) : configuredPageSize));
   const keyword = typeof p.keyword === 'string' ? p.keyword.trim() : '';
   try {
     const result = await market.query({

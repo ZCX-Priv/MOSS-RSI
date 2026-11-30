@@ -49,7 +49,7 @@ function processQueueIfPending(sessionId: string): void {
       clientMessageId,
       attachments: next.attachments,
       model: st.currentModel || undefined,
-      agentId: st.currentAgent || undefined,
+      workspaceId: st.currentWorkspaceId || undefined,
       cwd: st.workingDirectory || undefined,
       runId,
       permissionMode: st.permissionModeBySession[sessionId] ?? st.permissionMode,

@@ -1,0 +1,13 @@
+{
+  "mcps": [
+    {
+      "source": "market",
+      "marketSource": "mcpmarket",
+      "id": "69664ed7aa5ba16728cbebaa",
+      "name": "bing-search",
+      "title": "Bing 必应搜索",
+      "description": "提供网页搜索与信息检索能力。",
+      "prefer": "remote"
+    }
+  ]
+}

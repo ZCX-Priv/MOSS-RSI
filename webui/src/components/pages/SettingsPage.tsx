@@ -3091,6 +3091,11 @@ export function ToolsSettings() {
                     <Badge variant="outline" className="font-normal">
                       {tool.source === 'builtin' ? t('settings.tools.builtin') : t('settings.tools.custom')}
                     </Badge>
+                    {tool.configFields && tool.configFields.length > 0 && (
+                      <Badge variant="secondary" className="font-normal">
+                        {t('settings.tools.paramCount', { count: tool.configFields.length })}
+                      </Badge>
+                    )}
                     {tool.annotations?.destructiveHint && (
                       <Badge variant="secondary" className="font-normal text-warning">
                         {t('settings.tools.destructive')}

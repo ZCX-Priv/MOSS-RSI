@@ -95,27 +95,57 @@
       "defaultTimeoutMs": {
         "type": "integer",
         "min": 1000,
-        "max": 1800000
+        "max": 1800000,
+        "label": "默认等待超时",
+        "label_en": "Default wait timeout",
+        "description": "未显式指定时间时单次等待的默认上限",
+        "description_en": "Default maximum wait when no time is specified",
+        "unit": "毫秒",
+        "unit_en": "ms"
       },
       "maxTimeoutMs": {
         "type": "integer",
         "min": 1000,
-        "max": 1800000
+        "max": 1800000,
+        "label": "最大等待超时",
+        "label_en": "Max wait timeout",
+        "description": "调用方可指定的最长等待时间",
+        "description_en": "Maximum wait time the caller may request",
+        "unit": "毫秒",
+        "unit_en": "ms"
       },
       "pollIntervalMs": {
         "type": "integer",
         "min": 100,
-        "max": 10000
+        "max": 10000,
+        "label": "轮询间隔",
+        "label_en": "Poll interval",
+        "description": "条件等待时重新检查的间隔",
+        "description_en": "Interval between condition checks",
+        "unit": "毫秒",
+        "unit_en": "ms"
       },
       "maxConditions": {
         "type": "integer",
         "min": 1,
-        "max": 64
+        "max": 64,
+        "label": "条件数量上限",
+        "label_en": "Max conditions",
+        "description": "单次 wait 最多支持的条件数",
+        "description_en": "Maximum conditions supported in one wait call",
+        "unit": "个",
+        "unit_en": "conditions"
       },
       "progressIntervalMs": {
         "type": "integer",
         "min": 1000,
-        "max": 600000
+        "max": 600000,
+        "label": "进度上报间隔",
+        "label_en": "Progress interval",
+        "description": "长等待期间上报进度的间隔",
+        "description_en": "Interval for progress updates during long waits",
+        "unit": "毫秒",
+        "unit_en": "ms"
       }
     }
   }

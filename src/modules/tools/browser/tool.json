@@ -1,7 +1,7 @@
 {
   "name": "browser",
-  "description": "任何网页任务的首选入口（打开/登录/点击/填表/下载/读取 JS 渲染内容/截图）。不要用 terminal 的 curl/wget 代替浏览器操作。浏览器操作工具（CDP + MOSS 浏览器扩展）：可操作加载了 MOSS 扩展的任意 Chromium 浏览器（Chrome/Edge/Brave 等），也可启动 MOSS 内置 Chrome。MOSS 启动时不会打开或打扰浏览器；扩展仅在用户在「设置 → 浏览器」点击安装（或调用 action='setup'）时安装，并保留现有登录态。每个会话有且只有一个固定分组：会话首次 action='open' 必须提供 group_name（8~10 个字，系统自动加「MOSS - 」前缀）并返回稳定 group_id；之后该会话的 open 可省略 group_name/group_id，自动沿用固定分组，即使浏览器分组被关闭、浏览器或 MOSS 重启，也会按同名重建并保持同一 group_id。显式传入错误的 group_name/group_id 会直接报错，绝不新建第二个分组。首次 open 会新建独立的 MOSS 浏览器窗口：窗口在后台打开、不抢当前窗口焦点；后续 open 复用该窗口。点击产生的 _blank/弹窗新标签会自动留在本会话固定分组；标签被拖出分组后拒绝操作，下一次操作/open 自动在原固定分组新建标签继续。绝不接管用户已有标签页。focus/auto_focus 只在同一 MOSS 分组内切换活动标签：绝不跨分组、绝不影响未分组标签、绝不把窗口抬到前台。推荐循环：先 action='status' 查看桥接/实例与安装状态；页面操作前先 action='snapshot' 获取带 ref=eN 的可交互元素树，再用 click/type/press_key/select/hover/scroll/drag 按 ref 操作，页面变化后重新 snapshot；drag 用于滑块/地图/画布等按住拖拽；screenshot 返回截图；tabs 列出 AI 标签页；evaluate 可执行页面 JS（受配置限制）。跨域 iframe/游戏：先 action='frames' 列出子会话，再用 frame='auto' 或 targetId；frame 子会话可单独截图/按键。连续输入：action='hold'（按住指定毫秒）或 action='macro'（一次调用内执行 key_down/key_up/hold/click/wait/screenshot/wait_stable 序列），不要连发瞬时 press_key。验证：macro 默认返回首尾画面差分 effect=changed/no-change；wait_stable/wait_change 用于等待画面稳定/确认动作生效。click 支持 coord_space='screenshot'（直接使用截图上的像素，自动按缩放换算）。支持三种控制模式（设置→浏览器切换）：内置 Chrome / 浏览器扩展 / 外部 CDP 直连；CDP 模式可连接任意以 --remote-debugging-port 启动的 Chromium 浏览器或 Electron 应用（按次用 cdp_endpoint 指定端点）。",
-  "description_en": "The preferred entry point for any web task (open/login/click/fill/download/render JS/read content/screenshot). Do not use terminal curl/wget instead of a browser. Browser automation tool (CDP + MOSS browser extension): drives any Chromium browser with the MOSS extension installed (Chrome/Edge/Brave etc.), or launches MOSS built-in Chrome. Startup never opens or disturbs browsers; the extension is installed only when the user clicks install in Settings → Browser (or calls action='setup'), preserving existing logins. Each session owns exactly one fixed tab group: the session's first action='open' must provide group_name (8-10 characters; the tool adds the \"MOSS - \" prefix) and returns a stable group_id. Later opens in that session may omit group_name/group_id and automatically reuse the fixed group; if the browser group is closed, or the browser/MOSS restarts, the tool recreates the same group name and keeps the same group_id. Explicitly passing a wrong group_name/group_id fails immediately and never creates a second group. The first open creates a dedicated MOSS browser window in the background (without stealing focus from the current window); later opens reuse that window. _blank/popup tabs opened by clicks stay in the session's fixed group; if a tab is dragged out of the group, operations are rejected and the next action/open automatically creates a tab in the fixed group. It never takes over existing user tabs. focus/auto_focus only switch the active tab inside the same MOSS group: never across groups, never affecting ungrouped tabs, and never raising the browser window. Recommended loop: action='status' to inspect bridge/instances and installer state; before page actions call action='snapshot' to get the accessible element tree with ref=eN, then click/type/press_key/select/hover/scroll/drag by ref, and re-snapshot after page changes. drag performs press-move-release gestures for sliders/maps/canvases. screenshot returns an image; tabs lists AI tabs; evaluate runs page JS (subject to config). Three control modes (Settings → Browser): built-in Chrome / browser extension / external CDP. CDP mode can attach to any Chromium browser or Electron app started with --remote-debugging-port (use cdp_endpoint per call).",
+  "description": "任何网页任务的首选入口（打开/登录/点击/填表/下载/读取 JS 渲染内容/截图）。不要用 terminal 的 curl/wget 代替浏览器操作。浏览器操作工具（CDP + MOSS 浏览器扩展）：可操作加载了 MOSS 扩展的任意 Chromium 浏览器（Chrome/Edge/Brave 等），也可启动 MOSS 内置 Chrome。MOSS 启动时不会打开或打扰浏览器；扩展仅在用户在「设置 → 浏览器」点击安装（或调用 action='setup'）时安装，并保留现有登录态。每个会话有且只有一个固定分组：会话首次 action='open' 必须提供 group_name（8~10 个字，系统自动加「MOSS - 」前缀）并返回稳定 group_id；之后该会话的 open 可省略 group_name/group_id，自动沿用固定分组，即使浏览器分组被关闭、浏览器或 MOSS 重启，也会按同名重建并保持同一 group_id。显式传入错误的 group_name/group_id 会直接报错，绝不新建第二个分组。首次 open 会新建独立的 MOSS 浏览器窗口：窗口在后台打开、不抢当前窗口焦点；后续 open 复用该窗口。点击产生的 _blank/弹窗新标签会自动留在本会话固定分组；标签被拖出分组后拒绝操作，下一次操作/open 自动在原固定分组新建标签继续。绝不接管用户已有标签页。focus/auto_focus 只在同一 MOSS 分组内切换活动标签：绝不跨分组、绝不影响未分组标签、绝不把窗口抬到前台。推荐循环：先 action='status' 查看桥接/实例与安装状态；页面操作前先 action='snapshot' 获取带 ref=eN 的可交互元素树，再用 click/type/press_key/select/hover/scroll/drag 按 ref 操作，页面变化后重新 snapshot；drag 用于滑块/地图/画布等按住拖拽；screenshot 返回截图；tabs 列出 AI 标签页；evaluate 可执行页面 JS（受配置限制）。跨域 iframe/游戏：先 action='frames' 列出子会话，再用 frame='auto' 或 targetId；frame 子会话可单独截图/按键。连续输入：action='hold'（按住指定毫秒）或 action='macro'（一次调用内执行 key_down/key_up/hold/click/wait/screenshot/wait_stable 序列），不要连发瞬时 press_key。验证：macro 默认返回首尾画面差分 effect=changed/no-change；wait_stable/wait_change 用于等待画面稳定/确认动作生效。click 支持 coord_space='screenshot'（直接使用截图上的像素，自动按缩放换算）。支持三种控制模式（设置→浏览器切换）：内置 Chrome / 浏览器扩展 / 外部 CDP 直连；设置为「自动」时可用 mode 参数按任务选择模式，用户锁定具体模式后其它模式严格隔离（不可见、不可用）；CDP 模式可连接任意以 --remote-debugging-port 启动的 Chromium 浏览器或 Electron 应用（按次用 cdp_endpoint 指定端点）。",
+  "description_en": "The preferred entry point for any web task (open/login/click/fill/download/render JS/read content/screenshot). Do not use terminal curl/wget instead of a browser. Browser automation tool (CDP + MOSS browser extension): drives any Chromium browser with the MOSS extension installed (Chrome/Edge/Brave etc.), or launches MOSS built-in Chrome. Startup never opens or disturbs browsers; the extension is installed only when the user clicks install in Settings → Browser (or calls action='setup'), preserving existing logins. Each session owns exactly one fixed tab group: the session's first action='open' must provide group_name (8-10 characters; the tool adds the \"MOSS - \" prefix) and returns a stable group_id. Later opens in that session may omit group_name/group_id and automatically reuse the fixed group; if the browser group is closed, or the browser/MOSS restarts, the tool recreates the same group name and keeps the same group_id. Explicitly passing a wrong group_name/group_id fails immediately and never creates a second group. The first open creates a dedicated MOSS browser window in the background (without stealing focus from the current window); later opens reuse that window. _blank/popup tabs opened by clicks stay in the session's fixed group; if a tab is dragged out of the group, operations are rejected and the next action/open automatically creates a tab in the fixed group. It never takes over existing user tabs. focus/auto_focus only switch the active tab inside the same MOSS group: never across groups, never affecting ungrouped tabs, and never raising the browser window. Recommended loop: action='status' to inspect bridge/instances and installer state; before page actions call action='snapshot' to get the accessible element tree with ref=eN, then click/type/press_key/select/hover/scroll/drag by ref, and re-snapshot after page changes. drag performs press-move-release gestures for sliders/maps/canvases. screenshot returns an image; tabs lists AI tabs; evaluate runs page JS (subject to config). Three control modes (Settings → Browser): built-in Chrome / browser extension / external CDP. When set to Auto, pass mode to choose per task; when the user locks a mode, other modes are strictly isolated (hidden and unavailable). CDP mode can attach to any Chromium browser or Electron app started with --remote-debugging-port (use cdp_endpoint per call).",
   "icon": "earth",
   "annotations": {
     "readOnlyHint": false,
@@ -63,10 +63,21 @@
         "description": "打开新标签页/弹窗后，是否尝试把该标签设为活动标签（缺省 false）。仅当当前活动标签与目标同属本会话 MOSS 分组时才会切换；绝不跨分组、绝不影响未分组标签、绝不抬起窗口。",
         "description_en": "Whether to try making a newly opened tab active once the page is ready (default false). Only switches when the current active tab is in the same MOSS group; never crosses groups, never affects ungrouped tabs, and never raises the window."
       },
+      "mode": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "builtin",
+          "extension",
+          "cdp"
+        ],
+        "description": "本次任务使用的浏览器控制模式：auto（跟随设置）/ builtin / extension / cdp。仅当设置页为「自动」时可指定；用户锁定具体模式后传其它值会被拒绝。",
+        "description_en": "Browser control mode for this task: auto (follow settings) / builtin / extension / cdp. Only allowed when the setting is Auto; when the user locks a specific mode, other values are rejected."
+      },
       "browser": {
         "type": "string",
-        "description": "浏览器实例选择：缺省按设置的模式（builtin/extension/cdp）；也可显式 auto / builtin / external（或 extension）/ cdp / status 返回的实例 id",
-        "description_en": "Browser instance: defaults to the configured mode (builtin/extension/cdp); can be auto / builtin / external (or extension) / cdp / an instance id from status."
+        "description": "浏览器实例选择：缺省按设置的模式（builtin/extension/cdp）；也可显式 auto / builtin / external（或 extension）/ cdp / status 返回的实例 id。用户锁定模式时，仅该模式的目标有效。",
+        "description_en": "Browser instance: defaults to the configured mode (builtin/extension/cdp); can be auto / builtin / external (or extension) / cdp / an instance id from status. When the user locks a mode, only that mode's targets are valid."
       },
       "cdp_endpoint": {
         "type": "string",
@@ -105,7 +116,10 @@
       },
       "coord_space": {
         "type": "string",
-        "enum": ["viewport", "screenshot"],
+        "enum": [
+          "viewport",
+          "screenshot"
+        ],
         "description": "click 的 x/y 坐标系：viewport（缺省，CSS 视口像素）/ screenshot（最近一次截图的像素，工具自动按缩放换算）",
         "description_en": "Coordinate space for click x/y: viewport (default, CSS pixels) / screenshot (pixels on the last screenshot; converted automatically)."
       },
@@ -116,7 +130,9 @@
       },
       "keys": {
         "type": "array",
-        "items": { "type": "string" },
+        "items": {
+          "type": "string"
+        },
         "description": "hold 要同时按住的按键列表（如 [\"ArrowRight\"]）",
         "description_en": "Keys to hold simultaneously (e.g. [\"ArrowRight\"])."
       },
@@ -222,7 +238,11 @@
       },
       "button": {
         "type": "string",
-        "enum": ["left", "right", "middle"],
+        "enum": [
+          "left",
+          "right",
+          "middle"
+        ],
         "description": "鼠标按键（click/drag；缺省 left）",
         "description_en": "Mouse button for click/drag (default left)."
       },
@@ -235,7 +255,9 @@
       },
       "modifiers": {
         "type": "array",
-        "items": { "type": "string" },
+        "items": {
+          "type": "string"
+        },
         "description": "修饰键（click/press_key）：ctrl/alt/shift/meta",
         "description_en": "Modifier keys (click/press_key): ctrl/alt/shift/meta."
       },
@@ -261,7 +283,9 @@
       },
       "values": {
         "type": "array",
-        "items": { "type": "string" },
+        "items": {
+          "type": "string"
+        },
         "description": "下拉框要选中的值/文本（select，可多个）",
         "description_en": "Option values/texts to select (select, multiple allowed)."
       },
@@ -327,53 +351,196 @@
         "description_en": "Operation timeout in ms (defaults to tool config timeoutMs)."
       }
     },
-    "required": ["action"],
+    "required": [
+      "action"
+    ],
     "additionalProperties": false
   },
   "config": {
     "defaults": {
       "enabled": true,
       "requireConfirmation": false,
-      "mode": "extension",
+      "controlEnabled": true,
+      "mode": "auto",
+      "modeSetByUser": false,
       "cdpEndpoint": "http://127.0.0.1:9222",
       "timeoutMs": 30000,
       "bridgePort": 7799,
       "bridgeToken": "",
-      "tabGroupTitle": "MOSS",
       "tabGroupColor": "blue",
       "maxSnapshotNodes": 800,
       "maxImageDimension": 1600,
       "browserPath": "",
       "autoDownloadChromeForTesting": false,
-      "autoInstallExtensions": false,
       "allowEvaluate": true
     },
     "schema": {
+      "controlEnabled": {
+        "type": "boolean",
+        "label": "启用浏览器控制",
+        "label_en": "Enable browser control",
+        "description": "关闭后停止桥接服务、关闭内置浏览器并断开 CDP",
+        "description_en": "Stops the bridge, closes the built-in browser and disconnects CDP when off"
+      },
       "mode": {
-        "type": "string"
+        "type": "enum",
+        "label": "控制模式",
+        "label_en": "Control mode",
+        "description": "自动：由模型按任务选择内置/插件/CDP；固定模式会严格隔离其它模式（不可见、不可用）",
+        "description_en": "Auto lets the model choose built-in/extension/CDP per task; a fixed mode strictly isolates the others (hidden and unavailable)",
+        "options": [
+          {
+            "value": "auto",
+            "label": "自动（推荐）",
+            "label_en": "Auto (recommended)"
+          },
+          {
+            "value": "extension",
+            "label": "浏览器扩展",
+            "label_en": "Browser extension"
+          },
+          {
+            "value": "builtin",
+            "label": "内置浏览器",
+            "label_en": "Built-in browser"
+          },
+          {
+            "value": "cdp",
+            "label": "CDP 直连",
+            "label_en": "CDP direct"
+          }
+        ]
       },
       "cdpEndpoint": {
-        "type": "string"
+        "type": "string",
+        "label": "CDP 端点",
+        "label_en": "CDP endpoint",
+        "description": "CDP 模式默认连接地址",
+        "description_en": "Default endpoint used in CDP mode"
       },
       "timeoutMs": {
         "type": "integer",
         "min": 5000,
-        "max": 300000
+        "max": 300000,
+        "label": "默认操作超时",
+        "label_en": "Default operation timeout",
+        "description": "单次页面操作的最长等待时间",
+        "description_en": "Maximum wait time for a page operation",
+        "unit": "毫秒",
+        "unit_en": "ms"
       },
       "bridgePort": {
         "type": "integer",
         "min": 1024,
-        "max": 65535
+        "max": 65535,
+        "label": "桥接端口",
+        "label_en": "Bridge port",
+        "description": "扩展连接与本地更新源使用的端口（重启 MOSS 生效）",
+        "description_en": "Port for extension bridge and local update source (restart MOSS to apply)"
+      },
+      "bridgeToken": {
+        "type": "string",
+        "label": "桥接令牌",
+        "label_en": "Bridge token",
+        "description": "可选访问令牌；留空表示不校验",
+        "description_en": "Optional access token; empty means no check"
+      },
+      "tabGroupColor": {
+        "type": "enum",
+        "label": "标签组颜色",
+        "label_en": "Tab group color",
+        "description": "AI 标签页分组使用的颜色",
+        "description_en": "Color used for AI tab groups",
+        "options": [
+          {
+            "value": "grey",
+            "label": "灰色",
+            "label_en": "Grey"
+          },
+          {
+            "value": "blue",
+            "label": "蓝色",
+            "label_en": "Blue"
+          },
+          {
+            "value": "green",
+            "label": "绿色",
+            "label_en": "Green"
+          },
+          {
+            "value": "yellow",
+            "label": "黄色",
+            "label_en": "Yellow"
+          },
+          {
+            "value": "red",
+            "label": "红色",
+            "label_en": "Red"
+          },
+          {
+            "value": "pink",
+            "label": "粉色",
+            "label_en": "Pink"
+          },
+          {
+            "value": "purple",
+            "label": "紫色",
+            "label_en": "Purple"
+          },
+          {
+            "value": "cyan",
+            "label": "青色",
+            "label_en": "Cyan"
+          },
+          {
+            "value": "orange",
+            "label": "橙色",
+            "label_en": "Orange"
+          }
+        ]
       },
       "maxSnapshotNodes": {
         "type": "integer",
         "min": 100,
-        "max": 3000
+        "max": 3000,
+        "label": "快照节点上限",
+        "label_en": "Snapshot node limit",
+        "description": "页面快照最多返回的节点数",
+        "description_en": "Maximum nodes returned in a page snapshot",
+        "unit": "个",
+        "unit_en": "nodes"
       },
       "maxImageDimension": {
         "type": "integer",
         "min": 0,
-        "max": 4096
+        "max": 4096,
+        "label": "截图长边上限",
+        "label_en": "Screenshot max edge",
+        "description": "截图长边最大像素（0=不限制）",
+        "description_en": "Maximum screenshot edge in pixels (0 = unlimited)",
+        "unit": "像素",
+        "unit_en": "px"
+      },
+      "browserPath": {
+        "type": "string",
+        "label": "浏览器路径",
+        "label_en": "Browser path",
+        "description": "内置模式优先使用的 Chrome/Chromium 可执行文件",
+        "description_en": "Preferred Chrome/Chromium executable for built-in mode"
+      },
+      "autoDownloadChromeForTesting": {
+        "type": "boolean",
+        "label": "自动下载专用浏览器",
+        "label_en": "Auto-download dedicated browser",
+        "description": "启动内置浏览器且本机无可用浏览器时自动下载 Chrome for Testing",
+        "description_en": "Download Chrome for Testing automatically when no local browser is available"
+      },
+      "allowEvaluate": {
+        "type": "boolean",
+        "label": "允许执行页面 JS",
+        "label_en": "Allow page JS evaluation",
+        "description": "关闭后 browser 工具的 evaluate 动作将被拒绝",
+        "description_en": "When off, the browser evaluate action is rejected"
       }
     }
   }

@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import type { Environment, Logger } from '../../core/types';
 import { CdpConnection } from './cdp';
 import type { BrowserDirs, ChromeExecutable } from './paths';
+import { resolveBrowserExecutable } from './paths';
 import type { BrowserBuiltinStatus } from './types';
 
 const LAUNCH_TIMEOUT_MS = 20_000;
@@ -94,10 +95,20 @@ export class BuiltinChromeManager {
 
   getStatus(): BrowserBuiltinStatus {
     const running = this.isRunning();
+    // 未启动时也报告可用浏览器（本机 Chrome / 已下载 CfT），供设置页判断是否需要安装
+    const available = running
+      ? this.executable
+        ? { executable: this.executable, source: this.source }
+        : null
+      : resolveBrowserExecutable(
+          this.deps.env,
+          this.deps.dirs,
+          this.deps.getOptions().browserPath,
+        );
     return {
       running,
-      executable: this.executable,
-      source: this.source,
+      executable: available?.executable ?? null,
+      source: available?.source ?? null,
       version: this.version,
       profileDir: this.deps.dirs.profile,
       extensionLoaded: running ? this.extensionLoaded : false,

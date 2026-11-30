@@ -1,0 +1,11 @@
+{
+  "skills": [
+    {
+      "source": "market",
+      "canonicalName": "@org-422lyynw/invoice-reimbursement-assistant",
+      "installName": "invoice-reimbursement-assistant",
+      "title": "报销发票整理与报销单生成",
+      "description": "整理发票并生成报销单与归档清单。"
+    }
+  ]
+}

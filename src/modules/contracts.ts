@@ -394,6 +394,23 @@ export interface AgentRegistryLike {
   }>;
 }
 
+/** 工作台最小查询契约（Agent 引擎/PTC 使用，避免跨模块直接依赖 tools 实现） */
+export interface WorkspaceProfileLike {
+  id: string;
+  name: string;
+  installed: boolean;
+  prompt: string | null;
+  skillNames: string[];
+  mcpNames: string[];
+  /** 不限制 Skill/MCP（通用工作台） */
+  unrestricted: boolean;
+}
+
+/** 工作台注册表最小契约 */
+export interface WorkspaceRegistryLike {
+  get(id: string): WorkspaceProfileLike | null;
+}
+
 export interface AgentRunInput {
   sessionId: string;
   /** 用户最新输入文本 */
@@ -404,6 +421,8 @@ export interface AgentRunInput {
   model?: string;
   /** Agent 配置 ID（可选；指定后按该 Agent 的 systemPrompt/model/tools/maxTurns/maxTokens 执行） */
   agentId?: string;
+  /** 工作台 ID（可选；非 general 时按工作台清单隔离 Skill/MCP 并追加工作台提示词） */
+  workspaceId?: string;
   /** 覆盖 Agent 模板的工具白名单（子代理派发用；不传=模板配置） */
   toolAllowlist?: string[];
   /** 覆盖最大轮数（0=不限制；不传=模板/全局配置） */

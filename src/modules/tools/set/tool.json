@@ -119,8 +119,21 @@
   },
   "config": {
     "defaults": {
-      "enabled": true
+      "enabled": true,
+      "listLimit": 50
     },
-    "schema": {}
+    "schema": {
+      "listLimit": {
+        "type": "integer",
+        "min": 1,
+        "max": 200,
+        "label": "列表返回上限",
+        "label_en": "List limit",
+        "description": "action=list 时最多返回多少条规则/命令/Hook",
+        "description_en": "Maximum rules/commands/hooks returned by action=list",
+        "unit": "条",
+        "unit_en": "items"
+      }
+    }
   }
 }

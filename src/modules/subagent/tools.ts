@@ -223,6 +223,7 @@ async function runDelegate(
       ...(parentGoal ? { parentGoal } : {}),
       parentToolCallId: ctx.toolCallId,
       parentSessionId: ctx.sessionId,
+      ...(ctx.workspaceId ? { workspaceId: ctx.workspaceId } : {}),
       // 父 run 正常完成不会 abort；用户停止/打断发送会 abort → 级联中止后台子代理
       signal: ctx.signal,
     });
@@ -257,6 +258,7 @@ async function runDelegate(
     ...(parentGoal ? { parentGoal } : {}),
     parentToolCallId: ctx.toolCallId,
     parentSessionId: ctx.sessionId,
+    ...(ctx.workspaceId ? { workspaceId: ctx.workspaceId } : {}),
     signal: ctx.signal,
   });
   const status = resolveAgentRunStatus(output.finishReason);

@@ -1,0 +1,11 @@
+{
+  "skills": [
+    {
+      "source": "market",
+      "canonicalName": "@user_87b8e34f/poster-design-studio",
+      "installName": "poster-design-studio",
+      "title": "海报设计工作室",
+      "description": "生成海报、封面与品牌视觉方案。"
+    }
+  ]
+}

@@ -56,6 +56,13 @@ import {
   createInstallMarketSkillHandler,
 } from './routes/skill-market';
 import {
+  createListWorkspacesHandler,
+  createGetWorkspaceHandler,
+  createWorkspaceIconHandler,
+  createInstallWorkspaceHandler,
+  createUninstallWorkspaceHandler,
+} from './routes/workspaces';
+import {
   createListCommandsHandler,
   createCreateCommandHandler,
   createUpdateCommandHandler,
@@ -78,6 +85,10 @@ import {
   createBrowserCdpHandler,
   createBrowserChromeForTestingHandler,
   createBrowserInstallHandler,
+  createBrowserControlHandler,
+  createBrowserModeHandler,
+  createBrowserExtensionInstallHandler,
+  createBrowserExtensionUninstallHandler,
 } from './routes/browser';
 import { createVersionHandler } from './routes/version';
 import {
@@ -434,6 +445,22 @@ class ServerModule implements Module {
 
     // skills
     this.router.addRoute({ method: 'GET', pattern: '/api/skills', handler: createListSkillsHandler(services, env), auth: true });
+    // 工作台（静态 /icon 先于 /:id 注册；列表与详情供插件库工作台门类使用）
+    this.router.addRoute({ method: 'GET', pattern: '/api/workspaces', handler: createListWorkspacesHandler(services), auth: true });
+    this.router.addRoute({ method: 'GET', pattern: '/api/workspaces/:id/icon', handler: createWorkspaceIconHandler(services), auth: false });
+    this.router.addRoute({ method: 'GET', pattern: '/api/workspaces/:id', handler: createGetWorkspaceHandler(services, env), auth: true });
+    this.router.addRoute({
+      method: 'POST',
+      pattern: '/api/workspaces/:id/install',
+      handler: createInstallWorkspaceHandler(services, config, env, this.ctx.eventBus, this.ctx.logger),
+      auth: true,
+    });
+    this.router.addRoute({
+      method: 'POST',
+      pattern: '/api/workspaces/:id/uninstall',
+      handler: createUninstallWorkspaceHandler(services, this.ctx.eventBus),
+      auth: true,
+    });
     // SkillHub 技能市场（静态路由必须先于 /api/skills/:name 注册，否则 market 会被当作技能名）
     this.router.addRoute({ method: 'POST', pattern: '/api/skills/market/query', handler: createMarketSkillsHandler(), auth: true });
     this.router.addRoute({ method: 'GET', pattern: '/api/skills/market/categories', handler: createMarketCategoriesHandler(), auth: true });
@@ -553,6 +580,10 @@ class ServerModule implements Module {
     this.router.addRoute({ method: 'POST', pattern: '/api/browser/cdp', handler: createBrowserCdpHandler(services), auth: true });
     this.router.addRoute({ method: 'POST', pattern: '/api/browser/chrome-for-testing', handler: createBrowserChromeForTestingHandler(services), auth: true });
     this.router.addRoute({ method: 'POST', pattern: '/api/browser/install', handler: createBrowserInstallHandler(services), auth: true });
+    this.router.addRoute({ method: 'POST', pattern: '/api/browser/control', handler: createBrowserControlHandler(services), auth: true });
+    this.router.addRoute({ method: 'POST', pattern: '/api/browser/mode', handler: createBrowserModeHandler(services), auth: true });
+    this.router.addRoute({ method: 'POST', pattern: '/api/browser/extension/install', handler: createBrowserExtensionInstallHandler(services), auth: true });
+    this.router.addRoute({ method: 'POST', pattern: '/api/browser/extension/uninstall', handler: createBrowserExtensionUninstallHandler(services), auth: true });
     // # 文件提及菜单：工作目录递归文件名搜索
     this.router.addRoute({ method: 'GET', pattern: '/api/filesystem/search-files', handler: createSearchFilesHandler(env), auth: true });
     // 文件浏览器：列出目标目录直接子项（目录 + 文件；走 filesys roots 权限）

@@ -208,8 +208,14 @@ export default {
     ): Promise<ToolResult> => invokeTool(name, args, { ...opts, codeDepth });
 
     // ---- 执行预算 ----
+    const configTimeout =
+      typeof ctx.toolConfig?.defaultTimeoutMs === 'number' &&
+      Number.isFinite(ctx.toolConfig.defaultTimeoutMs) &&
+      ctx.toolConfig.defaultTimeoutMs > 0
+        ? ctx.toolConfig.defaultTimeoutMs
+        : ptc.timeoutMs;
     const requested =
-      typeof p.timeoutMs === 'number' && Number.isFinite(p.timeoutMs) ? p.timeoutMs : ptc.timeoutMs;
+      typeof p.timeoutMs === 'number' && Number.isFinite(p.timeoutMs) ? p.timeoutMs : configTimeout;
     const timeoutMs = Math.max(1_000, Math.min(600_000, Math.round(requested)));
 
     const hostResult = await runCodeProgram({
@@ -263,6 +269,12 @@ export default {
           : 'text';
 
     // ---- 文本结果 ----
+    const maxLogChars =
+      typeof ctx.toolConfig?.maxOutputChars === 'number' &&
+      Number.isFinite(ctx.toolConfig.maxOutputChars) &&
+      ctx.toolConfig.maxOutputChars >= 1000
+        ? Math.min(200_000, Math.trunc(ctx.toolConfig.maxOutputChars))
+        : 32 * 1024;
     const text = formatResultText({
       kind,
       hostFailed,
@@ -274,6 +286,7 @@ export default {
       uiFailed,
       durationMs: hostResult.durationMs,
       description,
+      maxLogChars,
     });
 
     // ---- metadata（预览完全放开，不做任何长度裁剪） ----
@@ -549,6 +562,7 @@ interface FormatInput {
   uiFailed: boolean;
   durationMs: number;
   description: string;
+  maxLogChars: number;
 }
 
 /** 耗时人类可读化：<1s 用 ms，<60s 用 s，其余用 min（避免几十万毫秒不可读） */
@@ -626,7 +640,7 @@ function formatResultText(input: FormatInput): string {
   }
   if (input.logs.length > 0) {
     const text = input.logs.join('\n');
-    const maxChars = 32 * 1024;
+    const maxChars = input.maxLogChars;
     parts.push(
       text.length <= maxChars
         ? `--- 日志 ---\n${text}`

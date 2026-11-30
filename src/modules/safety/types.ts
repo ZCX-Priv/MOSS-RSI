@@ -29,6 +29,7 @@ export interface DecisionReason {
     | 'protectedPath'
     | 'mossAccess'
     | 'review'
+    | 'toolConfig'
     | 'default';
   /** 命中的规则原文（type='rule' 时） */
   rule?: string;
@@ -106,4 +107,6 @@ export interface SafetyRequest {
   cwd: string;
   /** 工具启用状态（由调用方从 ToolRegistry 查询） */
   enabled: boolean;
+  /** 工具配置里的「执行前确认」（config 优先；skip 模式不生效） */
+  requireConfirmation?: boolean;
 }

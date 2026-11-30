@@ -23,6 +23,9 @@ const PluginMarketPage = lazy(() =>
 const PluginDetailPage = lazy(() =>
   import('./components/pages/PluginDetailPage').then((m) => ({ default: m.PluginDetailPage })),
 );
+const WorkspaceDetailPage = lazy(() =>
+  import('./components/pages/WorkspaceDetailPage').then((m) => ({ default: m.WorkspaceDetailPage })),
+);
 const SkillMarketPage = lazy(() =>
   import('./components/pages/SkillMarketPage').then((m) => ({ default: m.SkillMarketPage })),
 );
@@ -133,6 +136,7 @@ import { useTools } from './hooks/useTools';
 import { useAnimationClass } from './hooks/useAnimationClass';
 import { useSkills } from './hooks/useSkills';
 import { useAgents } from './hooks/useAgents';
+import { useWorkspaces } from './hooks/useWorkspaces';
 import { useCommands } from './hooks/useCommands';
 import { useTheme } from './contexts/ThemeContext';
 import { useStore } from './store';
@@ -152,10 +156,11 @@ export default function App() {
   // WS resources.changed 自动刷新——首页输入 / @ 即有数据，不再依赖特定页面挂载
   useSkills();
   useAgents();
+  useWorkspaces();
   useCommands();
 
   const [overlay, setOverlay] = useState<OverlayType>(null);
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const { t } = useTranslation();
   const openAutomationForm = useStore((s) => s.openAutomationForm);
@@ -173,14 +178,19 @@ export default function App() {
   const isPluginsMarketRoute = pathname === '/plugins';
   const isPluginsMcpRoute = pathname === '/plugins/mcp';
   const isPluginsSkillsRoute = pathname === '/plugins/skills';
-  // 插件库管理页（技能 / MCP）：标题「管理插件」并显示返回插件库按钮
-  const isPluginsManageRoute = isPluginsMcpRoute || isPluginsSkillsRoute;
+  const isPluginsWorkspacesRoute = pathname === '/plugins/workspaces';
+  // 插件库管理页（技能 / MCP / 工作台）：标题「管理插件」并显示返回插件库按钮
+  const isPluginsManageRoute =
+    isPluginsMcpRoute || isPluginsSkillsRoute || isPluginsWorkspacesRoute;
   // 插件详情页：移动端标题「插件详情」并提供返回
   const isPluginsDetailRoute = pathname === '/plugins/detail';
+  const isWorkspaceDetailRoute = pathname.startsWith('/plugins/workspace/');
   const isAutomationRoute = pathname.startsWith('/automation');
   const isSettingsRoute = pathname.startsWith('/settings');
   const isProviderRoute = pathname.startsWith('/settings/provider');
-  const mobileTitle = isPluginsDetailRoute
+  const mobileTitle = isWorkspaceDetailRoute
+    ? t('plugins.workspaceDetailTitle')
+    : isPluginsDetailRoute
     ? t('plugins.detailTitle')
     : isPluginsManageRoute
     ? t('plugins.manageTitle')
@@ -234,14 +244,27 @@ export default function App() {
               <div className="flex items-center gap-1">
                 <SidebarTrigger />
                 {/* 插件库管理页：返回插件库；详情页：返回上一页 */}
-                {(isPluginsManageRoute || isPluginsDetailRoute) && (
+                {(isPluginsManageRoute || isPluginsDetailRoute || isWorkspaceDetailRoute) && (
                   <Button
                     variant="ghost"
                     size="icon-xs"
-                    title={isPluginsDetailRoute ? t('plugins.detailBack') : t('plugins.backToMarket')}
-                    aria-label={isPluginsDetailRoute ? t('plugins.detailBack') : t('plugins.backToMarket')}
+                    title={
+                      isWorkspaceDetailRoute
+                        ? t('plugins.workspaceDetailBack')
+                        : isPluginsDetailRoute
+                          ? t('plugins.detailBack')
+                          : t('plugins.backToMarket')
+                    }
+                    aria-label={
+                      isWorkspaceDetailRoute
+                        ? t('plugins.workspaceDetailBack')
+                        : isPluginsDetailRoute
+                          ? t('plugins.detailBack')
+                          : t('plugins.backToMarket')
+                    }
                     onClick={() => {
-                      if (isPluginsDetailRoute) navigate(-1);
+                      if (isWorkspaceDetailRoute) navigate('/plugins?tab=workspace');
+                      else if (isPluginsDetailRoute) navigate(-1);
                       else navigate('/plugins');
                     }}
                   >
@@ -260,7 +283,16 @@ export default function App() {
                     size="icon-sm"
                     title={t('plugins.manage')}
                     aria-label={t('plugins.manage')}
-                    onClick={() => navigate('/plugins/skills')}
+                    onClick={() => {
+                      const tab = new URLSearchParams(search).get('tab');
+                      navigate(
+                        tab === 'mcp'
+                          ? '/plugins/mcp'
+                          : tab === 'workspace'
+                            ? '/plugins/workspaces'
+                            : '/plugins/skills',
+                      );
+                    }}
                   >
                     <SlidersHorizontal />
                   </Button>
@@ -368,8 +400,10 @@ export default function App() {
             <Route path="/task/:taskId?" element={<TaskPage />} />
             {/* 插件库：主页为 SkillHub 技能市场，管理页为技能/MCP 管理 */}
             <Route path="/plugins" element={<SkillMarketPage />} />
+            <Route path="/plugins/workspace/:id" element={<WorkspaceDetailPage />} />
             <Route path="/plugins/skills" element={<PluginMarketPage />} />
             <Route path="/plugins/mcp" element={<PluginMarketPage />} />
+            <Route path="/plugins/workspaces" element={<PluginMarketPage />} />
             <Route path="/plugins/detail" element={<PluginDetailPage />} />
             <Route path="/plugins/*" element={<Navigate to="/plugins" replace />} />
             <Route path="/automation" element={<AutomationPage />}>

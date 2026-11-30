@@ -6,6 +6,7 @@
 import { create } from 'zustand';
 import { idbSet } from '../utils/idb';
 import { normalizeShortcut } from '../utils/shortcut';
+import { DEFAULT_WORKSPACE_ID } from '../lib/workspace';
 import type {
   AppConfig,
   ApiConfig,
@@ -21,6 +22,7 @@ import type {
   ContextFile,
   ProviderItem,
   AgentItem,
+  WorkspaceSummary,
   AutomationItem,
   AutomationRun,
   SkillItem,
@@ -284,9 +286,12 @@ interface UIState {
   providers: ProviderItem[];
   currentModel: string;
 
-  // --- Agent ---
+  // --- Agent / 工作台 ---
   agents: AgentItem[];
-  currentAgent: string;
+  /** 工作台列表（含内置通用工作台） */
+  workspaces: WorkspaceSummary[];
+  /** 当前工作台 id（默认 general） */
+  currentWorkspaceId: string;
 
   // --- 任务 + 分组 ---
   tasks: TaskItem[];
@@ -444,6 +449,8 @@ export type StepDisplayLevel = 'compact' | 'standard' | 'detailed' | 'raw';
 /** 从 IndexedDB 预填充后写入 store 的持久化状态（各字段可选，值非法时忽略） */
 export interface PersistedState {
   workingDirectory?: string;
+  /** 当前工作台 id（默认 general；列表加载后校验有效性） */
+  currentWorkspaceId?: string;
   recentDirectories?: string[];
   sendShortcut?: string;
   followUpBehavior?: 'queue' | 'guide';
@@ -580,7 +587,9 @@ interface UIActions {
 
   // Agent
   setAgents: (a: AgentItem[]) => void;
-  setCurrentAgent: (id: string) => void;
+  setWorkspaces: (list: WorkspaceSummary[]) => void;
+  /** 切换当前工作台（持久化到 IndexedDB） */
+  setCurrentWorkspace: (id: string) => void;
 
   // 任务 + 分组
   setTasks: (tasks: TaskItem[]) => void;
@@ -1198,9 +1207,10 @@ export const useStore = create<Store>((set, get) => ({
   providers: [],
   currentModel: '',
 
-  // --- Agent ---
+  // --- Agent / 工作台 ---
   agents: [],
-  currentAgent: '',
+  workspaces: [],
+  currentWorkspaceId: DEFAULT_WORKSPACE_ID,
 
   // --- 任务 + 分组 ---
   tasks: [],
@@ -1838,7 +1848,18 @@ export const useStore = create<Store>((set, get) => ({
 
   // --- Actions: Agent ---
   setAgents: (agents) => set({ agents }),
-  setCurrentAgent: (currentAgent) => set({ currentAgent }),
+  setWorkspaces: (workspaces) => set((state) => {
+    const stillInstalled = workspaces.some(
+      (item) => item.id === state.currentWorkspaceId && item.installed,
+    );
+    if (stillInstalled) return { workspaces };
+    void idbSet('moss-current-workspace', '');
+    return { workspaces, currentWorkspaceId: '' };
+  }),
+  setCurrentWorkspace: (currentWorkspaceId) => {
+    void idbSet('moss-current-workspace', currentWorkspaceId);
+    set({ currentWorkspaceId });
+  },
 
   // --- Actions: 任务 + 分组 ---
   setTasks: (tasks) =>
@@ -2884,6 +2905,9 @@ export const useStore = create<Store>((set, get) => ({
       const next: Partial<UIState> = {};
       if (typeof patch.workingDirectory === 'string' && patch.workingDirectory.length > 0) {
         next.workingDirectory = patch.workingDirectory;
+      }
+      if (typeof patch.currentWorkspaceId === 'string') {
+        next.currentWorkspaceId = patch.currentWorkspaceId;
       }
       if (Array.isArray(patch.recentDirectories)) {
         const dirs = patch.recentDirectories.filter(

@@ -1,0 +1,9 @@
+{
+  "name": "通用工作台",
+  "description": "默认工作台，不限制技能与 MCP。",
+  "iconEmoji": "🗂️",
+  "version": "1.0.0",
+  "order": 0,
+  "defaultInstalled": true,
+  "unrestricted": true
+}

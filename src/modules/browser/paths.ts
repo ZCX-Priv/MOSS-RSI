@@ -15,6 +15,7 @@ import {
 } from '@puppeteer/browsers';
 import type { Environment } from '../../core/types';
 import type { BrowserCftStatus, BrowserExtensionStatus } from './types';
+import { ensureExtensionKey, injectExtensionKey } from './extension-key';
 
 /** 截图保留策略 */
 const SCREENSHOT_RETAIN_DAYS = 7;
@@ -162,6 +163,13 @@ export function seedExtension(env: Environment, dirs: BrowserDirs): BrowserExten
     copyDirectory(source, dirs.extension);
     writeFileSync(seededHashFile, JSON.stringify({ hash: sourceHash, version: sourceVersion }, null, 2), 'utf8');
   }
+  // 注入本机公钥：解压加载与 CRX 策略安装共用同一个扩展 ID（幂等）
+  try {
+    const key = ensureExtensionKey(dirs);
+    injectExtensionKey(join(dirs.extension, 'manifest.json'), key.publicKeyDerBase64);
+  } catch {
+    // 签名密钥不可用时仍可手动加载解压扩展（ID 由路径决定）
+  }
   return { dir: dirs.extension, version: sourceVersion, seeded: true };
 }
 
@@ -233,6 +241,12 @@ function localBrowserCandidates(env: Environment): string[] {
     out.push('/snap/bin/chromium');
   }
   return out;
+}
+
+/** 本机是否存在 Chromium 系浏览器（默认模式 auto 判定用） */
+export function hasLocalChromium(env: Environment): boolean {
+  if (env.isWindows) return detectInstalledBrowsers(env).length > 0;
+  return localBrowserCandidates(env).some((candidate) => existsSync(candidate));
 }
 
 // ============================================================================
@@ -424,6 +438,8 @@ interface RegistryBrowserEntry {
 function scanRegistryBrowsers(): RegistryBrowserEntry[] {
   try {
     const script = [
+      // 强制 PowerShell 以 UTF-8 输出：中文系统默认代码页为 GBK，直接按 utf8 解码会乱码。
+      '[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8;',
       "$roots = @('HKLM:\\SOFTWARE\\Clients\\StartMenuInternet','HKCU:\\SOFTWARE\\Clients\\StartMenuInternet');",
       '$out = @();',
       'foreach ($root in $roots) {',
@@ -442,7 +458,7 @@ function scanRegistryBrowsers(): RegistryBrowserEntry[] {
     const output = execFileSync(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', script],
-      { encoding: 'utf8', timeout: 5000, windowsHide: true, maxBuffer: 1024 * 1024 },
+      { encoding: 'utf8', timeout: 5000, windowsHide: true, maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] },
     );
     const raw = output.trim();
     if (!raw) return [];

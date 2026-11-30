@@ -5,7 +5,7 @@
 import { useState, useCallback, useEffect, useMemo, type CSSProperties, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import {
-  Search, WandSparkles, Wrench, Cable,
+  Search, WandSparkles, Wrench, Cable, LayoutGrid,
   Loader2, Plus, RefreshCw, Trash2, PlugZap, Unplug,
   BookOpen, ListChecks, Eye, Lightbulb, Sparkles, ShieldAlert, FlaskConical,
   Server, Copy, Terminal,
@@ -38,15 +38,17 @@ import {
 } from '@/components/ui/select';
 import { useSkills } from '../../hooks/useSkills';
 import { useMcp } from '../../hooks/useMcp';
+import { useWorkspaces } from '../../hooks/useWorkspaces';
 import { parseMcpJsonInput, type ParsedMcpDef } from '../../lib/mcp-json';
 import { useStore } from '../../store';
 import { api } from '../../api/http';
 import { copyText } from '../../lib/clipboard';
 import { ConfirmDialog } from '../shared/ConfirmDialog';
 import { PluginIcon } from '../shared/PluginIcon';
+import { WorkspaceIcon } from '../shared/WorkspaceIcon';
 import { PluginZipImport } from '../shared/PluginZipImport';
 import { savePluginOrder, SKILL_ORDER_KEY, MCP_ORDER_KEY } from '../../lib/plugin-order';
-import type { McpServer } from '../../types/api';
+import type { McpServer, WorkspaceSummary } from '../../types/api';
 
 /** skill.icon（Lucide kebab-case 名）→ 图标组件；未命中回退 WandSparkles */
 export const SKILL_ICON_MAP: Record<string, typeof WandSparkles> = {
@@ -66,10 +68,16 @@ export function PluginMarketPage() {
   const [query, setQuery] = useState('');
 
   // 当前 tab：路径后缀映射（技能为默认）
-  const tab = pathname === '/plugins/mcp' ? 'mcp' : 'skills';
+  const tab: 'skills' | 'mcp' | 'workspace' =
+    pathname === '/plugins/mcp'
+      ? 'mcp'
+      : pathname === '/plugins/workspaces'
+        ? 'workspace'
+        : 'skills';
   // Badge 计数在布局层拉取
   const { skills, reload: reloadSkills } = useSkills();
   const { servers, reload } = useMcp();
+  const { workspaces, reload: reloadWorkspaces } = useWorkspaces();
 
   // 统一「添加」弹窗：技能 / MCP 两类，默认类型跟随当前页面 tab
   const [addOpen, setAddOpen] = useState(false);
@@ -113,20 +121,32 @@ export function PluginMarketPage() {
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
   const [batchDeleting, setBatchDeleting] = useState(false);
 
-  // 可选中项：技能页排除内置技能（后端同样拒绝删除）
+  // 可选中项：技能页排除内置技能（后端同样拒绝删除）；工作台仅已安装项
   const selectableNames = useMemo(
     () =>
       tab === 'skills'
         ? skills.filter((s) => !s.builtin).map((s) => s.name)
-        : servers.map((s) => s.name),
-    [tab, skills, servers],
+        : tab === 'mcp'
+          ? servers.map((s) => s.name)
+          : workspaces.filter((w) => w.installed).map((w) => w.id),
+    [tab, skills, servers, workspaces],
   );
   const visibleNames = useMemo(
-    () => (tab === 'skills' ? skills.map((s) => s.name) : servers.map((s) => s.name)),
-    [tab, skills, servers],
+    () =>
+      tab === 'skills'
+        ? skills.map((s) => s.name)
+        : tab === 'mcp'
+          ? servers.map((s) => s.name)
+          : workspaces.filter((w) => w.installed).map((w) => w.id),
+    [tab, skills, servers, workspaces],
   );
   const allSelected =
     selectableNames.length > 0 && selectableNames.every((name) => selected.has(name));
+
+  const installedWorkspaces = useMemo(
+    () => workspaces.filter((w) => w.installed),
+    [workspaces],
+  );
 
   // 列表刷新（删除/热重载）后剔除已不存在的选中项
   useEffect(() => {
@@ -173,23 +193,30 @@ export function PluginMarketPage() {
   }, [selectableNames]);
 
   // tab 切换：退出管理模式并清空选择，避免把一类数据的选择带到另一类
+  // 注意：工作台的 Tab value 是单数 workspace，但管理页路径是复数 /plugins/workspaces
   const handleTabChange = useCallback(
     (v: string) => {
       setManageMode(false);
       setSelected(new Set());
       setQuery('');
-      navigate(`/plugins/${v}`);
+      navigate(v === 'workspace' ? '/plugins/workspaces' : `/plugins/${v}`);
     },
     [navigate],
   );
 
-  // 批量删除：逐项直调接口 + 汇总失败 + 最后统一刷新
+  // 批量删除：逐项直调接口 + 汇总失败 + 最后统一刷新（工作台为解除安装）
   const handleBatchDelete = useCallback(async () => {
     if (selected.size === 0 || batchDeleting) return;
     const names = Array.from(selected);
     setBatchDeleting(true);
     const results = await Promise.allSettled(
-      names.map((name) => (tab === 'skills' ? api.deleteSkill(name) : api.deleteMcpServer(name))),
+      names.map((name) =>
+        tab === 'skills'
+          ? api.deleteSkill(name)
+          : tab === 'mcp'
+            ? api.deleteMcpServer(name)
+            : api.uninstallWorkspace(name),
+      ),
     );
     const failed = names.filter((_, i) => results[i].status === 'rejected');
     if (failed.length > 0) {
@@ -199,10 +226,11 @@ export function PluginMarketPage() {
     setBatchDeleteOpen(false);
     setSelected(new Set());
     if (tab === 'skills') void reloadSkills();
-    else void reload();
-  }, [batchDeleting, reload, reloadSkills, selected, t, tab]);
+    else if (tab === 'mcp') void reload();
+    else void reloadWorkspaces();
+  }, [batchDeleting, reload, reloadSkills, reloadWorkspaces, selected, t, tab]);
 
-  const openCreate = useCallback(() => openAdd(tab), [openAdd, tab]);
+  const openCreate = useCallback(() => openAdd(tab === 'mcp' ? 'mcp' : 'skills'), [openAdd, tab]);
 
   return (
     <div className="flex flex-1 flex-col overflow-hidden">
@@ -241,15 +269,23 @@ export function PluginMarketPage() {
           </div>
         ) : (
           <div className="flex items-center gap-2">
-            <Button size="sm" className="h-8 gap-1" onClick={openCreate}>
-              <Plus className="size-3.5" />
-              {t('plugins.add')}
-            </Button>
+            {tab !== 'workspace' && (
+              <Button size="sm" className="h-8 gap-1" onClick={openCreate}>
+                <Plus className="size-3.5" />
+                {t('plugins.add')}
+              </Button>
+            )}
             <Button
               variant="outline"
               size="sm"
               className="h-8 gap-1"
-              onClick={() => void (tab === 'skills' ? reloadSkills() : reload())}
+              onClick={() =>
+                void (tab === 'skills'
+                  ? reloadSkills()
+                  : tab === 'mcp'
+                    ? reload()
+                    : reloadWorkspaces())
+              }
             >
               <RefreshCw className="size-3.5" />
               {t('common.refresh')}
@@ -278,6 +314,11 @@ export function PluginMarketPage() {
               <Cable className="size-3.5" />
               {t('plugins.mcpTab')}
               <Badge variant="secondary">{servers.length}</Badge>
+            </TabsTrigger>
+            <TabsTrigger value="workspace" className="gap-1.5">
+              <LayoutGrid className="size-3.5" />
+              {t('plugins.workspaceTab')}
+              <Badge variant="secondary">{installedWorkspaces.length}</Badge>
             </TabsTrigger>
           </TabsList>
           <div className="flex w-full items-center gap-2 sm:w-auto">
@@ -329,12 +370,21 @@ export function PluginMarketPage() {
             selected={selected}
             onToggleSelect={toggleSelect}
           />
-        ) : (
+        ) : tab === 'mcp' ? (
           <McpTab
             query={query}
             managing={manageMode}
             selected={selected}
             onToggleSelect={toggleSelect}
+          />
+        ) : (
+          <WorkspacesTab
+            query={query}
+            managing={manageMode}
+            selected={selected}
+            onToggleSelect={toggleSelect}
+            workspaces={installedWorkspaces}
+            onRefresh={() => void reloadWorkspaces()}
           />
         )}
       </div>
@@ -357,7 +407,9 @@ export function PluginMarketPage() {
         description={
           tab === 'skills'
             ? t('plugins.batchDeleteSkillsDesc', { count: selected.size })
-            : t('plugins.batchDeleteMcpDesc', { count: selected.size })
+            : tab === 'mcp'
+              ? t('plugins.batchDeleteMcpDesc', { count: selected.size })
+              : t('plugins.batchUninstallWorkspacesDesc', { count: selected.size })
         }
         destructive
         loading={batchDeleting}
@@ -1439,6 +1491,152 @@ export function McpTab({
             });
         }}
         onOpenChange={(o) => !o && setDeleteTarget(null)}
+      />
+    </div>
+  );
+}
+
+/* ===== 工作台 tab（仅已安装；卸载 = 解除安装，需回市场重新安装） ===== */
+export function WorkspacesTab({
+  query,
+  managing,
+  selected,
+  onToggleSelect,
+  workspaces,
+  onRefresh,
+}: {
+  query: string;
+  managing: boolean;
+  selected: Set<string>;
+  onToggleSelect: (id: string) => void;
+  workspaces: WorkspaceSummary[];
+  onRefresh: () => void;
+}) {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const currentWorkspaceId = useStore((s) => s.currentWorkspaceId);
+  const [uninstallTarget, setUninstallTarget] = useState<WorkspaceSummary | null>(null);
+  const [uninstalling, setUninstalling] = useState(false);
+
+  const q = query.trim().toLowerCase();
+  // 管理模式下展示全量（搜索框已禁用并清空）
+  const filtered = managing
+    ? workspaces
+    : q
+      ? workspaces.filter(
+          (w) => w.name.toLowerCase().includes(q) || w.description.toLowerCase().includes(q),
+        )
+      : workspaces;
+
+  const openDetail = useCallback(
+    (id: string): void => {
+      navigate(`/plugins/workspace/${encodeURIComponent(id)}`);
+    },
+    [navigate],
+  );
+
+  const uninstall = async (): Promise<void> => {
+    if (!uninstallTarget || uninstalling) return;
+    const target = uninstallTarget;
+    setUninstalling(true);
+    try {
+      await api.uninstallWorkspace(target.id);
+      toast.success(t('plugins.workspaceUninstallSuccess', { name: target.name }));
+      onRefresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t('plugins.workspaceUninstallFailed'));
+    } finally {
+      setUninstalling(false);
+      setUninstallTarget(null);
+    }
+  };
+
+  return (
+    <div className="p-6 pt-2">
+      <div className="flex flex-col gap-2">
+        {filtered.length === 0 && (
+          <div className="py-12 text-center text-sm text-muted-foreground">
+            {t('plugins.workspaceManageEmpty')}
+          </div>
+        )}
+        {filtered.map((workspace) => {
+          const isCurrent = workspace.id === currentWorkspaceId;
+          return (
+            <Card
+              key={workspace.id}
+              role="button"
+              tabIndex={0}
+              className="flex cursor-pointer flex-row items-center gap-3 p-3 transition-colors hover:bg-muted/40"
+              onClick={() => (managing ? onToggleSelect(workspace.id) : openDetail(workspace.id))}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter' && e.key !== ' ') return;
+                e.preventDefault();
+                if (managing) onToggleSelect(workspace.id);
+                else openDetail(workspace.id);
+              }}
+            >
+              {managing && (
+                <Checkbox
+                  checked={selected.has(workspace.id)}
+                  className="shrink-0"
+                  aria-label={workspace.name}
+                  onClick={(e) => e.stopPropagation()}
+                  onCheckedChange={() => onToggleSelect(workspace.id)}
+                />
+              )}
+              <WorkspaceIcon
+                id={workspace.id}
+                emoji={workspace.iconEmoji}
+                version={workspace.iconVersion}
+                className="size-10"
+              />
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-medium text-foreground">{workspace.name}</h3>
+                  {isCurrent && (
+                    <Badge variant="secondary" className="font-normal">
+                      {t('plugins.workspaceCurrentBadge')}
+                    </Badge>
+                  )}
+                </div>
+                <p className="truncate text-xs text-muted-foreground">{workspace.description}</p>
+                <p className="truncate text-[11px] text-muted-foreground/70">
+                  {t('plugins.workspaceCounts', {
+                    skills: workspace.skillCount,
+                    mcps: workspace.mcpCount,
+                  })}
+                </p>
+              </div>
+              {!managing && (
+                <div
+                  className="flex shrink-0 items-center gap-1"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="text-destructive hover:text-destructive"
+                    title={t('plugins.workspaceUninstall')}
+                    aria-label={t('plugins.workspaceUninstall')}
+                    onClick={() => setUninstallTarget(workspace)}
+                  >
+                    <Trash2 className="size-4" />
+                  </Button>
+                </div>
+              )}
+            </Card>
+          );
+        })}
+      </div>
+
+      <ConfirmDialog
+        open={uninstallTarget !== null}
+        title={t('plugins.workspaceUninstall')}
+        description={t('plugins.workspaceUninstallConfirm', { name: uninstallTarget?.name ?? '' })}
+        destructive
+        loading={uninstalling}
+        onConfirm={() => void uninstall()}
+        onOpenChange={(o) => !uninstalling && !o && setUninstallTarget(null)}
       />
     </div>
   );

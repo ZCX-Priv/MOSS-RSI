@@ -221,6 +221,8 @@ function statusText(service: ComputerService): string {
   return [
     t('tools.computerStatusHeader'),
     `installed: ${status.installed}`,
+    `controlEnabled: ${status.controlEnabled}`,
+    `install: ${status.install.phase} ${status.install.percent}%${status.install.error ? ` (${status.install.error})` : ''}`,
     `driver: ${status.driverPath ?? '—'}`,
     `version: ${status.version ?? '—'}`,
     `connection: ${status.connection}`,
@@ -798,6 +800,10 @@ export default {
     // 状态查询不需要连接，未安装时也能给出可操作信息
     if (p.action === 'status') {
       return textResult(statusText(service));
+    }
+
+    if (!service.getStatus().controlEnabled) {
+      return errorResult(t('tools.computerControlDisabled'));
     }
 
     if (service.isPaused()) {

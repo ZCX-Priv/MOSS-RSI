@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { t } from '../../core/i18n';
 import type { ConfigService, Environment, Logger } from '../../core/types';
 import type { ComputerService } from '../contracts';
-import { BrowserBridgeServer, type BridgeEventPayload } from './bridge';
+import { BrowserBridgeServer, type BridgeEventPayload, type BridgeExtensionUpdate } from './bridge';
 import { BuiltinChromeManager } from './builtin';
 import { CdpBrowserManager } from './cdp-attach';
 import { BrowserExtensionInstaller } from './installer';
@@ -45,10 +45,13 @@ import {
   type ScreenshotResult,
 } from './page';
 import {
+  detectInstalledBrowsers,
   downloadChromeForTesting,
   ensureBrowserDirs,
+  findExtensionInBrowserProfiles,
   getBrowserDirs,
   getCftStatus,
+  hasLocalChromium,
   newScreenshotPath,
   openDirectory,
   pruneScreenshots,
@@ -57,6 +60,13 @@ import {
   seedExtension,
   type BrowserDirs,
 } from './paths';
+import { ensureExtensionKey } from './extension-key';
+import { buildUpdateManifest, packCrx } from './crx';
+import {
+  applyExtensionPolicy,
+  readExtensionPolicyStatus,
+  removeExtensionPolicy,
+} from './extension-policy';
 import {
   GROUP_TITLE_PREFIX,
   SessionGroupStore,
@@ -72,6 +82,7 @@ import type {
   BrowserDragOptions,
   BrowserEvaluateOptions,
   BrowserExtensionStatus,
+  BrowserExtensionInstallMethod,
   BrowserFocusResult,
   BrowserFrameInfo,
   BrowserFrameWaitOptions,
@@ -85,11 +96,13 @@ import type {
   BrowserMacroStep,
   BrowserMacroStepResult,
   BrowserMode,
+  BrowserModePreference,
   BrowserNavigateOptions,
   BrowserOpenOptions,
   BrowserPageInfo,
   BrowserPressKeyOptions,
   BrowserRect,
+  BrowserRegistryStatus,
   BrowserScreenshot,
   BrowserScrollOptions,
   BrowserSelectOptions,
@@ -110,9 +123,25 @@ const BROWSER_MODES: ReadonlySet<BrowserMode> = new Set<BrowserMode>([
   'cdp',
 ]);
 
+const BROWSER_MODE_PREFERENCES: ReadonlySet<BrowserModePreference> = new Set<BrowserModePreference>([
+  'auto',
+  'builtin',
+  'extension',
+  'cdp',
+]);
+
+const INSTALL_METHODS: ReadonlySet<BrowserExtensionInstallMethod> = new Set<BrowserExtensionInstallMethod>([
+  'auto',
+  'registry',
+  'ui',
+]);
+
 const DEFAULT_CONFIG: BrowserToolConfig = {
   enabled: true,
-  mode: 'extension',
+  controlEnabled: true,
+  mode: 'auto',
+  modeSetByUser: false,
+  extensionInstallMethod: 'auto',
   cdpEndpoint: 'http://127.0.0.1:9222',
   timeoutMs: 30_000,
   bridgePort: 7799,
@@ -475,9 +504,18 @@ function booleanValue(value: unknown, fallback: boolean): boolean {
   return typeof value === 'boolean' ? value : fallback;
 }
 
-function modeValue(value: unknown, fallback: BrowserMode): BrowserMode {
-  return typeof value === 'string' && BROWSER_MODES.has(value as BrowserMode)
-    ? (value as BrowserMode)
+function modeValue(value: unknown, fallback: BrowserModePreference): BrowserModePreference {
+  return typeof value === 'string' && BROWSER_MODE_PREFERENCES.has(value as BrowserModePreference)
+    ? (value as BrowserModePreference)
+    : fallback;
+}
+
+function installMethodValue(
+  value: unknown,
+  fallback: BrowserExtensionInstallMethod,
+): BrowserExtensionInstallMethod {
+  return typeof value === 'string' && INSTALL_METHODS.has(value as BrowserExtensionInstallMethod)
+    ? (value as BrowserExtensionInstallMethod)
     : fallback;
 }
 
@@ -535,11 +573,29 @@ export class BrowserServiceImpl implements BrowserService {
   private cftProgress: { received: number; total: number; percent: number } | null = null;
   private cftError: string | null = null;
 
+  /** 注册表安装的 CRX 更新缓存（按扩展目录内容失效） */
+  private extensionUpdateCache: { key: string; update: BridgeExtensionUpdate } | null = null;
+  /** 最近一次注册表安装状态 */
+  private registryStatus: BrowserRegistryStatus = {
+    supported: false,
+    extensionId: null,
+    updateUrl: null,
+    policies: [],
+    applied: false,
+    requiresRestart: false,
+    error: null,
+  };
+  /** 最近一次扩展安装方式（状态展示用） */
+  private installerMethod: BrowserExtensionInstallMethod | null = null;
+  /** 注册表安装的分步进度 */
+  private registryProgress: { percent: number; step: string } | null = null;
+
   constructor(deps: BrowserServiceDeps) {
     this.env = deps.env;
     this.logger = deps.logger;
     this.config = deps.config;
     this.dirs = getBrowserDirs(deps.env);
+    this.registryStatus.supported = this.env.isWindows;
     this.groups = new SessionGroupStore(join(this.dirs.root, 'session-groups.json'));
     this.extensionStatus = { dir: this.dirs.extension, version: null, seeded: false };
 
@@ -547,6 +603,7 @@ export class BrowserServiceImpl implements BrowserService {
       logger: this.logger,
       getToken: () => this.getToolConfig().bridgeToken,
       getBuiltinTag: () => this.builtin.getBuiltinTag(),
+      getExtensionUpdate: () => this.extensionUpdateCache?.update ?? null,
       onInstanceConnected: (info) => this.onInstanceConnected(info),
       onInstanceDisconnected: (instanceId) => this.onInstanceDisconnected(instanceId),
       onEvent: (payload) => this.onBridgeEvent(payload),
@@ -585,7 +642,16 @@ export class BrowserServiceImpl implements BrowserService {
     this.groups.load();
     // 扩展播种 / 截图清理移到 warmup（递归目录 + 哈希是启动期明显开销）
     const cfg = this.getToolConfig();
-    this.bridge.start(cfg.bridgePort);
+    if (cfg.controlEnabled) {
+      if (cfg.mode === 'cdp') {
+        // CDP 模式严格隔离：不启动桥接，扩展无法连接，模型也看不到插件实例
+        this.logger.info('[browser] CDP 模式：桥接服务未启动（严格隔离）');
+      } else {
+        this.bridge.start(cfg.bridgePort);
+      }
+    } else {
+      this.logger.info('[browser] 浏览器控制已禁用，桥接服务未启动');
+    }
     this.logger.info(`[browser] 模块已初始化（扩展目录 ${this.dirs.extension}）`);
     // 启动阶段不触碰浏览器：扩展安装只在用户于「设置 → 浏览器」点击按钮或工具 action='setup' 时执行
   }
@@ -598,6 +664,24 @@ export class BrowserServiceImpl implements BrowserService {
       // 清理失败不影响功能
     }
     this.extensionStatus = seedExtension(this.env, this.dirs);
+    this.refreshRegistryInfo();
+    // 已有注册表策略时，提前打包 CRX 并刷新 update_url（端口可能变化），
+    // 保证 Chrome 重启后能立即从本地更新源安装/更新扩展。
+    if (this.registryStatus.applied) {
+      void this.buildExtensionUpdateForInstall()
+        .then((update) => {
+          this.registryStatus = applyExtensionPolicy(
+            this.env,
+            update.extensionId,
+            update.updateUrl,
+          );
+        })
+        .catch((err) => {
+          this.logger.warn(
+            `[browser] 刷新注册表更新源失败: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        });
+    }
     this.logger.info('[browser] warmup completed', { extensionDir: this.dirs.extension });
   }
 
@@ -623,9 +707,18 @@ export class BrowserServiceImpl implements BrowserService {
       const tools = this.config.getAppConfig().tools as Record<string, Record<string, unknown>>;
       const raw = tools.browser ?? {};
       const color = stringValue(raw.tabGroupColor, DEFAULT_CONFIG.tabGroupColor);
+      const modeSetByUser = booleanValue(raw.modeSetByUser, DEFAULT_CONFIG.modeSetByUser);
+      const configuredMode = modeValue(raw.mode, DEFAULT_CONFIG.mode);
       return {
         enabled: booleanValue(raw.enabled, DEFAULT_CONFIG.enabled),
-        mode: modeValue(raw.mode, DEFAULT_CONFIG.mode),
+        controlEnabled: booleanValue(raw.controlEnabled, DEFAULT_CONFIG.controlEnabled),
+        // 未显式切换过模式时按 auto 处理（迁移旧默认 extension 的首次体验）
+        mode: modeSetByUser ? configuredMode : 'auto',
+        modeSetByUser,
+        extensionInstallMethod: installMethodValue(
+          raw.extensionInstallMethod,
+          DEFAULT_CONFIG.extensionInstallMethod,
+        ),
         cdpEndpoint:
           stringValue(raw.cdpEndpoint, DEFAULT_CONFIG.cdpEndpoint).trim() || DEFAULT_CONFIG.cdpEndpoint,
         timeoutMs: numberValue(raw.timeoutMs, DEFAULT_CONFIG.timeoutMs, 5000, 300_000),
@@ -654,6 +747,26 @@ export class BrowserServiceImpl implements BrowserService {
     }
   }
 
+  /** 解析实际生效的浏览器模式（auto 依据设备环境） */
+  private resolveEffectiveMode(preference: BrowserModePreference): BrowserMode {
+    if (preference !== 'auto') return preference;
+    if (!hasLocalChromium(this.env)) return 'cdp';
+    // 有浏览器但未装扩展（且没有已连接扩展实例）时默认 CDP
+    if (this.listEffectiveInstances().some((info) => info.kind === 'external')) {
+      return 'extension';
+    }
+    try {
+      for (const browser of detectInstalledBrowsers(this.env)) {
+        if (findExtensionInBrowserProfiles(browser, this.dirs.extension).installed) {
+          return 'extension';
+        }
+      }
+    } catch {
+      // profile 不可读时按未安装处理
+    }
+    return 'cdp';
+  }
+
   getStatus(): BrowserStatus {
     this.syncBuiltinInstance();
     const cfg = this.getToolConfig();
@@ -666,7 +779,9 @@ export class BrowserServiceImpl implements BrowserService {
       error: this.cftError,
     };
     return {
-      mode: cfg.mode,
+      mode: this.resolveEffectiveMode(cfg.mode),
+      modePreference: cfg.mode,
+      controlEnabled: cfg.controlEnabled,
       bridge: {
         running: this.bridge.running,
         port: this.bridge.port,
@@ -674,7 +789,7 @@ export class BrowserServiceImpl implements BrowserService {
         tokenConfigured: Boolean(cfg.bridgeToken),
         error: this.bridge.error,
       },
-      instances: this.listEffectiveInstances(),
+      instances: this.listEffectiveInstances().filter((info) => this.isKindAllowed(info.kind)),
       builtin: {
         ...builtinStatus,
         error: builtinStatus.error ?? this.builtinError,
@@ -682,8 +797,13 @@ export class BrowserServiceImpl implements BrowserService {
       cdp: this.cdp.getStatus(),
       extension: this.extensionStatus,
       cft,
-      installer: this.installer.getStatus(),
-      tabs: this.listTabInfos(),
+      installer: {
+        ...this.installer.getStatus(),
+        method: this.installerMethod,
+        progress: this.registryProgress,
+      },
+      registry: this.getRegistryStatus(),
+      tabs: this.listTabInfos().filter((tab) => this.isKindAllowed(tab.instanceKind)),
       currentTab: this.currentTabKey,
       config: {
         tabGroupTitle: cfg.tabGroupTitle,
@@ -702,6 +822,24 @@ export class BrowserServiceImpl implements BrowserService {
         info.kind === 'builtin' || info.id === this.builtinInstanceId ? 'builtin' : 'external';
       return { ...info, kind, tabCount: this.countTabs(info.id) };
     });
+  }
+
+  /** 当前模式偏好允许的实例/标签类型（严格隔离：固定模式只暴露对应通路） */
+  private isKindAllowed(kind: BrowserInstanceKind): boolean {
+    const pref = this.getToolConfig().mode;
+    if (pref === 'auto') return true;
+    if (pref === 'builtin') return kind === 'builtin';
+    if (pref === 'extension') return kind === 'external';
+    return kind === 'cdp';
+  }
+
+  /** 标签记录 → 模式判定用的实例类型 */
+  private recordKind(record: TabRecord): BrowserInstanceKind {
+    if (record.kind === 'cdp') return 'cdp';
+    if (record.instanceId === 'builtin' || record.instanceId === this.builtinInstanceId) {
+      return 'builtin';
+    }
+    return 'external';
   }
 
   private countTabs(instanceId: string): number {
@@ -747,10 +885,238 @@ export class BrowserServiceImpl implements BrowserService {
   }
 
   getInstallerStatus(): BrowserInstallerStatus {
-    return this.installer.getStatus();
+    return {
+      ...this.installer.getStatus(),
+      method: this.installerMethod,
+      progress: this.registryProgress,
+    };
+  }
+
+  getRegistryStatus(): BrowserRegistryStatus {
+    return this.registryStatus;
+  }
+
+  private async persistBrowserConfig(patch: Record<string, unknown>): Promise<void> {
+    await this.config.updateAppConfig({ tools: { browser: patch } } as never);
+  }
+
+  private bridgeBaseUrl(): string {
+    const port = this.bridge.port ?? this.getToolConfig().bridgePort;
+    return `http://127.0.0.1:${port}`;
+  }
+
+  /** 读取当前密钥/策略状态（不打包 CRX） */
+  private refreshRegistryInfo(): void {
+    try {
+      const key = ensureExtensionKey(this.dirs);
+      this.registryStatus = readExtensionPolicyStatus(
+        this.env,
+        key.extensionId,
+        `${this.bridgeBaseUrl()}/extension/update.xml`,
+      );
+    } catch {
+      // 密钥不可用：保持当前状态
+    }
+  }
+
+  /** 打包当前扩展并生成桥接更新缓存（注册表安装用） */
+  private async buildExtensionUpdateForInstall(): Promise<{
+    extensionId: string;
+    updateUrl: string;
+    version: string;
+  }> {
+    await this.ensureExtension();
+    const key = ensureExtensionKey(this.dirs);
+    const packed = await packCrx(this.dirs.extension, key);
+    const crxName = `moss-browser-bridge-${packed.version}.crx`;
+    const base = this.bridgeBaseUrl();
+    const updateUrl = `${base}/extension/update.xml`;
+    this.extensionUpdateCache = {
+      key: `${packed.extensionId}:${packed.version}:${base}`,
+      update: {
+        updateXml: buildUpdateManifest({
+          extensionId: packed.extensionId,
+          version: packed.version,
+          crxUrl: `${base}/extension/${crxName}`,
+        }),
+        crx: packed.crx,
+        crxName,
+      },
+    };
+    return { extensionId: packed.extensionId, updateUrl, version: packed.version };
+  }
+
+  private async installRegistryExtension(): Promise<BrowserRegistryStatus> {
+    if (!this.env.isWindows) {
+      throw new Error(t('browserTool.registryUnsupportedError'));
+    }
+    if (!this.bridge.running) {
+      this.bridge.start(this.getToolConfig().bridgePort);
+    }
+    this.registryProgress = { percent: 15, step: 'key' };
+    this.registryProgress = { percent: 35, step: 'crx' };
+    const update = await this.buildExtensionUpdateForInstall();
+    this.registryProgress = { percent: 80, step: 'policy' };
+    const status = applyExtensionPolicy(this.env, update.extensionId, update.updateUrl);
+    this.registryStatus = status;
+    if (!status.applied) {
+      throw new Error(status.error ?? t('browserTool.registryApplyFailed'));
+    }
+    this.registryProgress = { percent: 100, step: 'done' };
+    return status;
+  }
+
+  async installExtension(
+    method?: BrowserExtensionInstallMethod,
+  ): Promise<BrowserInstallerStatus> {
+    const cfg = this.getToolConfig();
+    const preferred = method ?? cfg.extensionInstallMethod;
+    this.installerMethod = preferred;
+    this.registryProgress = null;
+    this.registryStatus.error = null;
+
+    if (preferred === 'registry' || preferred === 'auto') {
+      try {
+        await this.installRegistryExtension();
+        await this.persistBrowserConfig({ controlEnabled: true });
+        return this.getInstallerStatus();
+      } catch (err) {
+        this.registryStatus.error = err instanceof Error ? err.message : String(err);
+        this.logger.warn(`[browser] 注册表安装失败: ${this.registryStatus.error}`);
+        if (preferred === 'registry') {
+          this.registryProgress = null;
+          return this.getInstallerStatus();
+        }
+      }
+    }
+
+    // UI 自动化兜底（手动安装）
+    this.installerMethod = 'ui';
+    this.registryProgress = null;
+    const result = await this.autoInstallExtensions(true);
+    const installed = result.browsers.some((browser) =>
+      ['installed', 'already', 'reloaded', 'skipped'].includes(browser.state),
+    );
+    if (installed) {
+      await this.persistBrowserConfig({ controlEnabled: true });
+      if (!this.bridge.running) this.bridge.start(this.getToolConfig().bridgePort);
+    }
+    return { ...result, method: 'ui', progress: null };
+  }
+
+  async uninstallExtensionRegistry(): Promise<BrowserRegistryStatus> {
+    const key = ensureExtensionKey(this.dirs);
+    const status = removeExtensionPolicy(this.env, key.extensionId);
+    this.registryStatus = status;
+    this.extensionUpdateCache = null;
+    this.registryProgress = null;
+    return status;
+  }
+
+  async setControlEnabled(enabled: boolean): Promise<BrowserStatus> {
+    await this.persistBrowserConfig({ controlEnabled: enabled });
+    if (!enabled) {
+      await this.closeBuiltin();
+      await this.disconnectCdp();
+      this.bridge.stop();
+      this.extensionUpdateCache = null;
+      this.registryProgress = null;
+      return this.getStatus();
+    }
+
+    const cfg = this.getToolConfig();
+    // CDP 模式不启动桥接：避免扩展连接、实例可见（严格隔离）
+    if (cfg.mode !== 'cdp' && !this.bridge.running) this.bridge.start(cfg.bridgePort);
+    if (cfg.mode === 'builtin') {
+      await this.launchBuiltinSafely();
+    } else if (cfg.mode === 'cdp') {
+      try {
+        await this.connectCdp();
+      } catch (err) {
+        this.logger.warn(
+          `[browser] 启用控制时 CDP 连接失败: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    } else if (cfg.mode === 'auto') {
+      const effective = this.resolveEffectiveMode('auto');
+      if (effective === 'builtin') {
+        await this.launchBuiltinSafely();
+      } else if (effective === 'cdp') {
+        try {
+          await this.connectCdp();
+        } catch (err) {
+          this.logger.warn(
+            `[browser] 启用控制时 CDP 连接失败: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+    }
+    this.refreshRegistryInfo();
+    if (this.registryStatus.applied) {
+      try {
+        const update = await this.buildExtensionUpdateForInstall();
+        this.registryStatus = applyExtensionPolicy(this.env, update.extensionId, update.updateUrl);
+      } catch {
+        // 更新源刷新失败不影响控制开关本身
+      }
+    }
+    return this.getStatus();
+  }
+
+  /**
+   * 切换浏览器模式偏好，并立即执行严格隔离：
+   * - cdp：关闭内置 + 停止桥接（断开所有扩展实例），只保留 CDP；
+   * - builtin：断开 CDP，只保留内置浏览器；
+   * - extension：关闭内置 + 断开 CDP，只保留外部扩展实例；
+   * - auto：恢复桥接，CDP/内置按需懒启动。
+   */
+  async setModePreference(mode: BrowserModePreference): Promise<BrowserStatus> {
+    await this.persistBrowserConfig({ mode, modeSetByUser: true });
+    const cfg = this.getToolConfig();
+    if (!cfg.controlEnabled) return this.getStatus();
+
+    if (mode === 'cdp') {
+      await this.closeBuiltin();
+      this.bridge.stop();
+      try {
+        await this.connectCdp();
+      } catch (err) {
+        this.logger.warn(
+          `[browser] 切换到 CDP 模式时连接失败: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    } else if (mode === 'builtin') {
+      await this.disconnectCdp();
+      if (!this.bridge.running) this.bridge.start(cfg.bridgePort);
+      await this.launchBuiltinSafely();
+    } else if (mode === 'extension') {
+      await this.closeBuiltin();
+      await this.disconnectCdp();
+      if (!this.bridge.running) this.bridge.start(cfg.bridgePort);
+    } else {
+      if (!this.bridge.running) this.bridge.start(cfg.bridgePort);
+    }
+    this.refreshRegistryInfo();
+    return this.getStatus();
+  }
+
+  /** 启动内置浏览器；浏览器不可用时只记录状态，不阻断模式切换 */
+  private async launchBuiltinSafely(): Promise<void> {
+    try {
+      await this.launchBuiltin();
+    } catch (err) {
+      this.logger.warn(
+        `[browser] 启动内置浏览器失败: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   async launchBuiltin(): Promise<BrowserStatus['builtin']> {
+    // 严格隔离：只有内置/自动模式允许启动内置浏览器
+    const pref = this.getToolConfig().mode;
+    if (pref !== 'auto' && pref !== 'builtin') {
+      throw new Error(t('browser.builtinLocked'));
+    }
     if (this.builtin.isRunning()) {
       this.syncBuiltinInstance();
       return this.getStatus().builtin;
@@ -819,6 +1185,11 @@ export class BrowserServiceImpl implements BrowserService {
   }
 
   async connectCdp(endpoint?: string): Promise<BrowserCdpStatus> {
+    // 严格隔离：只有 CDP/自动模式允许连接外部 CDP
+    const pref = this.getToolConfig().mode;
+    if (pref !== 'auto' && pref !== 'cdp') {
+      throw new Error(t('browser.cdpLocked'));
+    }
     return this.cdp.connect(endpoint);
   }
 
@@ -841,6 +1212,10 @@ export class BrowserServiceImpl implements BrowserService {
           percent: total > 0 ? Math.min(100, Math.round((received / total) * 100)) : 0,
         };
       });
+      const cfg = this.getToolConfig();
+      if (cfg.controlEnabled && (cfg.mode === 'auto' || cfg.mode === 'builtin')) {
+        await this.launchBuiltin();
+      }
     } catch (err) {
       this.cftError = err instanceof Error ? err.message : String(err);
       this.logger.warn(`[browser] Chrome for Testing 下载失败: ${this.cftError}`);
@@ -896,9 +1271,23 @@ export class BrowserServiceImpl implements BrowserService {
   private async resolveTarget(target?: BrowserTarget): Promise<ResolvedTarget> {
     this.syncBuiltinInstance();
     const cfg = this.getToolConfig();
-    // 未显式指定 target 时使用配置的默认模式（默认插件）
-    const wanted = (target ?? cfg.mode).trim() || cfg.mode;
-    const instances = this.listEffectiveInstances();
+    const pref = cfg.mode;
+    let wanted = (target ?? '').trim();
+    // 严格隔离：用户锁定模式后，忽略任何试图切到其它模式的 target
+    if (pref === 'cdp') {
+      wanted = 'cdp';
+    } else if (pref === 'builtin') {
+      wanted = 'builtin';
+    } else if (pref === 'extension') {
+      if (!wanted || wanted === 'auto' || wanted === 'cdp' || wanted === 'builtin') {
+        wanted = 'extension';
+      }
+    } else if (!wanted) {
+      // auto：未指定 target 时沿用自动解析（lastTarget → 内置 → 外部）
+      wanted = 'auto';
+    }
+    // 只允许当前模式可见的实例参与解析（显式实例 id 也必须属于该模式）
+    const instances = this.listEffectiveInstances().filter((info) => this.isKindAllowed(info.kind));
     const wantBuiltin = wanted === 'builtin';
     const wantExternal = wanted === 'external' || wanted === 'extension';
 
@@ -1421,13 +1810,15 @@ export class BrowserServiceImpl implements BrowserService {
             }));
         }
       }
-      return this.listTabInfos();
+      return this.listTabInfos().filter((tab) => this.isKindAllowed(tab.instanceKind));
     }
     if (target) {
       const resolved = await this.resolveTarget(target);
-      return this.listTabInfos().filter((item) => item.instanceId === resolved.key);
+      return this.listTabInfos().filter(
+        (item) => item.instanceId === resolved.key && this.isKindAllowed(item.instanceKind),
+      );
     }
-    return this.listTabInfos();
+    return this.listTabInfos().filter((tab) => this.isKindAllowed(tab.instanceKind));
   }
 
   async listNativeTabs(target?: BrowserTarget): Promise<NativeTabInfo[]> {
@@ -1465,6 +1856,8 @@ export class BrowserServiceImpl implements BrowserService {
     // CDP / 未加载扩展的内置 Chrome 没有分组语义：只校验会话归属
     const matches = (record: TabRecord): boolean => {
       if (record.ownerSessionId !== key) return false;
+      // 严格隔离：锁定模式后不返回其它通路的标签（如 CDP 模式不看扩展标签）
+      if (!this.isKindAllowed(this.recordKind(record))) return false;
       if (record.kind === 'cdp' || record.instanceId === 'builtin') return true;
       return record.groupTitle === expectedTitle && record.groupId !== null;
     };
@@ -1508,6 +1901,10 @@ export class BrowserServiceImpl implements BrowserService {
     if (!record) throw new Error(t('browser.tabNotFound', { tab }));
     if (!record.ownerSessionId || record.ownerSessionId !== key) {
       throw new Error(t('browserTool.tabNotOwned', { tab }));
+    }
+    // 严格隔离：当前模式不允许的标签直接拒绝操作
+    if (!this.isKindAllowed(this.recordKind(record))) {
+      throw new Error(t('browserTool.tabModeLocked', { tab }));
     }
     // CDP / 未加载扩展的内置 Chrome 没有分组语义：归属正确即可操作
     if (record.kind === 'cdp' || record.instanceId === 'builtin') return;

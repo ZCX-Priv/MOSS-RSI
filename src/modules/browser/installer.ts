@@ -235,6 +235,8 @@ export class BrowserExtensionInstaller {
       checked: this.checked,
       current: this.current,
       browsers: this.results.map((item) => ({ ...item })),
+      method: null,
+      progress: null,
     };
   }
 

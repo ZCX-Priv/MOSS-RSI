@@ -114,15 +114,32 @@
     "schema": {
       "respectGitignore": {
         "type": "boolean",
-        "description": "是否默认尊重 .gitignore（false 等同全局 noIgnore）"
+        "label": "默认尊重 .gitignore",
+        "label_en": "Respect .gitignore",
+        "description": "是否默认尊重 .gitignore（false 等同全局 noIgnore）",
+        "description_en": "Respect .gitignore by default (false behaves like global noIgnore)"
       },
       "maxResults": {
         "type": "integer",
-        "description": "默认结果条数上限（1-500）"
+        "min": 1,
+        "max": 500,
+        "label": "默认结果上限",
+        "label_en": "Default result limit",
+        "description": "默认结果条数上限（1-500）",
+        "description_en": "Default maximum number of results (1-500)",
+        "unit": "条",
+        "unit_en": "results"
       },
       "maxContextLines": {
         "type": "integer",
-        "description": "contextBefore/contextAfter 允许的最大值（默认 10）"
+        "min": 0,
+        "max": 50,
+        "label": "上下文行上限",
+        "label_en": "Max context lines",
+        "description": "contextBefore/contextAfter 允许的最大值（默认 10）",
+        "description_en": "Maximum allowed contextBefore/contextAfter (default 10)",
+        "unit": "行",
+        "unit_en": "lines"
       }
     }
   }

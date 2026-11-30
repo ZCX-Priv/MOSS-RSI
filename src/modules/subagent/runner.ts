@@ -43,6 +43,8 @@ export interface SubagentRunInput {
   parentToolCallId?: string;
   /** 父会话 id（用于继承权限模式、计算嵌套深度、注册总线成员） */
   parentSessionId?: string;
+  /** 父会话当前工作台 id（继承工作台能力边界与提示词） */
+  workspaceId?: string;
   /**
    * 父 run 的中断信号。
    * sync / async 都继承：主 run 被 abort（用户停止 / 发送新消息打断）时级联中止；
@@ -389,6 +391,7 @@ export class SubagentRunner {
       const result = await this.engine.run({
         sessionId: taskId,
         agentId: input.template,
+        ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
         userMessage,
         permissionMode,
         cwd: input.cwd,

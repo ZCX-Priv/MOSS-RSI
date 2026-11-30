@@ -1,0 +1,13 @@
+{
+  "mcps": [
+    {
+      "source": "market",
+      "marketSource": "mcpmarket",
+      "id": "69bb8275e133a8d194eb0707",
+      "name": "minimax-video",
+      "title": "MiniMax 视频生成",
+      "description": "根据文字或图片生成视频片段。",
+      "prefer": "remote"
+    }
+  ]
+}

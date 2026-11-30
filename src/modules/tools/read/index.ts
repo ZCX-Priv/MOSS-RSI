@@ -51,8 +51,30 @@ interface ReadParams {
   pages?: string;
 }
 
-/** 文件大小硬上限：50MB */
-const MAX_FILE_SIZE = 50 * 1024 * 1024;
+/** 文件大小硬上限（默认；可被工具配置 maxFileSizeMb 覆盖） */
+const DEFAULT_MAX_FILE_SIZE = 50 * 1024 * 1024;
+const DEFAULT_LIMIT_LINES = 2000;
+const DEFAULT_MAX_LINE_LENGTH = 2000;
+
+interface ReadLimits {
+  maxFileSize: number;
+  defaultLimitLines: number;
+  maxLineLength: number;
+}
+
+function readLimit(value: unknown, fallback: number, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(value)));
+}
+
+function resolveLimits(config: Record<string, unknown> | undefined): ReadLimits {
+  return {
+    maxFileSize:
+      readLimit(config?.maxFileSizeMb, DEFAULT_MAX_FILE_SIZE / 1024 / 1024, 1, 2048) * 1024 * 1024,
+    defaultLimitLines: readLimit(config?.defaultLimitLines, DEFAULT_LIMIT_LINES, 100, 10000),
+    maxLineLength: readLimit(config?.maxLineLength, DEFAULT_MAX_LINE_LENGTH, 200, 10000),
+  };
+}
 
 export default {
   async execute(params: unknown, ctx: ToolContext): Promise<ToolResult> {
@@ -70,13 +92,14 @@ export default {
       return errorResult(t('filesys.serviceUnavailable'));
     }
     const fileHistory = ctx.services.tryResolve<FileHistoryService>(ServiceNames.FILE_HISTORY);
+    const limits = resolveLimits(ctx.toolConfig);
 
     // 2. 逐文件处理（批量时聚合结果）
     const contents: ToolResultContent[] = [];
     const metadatas: Record<string, unknown>[] = [];
 
     for (const rawPath of targets) {
-      const result = await processSingleFile(rawPath, p, ctx, filesys, fileHistory);
+      const result = await processSingleFile(rawPath, p, ctx, filesys, fileHistory, limits);
       contents.push(...result.content);
       metadatas.push(result.metadata ?? {});
     }
@@ -102,6 +125,7 @@ async function processSingleFile(
   ctx: ToolContext,
   filesys: FilesysService,
   fileHistory: FileHistoryService | null,
+  limits: ReadLimits,
 ): Promise<ToolResult> {
   // 路径越权检测（roots 机制；默认配置等价旧版 cwd 限制）
   const path = filesys.resolve(rawPath, ctx.cwd);
@@ -142,9 +166,9 @@ async function processSingleFile(
     };
   }
 
-  // 大文件策略：>50MB 返回错误 + 提示
-  if (stat.size > MAX_FILE_SIZE) {
-    return largeFileResult(path, stat.size);
+  // 大文件策略：超过配置上限返回错误 + 提示
+  if (stat.size > limits.maxFileSize) {
+    return largeFileResult(path, stat.size, limits.maxFileSize);
   }
 
   // 一次读盘全派生：rawBuffer / sha256 / 编码分类（缓存命中则零 I/O）
@@ -173,6 +197,7 @@ async function processSingleFile(
     stat,
     { rawBuffer: entity.rawBuffer, kind: entity.kind },
     artifact,
+    limits,
   );
 
   // 合并元信息（sha256 暴露给 edit 工具 expectHash 乐观锁）
@@ -206,6 +231,7 @@ async function dispatchByType(
   stat: Stats,
   cached: CachedFileEntity,
   artifact?: ArtifactDir,
+  limits?: ReadLimits,
 ): Promise<ToolResult> {
   switch (fileType) {
     case 'image':
@@ -226,18 +252,20 @@ async function dispatchByType(
       return readText(absPath, {
         mode: params.mode,
         offset: params.offset,
-        limit: params.limit,
+        limit: params.limit ?? limits?.defaultLimitLines,
+        maxLineLength: limits?.maxLineLength,
       } satisfies TextParams, stat, cached);
   }
 }
 
 /** 构造大文件错误结果，附"写个程序"提示 */
-function largeFileResult(path: string, size: number): ToolResult {
+function largeFileResult(path: string, size: number, maxSize: number): ToolResult {
   const sizeMB = (size / 1024 / 1024).toFixed(2);
+  const maxMB = (maxSize / 1024 / 1024).toFixed(0);
   return {
     content: [{
       type: 'text',
-      text: `Error: ${t('tools.readTooLarge', { bytes: size, sizeMB, path })}\n\n${t('tools.readTooLargeHint')}`,
+      text: `Error: ${t('tools.readTooLarge', { bytes: size, sizeMB, path, maxMB })}\n\n${t('tools.readTooLargeHint')}`,
     }],
     isError: true,
     metadata: { path, sizeBytes: size, tooLarge: true },

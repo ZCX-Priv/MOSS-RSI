@@ -602,6 +602,8 @@ export class WsHandler {
       cwd?: string;
       runId?: string;
       agentId?: string;
+      /** 当前工作台 ID（非 general 时按工作台清单隔离 Skill/MCP 并追加提示词） */
+      workspaceId?: string;
       /** 权限模式（前端 PermissionModeSelector 会话级传递）：ask/auto/skip；缺省=会话记忆/全局默认 */
       permissionMode?: 'ask' | 'auto' | 'skip';
       /** 前端为这条消息生成的稳定 id（随用户消息持久化；前端据此与本地乐观副本对齐去重） */
@@ -676,6 +678,7 @@ export class WsHandler {
           attachments: currentAttachments,
           model: payload.model,
           agentId: payload.agentId,
+          workspaceId: payload.workspaceId,
           // 空工作目录 = 本机（全盘访问）；不能回退 process.cwd，否则工具会被限制在 MOSS 安装目录
           cwd: payload.cwd || SYSTEM_SCOPE,
           onEvent,

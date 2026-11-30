@@ -1,0 +1,11 @@
+{
+  "skills": [
+    {
+      "source": "market",
+      "canonicalName": "@org-3plub05j/teacher-prep-skill",
+      "installName": "teacher-prep-skill",
+      "title": "教师个性化备课助手",
+      "description": "按学情与课时生成备课方案与课堂活动。"
+    }
+  ]
+}

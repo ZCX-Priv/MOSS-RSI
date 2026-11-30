@@ -16,11 +16,16 @@ interface DocumentsParams {
   path?: string;
 }
 
-/** 单次 search 的命中/文件上限 */
-const MAX_SEARCH_MATCHES = 40;
-const MAX_SEARCH_FILES = 20;
-/** read 单次返回的字符上限 */
-const MAX_READ_CHARS = 200_000;
+/** 单次 search 的命中/文件上限与 read 字符上限（默认值，可被工具配置覆盖） */
+const DEFAULT_MAX_SEARCH_MATCHES = 40;
+const DEFAULT_MAX_SEARCH_FILES = 20;
+const DEFAULT_MAX_READ_CHARS = 200_000;
+const DEFAULT_LINE_PREVIEW_CHARS = 300;
+
+function readLimit(value: unknown, fallback: number, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(value)));
+}
 
 function textResult(text: string, metadata?: Record<string, unknown>): ToolResult {
   return {
@@ -38,9 +43,14 @@ function stripBom(text: string): string {
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 }
 
-/** 文档根：用户数据目录优先，包内目录兜底 */
-function resolveDocumentsRoot(env: Environment): string | null {
+/** 文档根：工作台专属目录优先，其次用户数据目录，包内目录兜底 */
+function resolveDocumentsRoot(env: Environment, workspaceId?: string): string | null {
+  const workspaceDocs =
+    workspaceId && /^[a-z0-9][a-z0-9-]*$/.test(workspaceId)
+      ? join(env.dataDir, 'agent', 'workspace', workspaceId, 'documents')
+      : null;
   const candidates = [
+    ...(workspaceDocs ? [workspaceDocs] : []),
     join(env.dataDir, 'agent', 'documents'),
     ...(typeof env.packageRoot === 'string' && env.packageRoot !== ''
       ? [join(env.packageRoot, 'agent', 'documents')]
@@ -138,7 +148,11 @@ function runList(root: string, p: DocumentsParams): ToolResult {
   );
 }
 
-function runSearch(root: string, p: DocumentsParams): ToolResult {
+function runSearch(
+  root: string,
+  p: DocumentsParams,
+  limits: { maxMatches: number; maxFiles: number; linePreview: number },
+): ToolResult {
   const query = typeof p.query === 'string' ? p.query.trim() : '';
   if (!query) return errorResult(t('tools.documentsQueryRequired'));
 
@@ -160,7 +174,7 @@ function runSearch(root: string, p: DocumentsParams): ToolResult {
     for (let index = 0; index < lines.length; index++) {
       if (!lines[index].toLowerCase().includes(needle)) continue;
       if (!fileMatched) {
-        if (matchedFiles >= MAX_SEARCH_FILES) {
+        if (matchedFiles >= limits.maxFiles) {
           truncated = true;
           break outer;
         }
@@ -169,9 +183,9 @@ function runSearch(root: string, p: DocumentsParams): ToolResult {
       }
       const trimmed = lines[index].trim();
       matches.push(
-        `${toRelative(root, file)}:${index + 1}: ${trimmed.length > 300 ? `${trimmed.slice(0, 300)}…` : trimmed}`,
+        `${toRelative(root, file)}:${index + 1}: ${trimmed.length > limits.linePreview ? `${trimmed.slice(0, limits.linePreview)}…` : trimmed}`,
       );
-      if (matches.length >= MAX_SEARCH_MATCHES) {
+      if (matches.length >= limits.maxMatches) {
         truncated = true;
         break outer;
       }
@@ -189,7 +203,7 @@ function runSearch(root: string, p: DocumentsParams): ToolResult {
   );
 }
 
-function runRead(root: string, p: DocumentsParams): ToolResult {
+function runRead(root: string, p: DocumentsParams, maxReadChars: number): ToolResult {
   const rawPath = typeof p.path === 'string' ? p.path.trim() : '';
   if (!rawPath) return errorResult(t('tools.documentsPathRequired'));
 
@@ -215,8 +229,8 @@ function runRead(root: string, p: DocumentsParams): ToolResult {
   }
 
   let truncated = false;
-  if (text.length > MAX_READ_CHARS) {
-    text = `${text.slice(0, MAX_READ_CHARS)}\n\n${t('tools.documentsReadTruncated', { max: String(MAX_READ_CHARS) })}`;
+  if (text.length > maxReadChars) {
+    text = `${text.slice(0, maxReadChars)}\n\n${t('tools.documentsReadTruncated', { max: String(maxReadChars) })}`;
     truncated = true;
   }
 
@@ -225,23 +239,41 @@ function runRead(root: string, p: DocumentsParams): ToolResult {
 
 export default function createExecute(env: Environment) {
   return {
-    async execute(params: unknown, _ctx: ToolContext): Promise<ToolResult> {
+    async execute(params: unknown, ctx: ToolContext): Promise<ToolResult> {
       const p = (params ?? {}) as DocumentsParams;
       const action = typeof p.action === 'string' ? p.action : '';
       if (action !== 'list' && action !== 'search' && action !== 'read') {
         return errorResult(t('tools.documentsActionRequired'));
       }
 
-      const root = resolveDocumentsRoot(env);
+      const root = resolveDocumentsRoot(env, ctx.workspaceId);
       if (!root) return errorResult(t('tools.documentsRootUnavailable'));
 
       switch (action) {
         case 'list':
           return runList(root, p);
         case 'search':
-          return runSearch(root, p);
+          return runSearch(root, p, {
+            maxMatches: readLimit(
+              ctx.toolConfig?.maxSearchMatches,
+              DEFAULT_MAX_SEARCH_MATCHES,
+              1,
+              200,
+            ),
+            maxFiles: readLimit(ctx.toolConfig?.maxSearchFiles, DEFAULT_MAX_SEARCH_FILES, 1, 100),
+            linePreview: readLimit(
+              ctx.toolConfig?.linePreviewChars,
+              DEFAULT_LINE_PREVIEW_CHARS,
+              50,
+              1000,
+            ),
+          });
         case 'read':
-          return runRead(root, p);
+          return runRead(
+            root,
+            p,
+            readLimit(ctx.toolConfig?.maxReadChars, DEFAULT_MAX_READ_CHARS, 1000, 1_000_000),
+          );
         default:
           return errorResult(t('tools.documentsActionRequired'));
       }

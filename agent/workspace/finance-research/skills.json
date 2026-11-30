@@ -1,0 +1,11 @@
+{
+  "skills": [
+    {
+      "source": "market",
+      "canonicalName": "@user_9d5a2a39/aistockresearcher",
+      "installName": "aistockresearcher",
+      "title": "股票/基金/期货量化分析工具",
+      "description": "面向股票、基金、期货的量化分析技能。"
+    }
+  ]
+}

@@ -23,11 +23,31 @@ export interface JSONSchema {
   [key: string]: unknown;
 }
 
+/** tool.json config.schema 的枚举选项 */
+export interface ConfigFieldOption {
+  value: string;
+  label: string;
+  label_en?: string;
+}
+
 /** tool.json 的 config.schema 简化字段类型描述 */
 export interface ConfigFieldSchema {
-  type: 'boolean' | 'integer' | 'string';
+  type: 'boolean' | 'integer' | 'string' | 'enum';
   min?: number;
   max?: number;
+  /** 数字输入步长（WebUI 展示用） */
+  step?: number;
+  /** type=enum 时的可选项 */
+  options?: ConfigFieldOption[];
+  /** 字段展示名（中文；英文用 label_en） */
+  label?: string;
+  label_en?: string;
+  /** 字段说明（中文；英文用 description_en） */
+  description?: string;
+  description_en?: string;
+  /** 单位（中文；英文用 unit_en） */
+  unit?: string;
+  unit_en?: string;
 }
 
 /** tool.json 的 config 段（工具运行时可配置参数声明） */
@@ -169,6 +189,8 @@ export interface RunCodeProgressEvent {
 export interface ToolContext {
   sessionId: string;
   cwd: string;
+  /** 当前工作台 ID（通用工作台/外部运行缺省；用于 Skill/MCP/文档库严格隔离） */
+  workspaceId?: string;
   /** 工具调用 ID */
   toolCallId: string;
   /**

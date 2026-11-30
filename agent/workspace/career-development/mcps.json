@@ -1,0 +1,16 @@
+{
+  "mcps": [
+    {
+      "source": "market",
+      "marketSource": "mcpmarket",
+      "id": "69691e37aa5ba16728deb0e8",
+      "name": "company-search",
+      "title": "企业信息查询",
+      "description": "查询企业工商、风险与关联信息。",
+      "prefer": "remote",
+      "requiredEnv": [
+        "PKEY"
+      ]
+    }
+  ]
+}

@@ -5,7 +5,7 @@
 import type { ComponentType } from 'react';
 import { idbGetSync, idbSet } from '../../utils/idb';
 
-export type MentionKind = 'command' | 'agent' | 'file';
+export type MentionKind = 'command' | 'workspace' | 'agent' | 'file';
 
 /**
  * 菜单项图标组件。
@@ -21,7 +21,7 @@ export type MentionIconComponent = ComponentType<{ className?: string; size?: nu
 export type MentionCommandSource = 'command' | 'skill';
 
 /** 分组 key，对应 i18n taskInput.mentionGroups.<group> */
-export type MentionGroup = 'recent' | 'commands' | 'skills' | 'agents' | 'files';
+export type MentionGroup = 'recent' | 'commands' | 'skills' | 'workspaces' | 'agents' | 'files';
 
 export interface MentionItem {
   id: string;
@@ -36,7 +36,7 @@ export interface MentionItem {
   data?: MentionChipData;
 }
 
-/** 命令触发符支持英文斜杠、中文顿号、全角斜杠；@ 智能体；# 文件 */
+/** 命令触发符支持英文斜杠、中文顿号、全角斜杠；@ 工作台；# 文件 */
 export type MentionTrigger = '/' | '、' | '／' | '@' | '#';
 
 export interface TriggerMatch {
@@ -61,7 +61,7 @@ const TRIGGER_KIND: Record<MentionTrigger, MentionKind> = {
   '/': 'command',
   '、': 'command',
   '／': 'command',
-  '@': 'agent',
+  '@': 'workspace',
   '#': 'file',
 };
 
@@ -98,6 +98,7 @@ export function detectTrigger(text: string, cursorPos: number): TriggerMatch | n
 /** 编辑器内联 token 的三态联合类型 */
 export type ComposerToken =
   | { kind: 'command'; source: MentionCommandSource; name: string }
+  | { kind: 'workspace'; id: string; name: string }
   | { kind: 'agent'; id: string; name: string }
   | { kind: 'file'; path: string };
 
@@ -112,6 +113,8 @@ export function tokenWireText(token: ComposerToken): string {
   switch (token.kind) {
     case 'command':
       return `/${token.name}`;
+    case 'workspace':
+      return `@${token.name}`;
     case 'agent':
       return `@${token.name}`;
     case 'file':
@@ -121,9 +124,9 @@ export function tokenWireText(token: ComposerToken): string {
 
 /**
  * chip 视觉变体：skill 与 command 必须视觉可分（skill=蓝 / command=紫，与 / 菜单的
- * violet/blue 语义一致）；agent / file 直接沿用 kind。编辑器 chip 与消息气泡 chip 共用。
+ * violet/blue 语义一致）；workspace / agent / file 各自沿用 kind。
  */
-export function chipVariant(token: ComposerToken): 'command' | 'skill' | 'agent' | 'file' {
+export function chipVariant(token: ComposerToken): 'command' | 'skill' | 'workspace' | 'agent' | 'file' {
   if (token.kind === 'command') return token.source === 'skill' ? 'skill' : 'command';
   return token.kind;
 }
@@ -134,6 +137,7 @@ export interface MentionLookups {
   commands: Array<{ name: string; icon?: string }>;
   /** 技能 */
   skills: Array<{ name: string; icon?: string }>;
+  workspaces: Array<{ id: string; name: string; iconEmoji?: string; iconVersion?: number }>;
   agents: Array<{ id: string; name: string }>;
 }
 
@@ -142,12 +146,19 @@ export function buildMentionLookups(
   commands: Array<{ name: string; enabled?: boolean; icon?: string }>,
   skills: Array<{ name: string; enabled?: boolean; icon?: string }>,
   agents: Array<{ id: string; name: string }>,
+  workspaces: Array<{ id: string; name: string; iconEmoji?: string; iconVersion?: number }> = [],
 ): MentionLookups {
   return {
     commands: commands
       .filter((c) => c.enabled !== false)
       .map((c) => ({ name: c.name, icon: c.icon })),
     skills: skills.filter((s) => s.enabled !== false).map((s) => ({ name: s.name, icon: s.icon })),
+    workspaces: workspaces.map((w) => ({
+      id: w.id,
+      name: w.name,
+      iconEmoji: w.iconEmoji,
+      iconVersion: w.iconVersion,
+    })),
     agents: agents.map((a) => ({ id: a.id, name: a.name })),
   };
 }
@@ -213,6 +224,8 @@ export function parseMentionText(text: string, lookups: MentionLookups): Mention
   const commandSet = new Set(commandNames);
   const agentRe = buildNameRe(lookups.agents.map((a) => a.name), ['@']);
   const agentByName = new Map(lookups.agents.map((a) => [a.name, a] as const));
+  const workspaceRe = buildNameRe(lookups.workspaces.map((w) => w.name), ['@']);
+  const workspaceByName = new Map(lookups.workspaces.map((w) => [w.name, w] as const));
 
   const nameReSpans: Array<{ start: number; end: number; token: ComposerToken }> = [];
   const collect = (
@@ -248,6 +261,10 @@ export function parseMentionText(text: string, lookups: MentionLookups): Mention
     collect(text, from, to, commandRe, (name) => {
       if (!commandSet.has(name) && !skillSet.has(name)) return null;
       return { kind: 'command', source: skillSet.has(name) && !commandSet.has(name) ? 'skill' : 'command', name };
+    });
+    collect(text, from, to, workspaceRe, (name) => {
+      const workspace = workspaceByName.get(name);
+      return workspace ? { kind: 'workspace', id: workspace.id, name: workspace.name } : null;
     });
     collect(text, from, to, agentRe, (name) => {
       const agent = agentByName.get(name);

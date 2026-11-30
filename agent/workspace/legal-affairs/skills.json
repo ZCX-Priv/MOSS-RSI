@@ -1,0 +1,11 @@
+{
+  "skills": [
+    {
+      "source": "market",
+      "canonicalName": "@user_c2b88a14/audit-new",
+      "installName": "audit-new",
+      "title": "合同审查Pro",
+      "description": "合同条款审查与风险提示。"
+    }
+  ]
+}

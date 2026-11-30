@@ -97,8 +97,33 @@
   },
   "config": {
     "defaults": {
-      "enabled": true
+      "enabled": true,
+      "listLimit": 50,
+      "historyLimit": 20
     },
-    "schema": {}
+    "schema": {
+      "listLimit": {
+        "type": "integer",
+        "min": 1,
+        "max": 200,
+        "label": "任务列表返回上限",
+        "label_en": "Task list limit",
+        "description": "action=list 时最多返回多少个自动化任务",
+        "description_en": "Maximum automation tasks returned by action=list",
+        "unit": "个",
+        "unit_en": "tasks"
+      },
+      "historyLimit": {
+        "type": "integer",
+        "min": 1,
+        "max": 200,
+        "label": "历史记录返回上限",
+        "label_en": "History limit",
+        "description": "action=get/history 时最多返回多少条最近运行记录",
+        "description_en": "Maximum recent run records returned by action=get/history",
+        "unit": "条",
+        "unit_en": "records"
+      }
+    }
   }
 }

@@ -1,0 +1,11 @@
+{
+  "skills": [
+    {
+      "source": "market",
+      "canonicalName": "@user_0f10e885/renovation-inspector",
+      "installName": "renovation-inspector",
+      "title": "装修避坑与监理助手",
+      "description": "装修预算、选材与施工避坑建议。"
+    }
+  ]
+}

@@ -152,26 +152,54 @@
     },
     "schema": {
       "trackHistory": {
-        "type": "boolean"
+        "type": "boolean",
+        "label": "记录文件历史",
+        "label_en": "Track file history",
+        "description": "修改前是否写入文件历史，支持撤销",
+        "description_en": "Write file history before edits so they can be undone"
       },
       "requireReadBeforeOverwrite": {
-        "type": "boolean"
+        "type": "boolean",
+        "label": "覆盖前必须已读",
+        "label_en": "Require read before overwrite",
+        "description": "覆盖已有文件前必须先用 read 工具读取",
+        "description_en": "Require a prior read before overwriting an existing file"
       },
       "requireHashMatch": {
-        "type": "boolean"
+        "type": "boolean",
+        "label": "校验文件哈希",
+        "label_en": "Require hash match",
+        "description": "修改前校验 expectHash，避免并发修改被覆盖",
+        "description_en": "Verify expectHash before editing to avoid clobbering concurrent changes"
       },
       "fuzzyMatch": {
-        "type": "boolean"
+        "type": "boolean",
+        "label": "模糊匹配",
+        "label_en": "Fuzzy matching",
+        "description": "允许在空白/缩进轻微不一致时匹配目标片段",
+        "description_en": "Allow matching when whitespace/indentation differs slightly"
       },
       "maxEditsPerFile": {
         "type": "integer",
         "min": 1,
-        "max": 500
+        "max": 500,
+        "label": "单文件编辑数上限",
+        "label_en": "Max edits per file",
+        "description": "单次调用对同一文件最多应用的编辑条数",
+        "description_en": "Maximum edits applied to one file per call",
+        "unit": "条",
+        "unit_en": "edits"
       },
       "maxFiles": {
         "type": "integer",
         "min": 1,
-        "max": 100
+        "max": 100,
+        "label": "单次文件数上限",
+        "label_en": "Max files per call",
+        "description": "单次调用最多同时编辑多少个文件",
+        "description_en": "Maximum files edited in one call",
+        "unit": "个",
+        "unit_en": "files"
       }
     }
   }

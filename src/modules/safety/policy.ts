@@ -239,6 +239,11 @@ export function evaluate(req: SafetyRequest, env: PolicyEnv): SafetyDecision {
     }
   }
 
+  // 5.5 工具级「执行前确认」：skip 模式视为完全访问不拦截；其余模式强制人工确认
+  if (req.requireConfirmation === true && req.mode !== 'skip') {
+    return { action: 'ask', reason: { type: 'toolConfig' } };
+  }
+
   // 6. skip：其余全放行（deny/ask 规则、BLOCK 命令、硬保护已在前置步骤拦截）
   if (req.mode === 'skip') {
     return { action: 'allow', reason: { type: 'mode', mode: 'skip' } };

@@ -42,10 +42,18 @@
     },
     "schema": {
       "trackHistory": {
-        "type": "boolean"
+        "type": "boolean",
+        "label": "记录文件历史",
+        "label_en": "Track file history",
+        "description": "写入前是否记录文件历史，支持撤销",
+        "description_en": "Write file history before writing so it can be undone"
       },
       "requireReadBeforeOverwrite": {
-        "type": "boolean"
+        "type": "boolean",
+        "label": "覆盖前必须已读",
+        "label_en": "Require read before overwrite",
+        "description": "覆盖已有文件前必须先用 read 工具读取",
+        "description_en": "Require a prior read before overwriting an existing file"
       }
     }
   }

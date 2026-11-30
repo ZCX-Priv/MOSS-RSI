@@ -75,12 +75,20 @@ export type BridgeEventPayload =
       windowId?: number;
     };
 
+export interface BridgeExtensionUpdate {
+  updateXml: string;
+  crx: Uint8Array;
+  crxName: string;
+}
+
 export interface BrowserBridgeDeps {
   logger: Logger;
   /** 实时读取访问令牌（token 热更新后新连接立即生效） */
   getToken: () => string;
   /** 当前内置 Chrome 启动标记；命中 hello.builtinTag 时实例标记为 builtin */
   getBuiltinTag: () => string | null;
+  /** 注册表安装用：本地自托管扩展更新清单与 CRX */
+  getExtensionUpdate: () => BridgeExtensionUpdate | null;
   onInstanceConnected: (info: BrowserInstanceInfo) => void;
   onInstanceDisconnected: (instanceId: string) => void;
   onEvent: (payload: BridgeEventPayload) => void;
@@ -199,6 +207,29 @@ export class BrowserBridgeServer {
 
   private handleFetch(req: Request, srv: Server<BridgeSocketData>): Response | undefined {
     const url = new URL(req.url);
+    // 注册表自托管更新源：Chrome 直接 GET，不带扩展 Origin
+    if (req.method === 'GET' && url.pathname === '/extension/update.xml') {
+      const update = this.deps.getExtensionUpdate();
+      if (!update) return new Response('Not Found', { status: 404 });
+      return new Response(update.updateXml, {
+        headers: {
+          'content-type': 'text/xml; charset=utf-8',
+          'cache-control': 'no-store',
+        },
+      });
+    }
+    if (req.method === 'GET' && url.pathname.startsWith('/extension/')) {
+      const update = this.deps.getExtensionUpdate();
+      const name = url.pathname.slice('/extension/'.length);
+      if (!update || name !== update.crxName) return new Response('Not Found', { status: 404 });
+      return new Response(new Uint8Array(update.crx).buffer, {
+        headers: {
+          'content-type': 'application/x-chrome-extension',
+          'content-length': String(update.crx.byteLength),
+          'cache-control': 'no-store',
+        },
+      });
+    }
     if (req.method === 'GET' && url.pathname === '/blank') {
       // 扩展建页时的本地空白着陆页：保证 chrome.debugger 在 attach 时拥有 host 权限
       return new Response('<!doctype html><html><head><meta charset="utf-8"><title>MOSS</title></head><body></body></html>', {

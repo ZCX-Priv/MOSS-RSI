@@ -62,14 +62,27 @@ const DIGEST_MAX_CHARS = 60_000;
 /** terminal read 的精简上限（查看历史时更保守） */
 const READ_DIGEST_MAX_CHARS = 30_000;
 
+function readLimit(value: unknown, fallback: number, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(value)));
+}
+
+function digestLimits(ctx: ToolContext): { maxOutput: number; maxRead: number } {
+  return {
+    maxOutput: readLimit(ctx.toolConfig?.maxOutputChars, DIGEST_MAX_CHARS, 1000, 200000),
+    maxRead: readLimit(ctx.toolConfig?.maxReadDigestChars, READ_DIGEST_MAX_CHARS, 1000, 200000),
+  };
+}
+
 /** 精简摘要 + 省略/全文提示（完整输出路径由 service 落盘后返回） */
 function digestParts(
   output: string,
   exitCode: number | undefined,
   outputRef: string | undefined,
   totalLines: number | undefined,
+  maxChars = DIGEST_MAX_CHARS,
 ): { text: string; digestNote: string; refNote: string; omittedLines: number } {
-  const out = digestCommandOutput(output, { exitCode, maxChars: DIGEST_MAX_CHARS });
+  const out = digestCommandOutput(output, { exitCode, maxChars });
   const digestNote =
     out.stats.omittedLines > 0
       ? `\n${t('tools.terminalDigestOmitted', { lines: out.stats.omittedLines })}`
@@ -208,6 +221,7 @@ async function handleRun(p: TerminalParams, ctx: ToolContext, filesys: FilesysSe
       res.exitCode,
       res.outputRef,
       res.totalLines,
+      digestLimits(ctx).maxOutput,
     );
 
     const isError = res.exitCode !== undefined && res.exitCode !== 0;
@@ -284,13 +298,14 @@ async function handleRawRun(p: TerminalParams, ctx: ToolContext, filesys: Filesy
     ms: res.durationMs,
   });
 
+  const limits = digestLimits(ctx);
   const out = digestCommandOutput(res.stdout, {
     ...(res.exitCode !== null ? { exitCode: res.exitCode } : {}),
-    maxChars: DIGEST_MAX_CHARS,
+    maxChars: limits.maxOutput,
   });
   const body = out.text.trim() ? out.text : t('tools.terminalEmpty');
   const errDigest = res.stderr.trim()
-    ? digestCommandOutput(res.stderr, { maxChars: READ_DIGEST_MAX_CHARS }).text
+    ? digestCommandOutput(res.stderr, { maxChars: limits.maxRead }).text
     : '';
   const notes: string[] = [];
   if (res.timedOut) notes.push(t('tools.terminalRawTimeout', { timeoutMs }));
@@ -383,7 +398,7 @@ async function handlePersistent(
       const info = svc.get(terminalId);
       if (!info) return textResult(`Error: ${t('terminal.notFound', { id: terminalId })}`, true);
       const snap = (await svc.snapshotAsync(terminalId)) ?? '';
-      const digest = digestCommandOutput(snap, { maxChars: READ_DIGEST_MAX_CHARS });
+      const digest = digestCommandOutput(snap, { maxChars: digestLimits(ctx).maxRead });
       const omitted = digest.stats.omittedLines;
       const ref = omitted > 0 ? await svc.saveOutput(terminalId, snap) : null;
       const body = digest.text.trim() ? digest.text : t('tools.terminalEmpty');
@@ -450,6 +465,7 @@ async function handlePersistent(
       res.exitCode,
       res.outputRef,
       res.totalLines,
+      digestLimits(ctx).maxOutput,
     );
     const isError = res.exitCode !== undefined && res.exitCode !== 0;
     return textResult(

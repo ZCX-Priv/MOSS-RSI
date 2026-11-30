@@ -1,0 +1,11 @@
+{
+  "skills": [
+    {
+      "source": "market",
+      "canonicalName": "@user_d75f625d/data-analysis-plus",
+      "installName": "data-analysis-plus",
+      "title": "数据分析大师",
+      "description": "数据清洗、指标拆解、可视化与结论输出。"
+    }
+  ]
+}

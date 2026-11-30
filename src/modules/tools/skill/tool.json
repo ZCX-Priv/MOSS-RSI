@@ -74,8 +74,45 @@
   },
   "config": {
     "defaults": {
-      "enabled": true
+      "enabled": true,
+      "listLimit": 50,
+      "searchPageSize": 12,
+      "maxListedFiles": 50
     },
-    "schema": {}
+    "schema": {
+      "listLimit": {
+        "type": "integer",
+        "min": 1,
+        "max": 200,
+        "label": "技能列表上限",
+        "label_en": "Skill list limit",
+        "description": "action=list 时最多返回多少个启用的 skill",
+        "description_en": "Maximum enabled skills returned by action=list",
+        "unit": "个",
+        "unit_en": "skills"
+      },
+      "searchPageSize": {
+        "type": "integer",
+        "min": 1,
+        "max": 30,
+        "label": "市场每页条数",
+        "label_en": "Market page size",
+        "description": "action=search 搜索技能市场时的默认返回条数",
+        "description_en": "Default number of market results for action=search",
+        "unit": "条",
+        "unit_en": "items"
+      },
+      "maxListedFiles": {
+        "type": "integer",
+        "min": 1,
+        "max": 200,
+        "label": "附属文件清单上限",
+        "label_en": "Listed files limit",
+        "description": "action=use 返回目录式 skill 时最多列出多少个附属文件",
+        "description_en": "Maximum attached files listed when action=use activates a directory skill",
+        "unit": "个",
+        "unit_en": "files"
+      }
+    }
   }
 }

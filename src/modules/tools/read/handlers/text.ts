@@ -23,6 +23,8 @@ export interface TextParams {
   offset?: number;
   /** 精确模式：读取行数 */
   limit?: number;
+  /** minified 文件单行截断长度（来自工具配置） */
+  maxLineLength?: number;
 }
 
 /**
@@ -88,20 +90,20 @@ function processText(path: string, content: string, params: TextParams): ToolRes
   if (mode === 'indentation') {
     return indentationMode(path, content, params.offset ?? 1);
   }
-  return fullMode(path, content);
+  return fullMode(path, content, params.maxLineLength);
 }
 
 /**
  * 全量模式：完整返回所有行，带行号，不限制行数。
  * minified 文件检测到后截断超长行并提示。
  */
-function fullMode(path: string, content: string): ToolResult {
+function fullMode(path: string, content: string, maxLineLength?: number): ToolResult {
   // minified 检测
   const { isMinified } = detectMinified(content);
   let text = content;
   let truncated = false;
   if (isMinified) {
-    const r = truncateMinifiedLines(content);
+    const r = truncateMinifiedLines(content, maxLineLength);
     text = r.text;
     truncated = r.truncated;
   }

@@ -7,12 +7,42 @@
 //   - 智能体：Bot（与 @ 菜单一致）
 // 不读 store：名单由 props 注入，避免与 MentionTokens/编辑器互相 import 形成循环。
 
+import { useState } from 'react';
 import { Bot } from 'lucide-react';
 import { getAttachmentKind } from '@/lib/utils';
 import { resolveSkillIcon } from '@/lib/skill-icons';
 import { fileNameOf } from '../../render/file/detector';
+import { workspaceIconUrl } from '../../api/http';
 import { FileTypeIcon, useFileThumbnail } from './FileTypeIcon';
 import { findCommandIcon, type ComposerToken, type MentionLookups } from './mention-data';
+
+/** 工作台 chip 图标：PNG 加载失败回退 emoji */
+function WorkspaceTokenIcon({
+  id,
+  emoji,
+  version,
+  size,
+}: {
+  id: string;
+  emoji?: string;
+  version?: number;
+  size: number;
+}) {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return <span style={{ fontSize: size, lineHeight: 1 }}>{emoji || '🗂️'}</span>;
+  }
+  return (
+    <img
+      src={workspaceIconUrl(id, version)}
+      alt=""
+      width={size}
+      height={size}
+      className="shrink-0 rounded-full object-cover"
+      onError={() => setFailed(true)}
+    />
+  );
+}
 
 export interface MentionTokenIconProps {
   token: ComposerToken;
@@ -22,6 +52,18 @@ export interface MentionTokenIconProps {
 }
 
 export function MentionTokenIcon({ token, lookups, size = 13 }: MentionTokenIconProps) {
+  if (token.kind === 'workspace') {
+    const workspace = lookups.workspaces.find((item) => item.id === token.id);
+    return (
+      <WorkspaceTokenIcon
+        id={token.id}
+        emoji={workspace?.iconEmoji}
+        version={workspace?.iconVersion}
+        size={size}
+      />
+    );
+  }
+
   if (token.kind === 'agent') {
     return <Bot size={size} className="shrink-0" />;
   }

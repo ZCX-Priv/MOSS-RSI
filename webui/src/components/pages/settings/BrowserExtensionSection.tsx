@@ -8,12 +8,11 @@ import { AlertCircle, Copy, Download, FolderOpen, Loader2, RefreshCw } from 'luc
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Switch } from '@/components/ui/switch';
+import { Progress } from '@/components/ui/progress';
 import { api } from '@/api/http';
 import { copyText } from '@/lib/clipboard';
 import { InstallerBadge, Row, Section, formatClock } from './browser-shared';
 import {
-  readConfigBoolean,
   readConfigNumber,
   readConfigString,
   useBrowserStatus,
@@ -27,7 +26,6 @@ export function BrowserExtensionSection() {
 
   const bridgePort = readConfigNumber(values, 'bridgePort', 7799);
   const bridgeToken = readConfigString(values, 'bridgeToken', '');
-  const autoInstall = readConfigBoolean(values, 'autoInstallExtensions', false);
 
   const [portDraft, setPortDraft] = useState(String(bridgePort));
   const [tokenDraft, setTokenDraft] = useState(bridgeToken);
@@ -99,6 +97,136 @@ export function BrowserExtensionSection() {
           {t('settings.browser.loading')}
         </div>
       ) : null}
+
+      {status && (
+        <Section
+          title={t('settings.browser.extensionInstallTitle')}
+          desc={t('settings.browser.extensionInstallDesc')}
+          action={
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                disabled={
+                  !status.registry.supported ||
+                  status.installer.running ||
+                  busy === 'install-registry'
+                }
+                onClick={() =>
+                  void run(
+                    'install-registry',
+                    () => api.installBrowserExtension('registry'),
+                    'settings.browser.registryInstallStarted',
+                  )
+                }
+              >
+                {busy === 'install-registry' ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Download className="h-4 w-4" />
+                )}
+                {t('settings.browser.registryInstall')}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={status.installer.running || busy === 'install-ui'}
+                onClick={() =>
+                  void run(
+                    'install-ui',
+                    () => api.installBrowserExtension('ui'),
+                    'settings.browser.installerStarted',
+                  )
+                }
+              >
+                {busy === 'install-ui' ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Download className="h-4 w-4" />
+                )}
+                {t('settings.browser.manualInstall')}
+              </Button>
+              {status.registry.applied && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy === 'uninstall-registry'}
+                  onClick={() =>
+                    void run(
+                      'uninstall-registry',
+                      () => api.uninstallBrowserExtensionRegistry(),
+                      'settings.browser.registryUninstalled',
+                    )
+                  }
+                >
+                  {t('settings.browser.registryUninstall')}
+                </Button>
+              )}
+            </div>
+          }
+        >
+          <Row>
+            <div className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+              <span>
+                {t('settings.browser.registrySupport')}:{' '}
+                <span className={status.registry.supported ? 'text-success' : 'text-warning'}>
+                  {status.registry.supported
+                    ? t('settings.browser.registrySupported')
+                    : t('settings.browser.registryUnsupported')}
+                </span>
+              </span>
+              <span className="break-all">
+                {t('settings.browser.registryExtensionId')}:{' '}
+                <code className="text-foreground">{status.registry.extensionId ?? '—'}</code>
+              </span>
+              {status.registry.updateUrl && (
+                <span className="break-all">
+                  {t('settings.browser.registryUpdateUrl')}:{' '}
+                  <code className="text-foreground">{status.registry.updateUrl}</code>
+                </span>
+              )}
+              {status.registry.error && (
+                <span className="break-all text-destructive">{status.registry.error}</span>
+              )}
+            </div>
+          </Row>
+          {status.installer.progress && (
+            <Row>
+              <div className="flex w-full flex-col gap-1">
+                <Progress value={status.installer.progress.percent} />
+                <span className="text-xs text-muted-foreground">
+                  {t('settings.browser.registryProgress', {
+                    step: t(`settings.browser.registryStep.${status.installer.progress.step}`),
+                    percent: status.installer.progress.percent,
+                  })}
+                </span>
+              </div>
+            </Row>
+          )}
+          {status.registry.policies.length > 0 && (
+            <Row>
+              <div className="flex min-w-0 flex-col gap-0.5 text-xs text-muted-foreground">
+                {status.registry.policies.map((policy) => (
+                  <span key={`${policy.browserId}-${policy.policyRoot}`} className="break-all">
+                    {policy.name}:{' '}
+                    <span className={policy.applied ? 'text-success' : 'text-destructive'}>
+                      {policy.applied
+                        ? t('settings.browser.registryPolicyApplied')
+                        : policy.error ?? t('settings.browser.registryPolicyFailed')}
+                    </span>
+                  </span>
+                ))}
+              </div>
+            </Row>
+          )}
+          <Row last>
+            <span className="text-xs text-muted-foreground">
+              {status.registry.requiresRestart
+                ? t('settings.browser.registryRestartHint')
+                : t('settings.browser.registryInstallHint')}
+            </span>
+          </Row>
+        </Section>
+      )}
 
       {status && bridge && (
         <>
@@ -303,21 +431,6 @@ export function BrowserExtensionSection() {
                   </span>
                 </Row>
               )}
-              <Row last>
-                <div className="flex min-w-0 flex-col gap-0.5">
-                  <span className="text-sm text-foreground">{t('settings.browser.autoInstall')}</span>
-                  <span className="text-xs text-muted-foreground">
-                    {t('settings.browser.autoInstallDesc')}
-                  </span>
-                </div>
-                <Switch
-                  checked={autoInstall}
-                  onCheckedChange={(checked) =>
-                    void save({ autoInstallExtensions: checked }).catch(() => undefined)
-                  }
-                  aria-label={t('settings.browser.autoInstall')}
-                />
-              </Row>
             </Section>
           )}
 

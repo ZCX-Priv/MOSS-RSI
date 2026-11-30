@@ -24,6 +24,11 @@ function errorText(text: string): ToolResult {
   return { content: [{ type: 'text', text }], isError: true };
 }
 
+function readLimit(value: unknown, fallback: number, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(value)));
+}
+
 /** action=compact：AI 自主压缩（跳过 busy 检查，运行中可用） */
 async function runCompact(p: ContextParams, ctx: ToolContext): Promise<ToolResult> {
   const engine = ctx.services.tryResolve<ContextEngine>(ServiceNames.CONTEXT_ENGINE);
@@ -77,7 +82,14 @@ function runSearch(p: ContextParams, ctx: ToolContext): ToolResult {
   }
 
   const scope = p.scope === 'all' ? 'all' : 'current';
-  const topK = Math.min(50, Math.max(1, p.topK ?? 10));
+  const defaultTopK = readLimit(ctx.toolConfig?.defaultTopK, 10, 1, 50);
+  const maxTopK = readLimit(ctx.toolConfig?.maxTopK, 50, 1, 50);
+  const topK = Math.min(maxTopK, Math.max(1, p.topK ?? defaultTopK));
+  const includeCompacted =
+    p.includeCompacted ??
+    (typeof ctx.toolConfig?.defaultIncludeCompacted === 'boolean'
+      ? ctx.toolConfig.defaultIncludeCompacted
+      : true);
 
   let hits: HistorySearchResult[];
   try {
@@ -86,7 +98,7 @@ function runSearch(p: ContextParams, ctx: ToolContext): ToolResult {
       scope,
       sessionId: ctx.sessionId,
       topK,
-      includeCompacted: p.includeCompacted !== false,
+      includeCompacted,
       includeTool: p.includeTool === true,
     });
   } catch (err) {

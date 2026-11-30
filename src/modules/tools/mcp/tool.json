@@ -76,13 +76,43 @@
   "config": {
     "defaults": {
       "enabled": true,
-      "timeout": 120000
+      "timeout": 120000,
+      "maxResultChars": 100000,
+      "marketPageSize": 12
     },
     "schema": {
       "timeout": {
         "type": "integer",
         "min": 1000,
-        "max": 600000
+        "max": 600000,
+        "label": "调用超时",
+        "label_en": "Call timeout",
+        "description": "单次 MCP 工具调用允许的最长等待时间",
+        "description_en": "Maximum wait time for a single MCP tool call",
+        "unit": "毫秒",
+        "unit_en": "ms"
+      },
+      "maxResultChars": {
+        "type": "integer",
+        "min": 1000,
+        "max": 500000,
+        "label": "结果字符上限",
+        "label_en": "Result character limit",
+        "description": "MCP 返回的单个文本块超过该长度时截断",
+        "description_en": "Truncate each MCP text block beyond this length",
+        "unit": "字符",
+        "unit_en": "chars"
+      },
+      "marketPageSize": {
+        "type": "integer",
+        "min": 1,
+        "max": 20,
+        "label": "市场每页条数",
+        "label_en": "Market page size",
+        "description": "action=search 搜索 MCP 市场时的默认返回条数",
+        "description_en": "Default number of MCP market results for action=search",
+        "unit": "条",
+        "unit_en": "items"
       }
     }
   }

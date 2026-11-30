@@ -1,0 +1,11 @@
+{
+  "skills": [
+    {
+      "source": "market",
+      "canonicalName": "@user_dec48685/pmaster",
+      "installName": "pmaster",
+      "title": "产品经理综合技能",
+      "description": "需求分析、方案设计与项目推进。"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "skills": [
+    {
+      "source": "market",
+      "canonicalName": "@user_176cb31c/video-auto-editor-skill",
+      "installName": "video-auto-editor-skill",
+      "title": "视频剪辑神器",
+      "description": "按脚本完成剪辑、字幕与成片组装。"
+    }
+  ]
+}

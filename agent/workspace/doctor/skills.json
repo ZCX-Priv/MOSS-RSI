@@ -1,0 +1,11 @@
+{
+  "skills": [
+    {
+      "source": "market",
+      "canonicalName": "@user_148deca1/medical-guidelines-hub",
+      "installName": "medical-guidelines-hub",
+      "title": "医学指南共识",
+      "description": "检索与整理医学指南、共识与临床要点。"
+    }
+  ]
+}

@@ -69,13 +69,43 @@
     "defaults": {
       "enabled": true,
       "timeout": 30000,
-      "requireConfirmation": true
+      "requireConfirmation": true,
+      "maxOutputChars": 60000,
+      "maxReadDigestChars": 30000
     },
     "schema": {
       "timeout": {
         "type": "integer",
         "min": 1000,
-        "max": 600000
+        "max": 600000,
+        "label": "默认命令超时",
+        "label_en": "Default command timeout",
+        "description": "未显式传 timeout 时单条命令的最长执行时间",
+        "description_en": "Maximum execution time when timeout is omitted",
+        "unit": "毫秒",
+        "unit_en": "ms"
+      },
+      "maxOutputChars": {
+        "type": "integer",
+        "min": 1000,
+        "max": 200000,
+        "label": "命令输出摘要上限",
+        "label_en": "Command output digest limit",
+        "description": "普通命令输出最多保留的字符数",
+        "description_en": "Maximum characters kept for regular command output",
+        "unit": "字符",
+        "unit_en": "chars"
+      },
+      "maxReadDigestChars": {
+        "type": "integer",
+        "min": 1000,
+        "max": 200000,
+        "label": "读类命令输出上限",
+        "label_en": "Read command digest limit",
+        "description": "读文件/查看类命令输出最多保留的字符数",
+        "description_en": "Maximum characters kept for read/inspect command output",
+        "unit": "字符",
+        "unit_en": "chars"
       }
     }
   }

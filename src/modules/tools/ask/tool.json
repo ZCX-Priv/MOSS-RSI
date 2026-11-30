@@ -160,12 +160,43 @@
   "config": {
     "defaults": {
       "enabled": true,
-      "timeoutMinutes": 0
+      "timeoutMinutes": 0,
+      "maxQuestions": 6,
+      "maxOptions": 6
     },
     "schema": {
       "timeoutMinutes": {
         "type": "integer",
-        "min": 0
+        "min": 0,
+        "max": 1440,
+        "label": "等待回答超时",
+        "label_en": "Answer timeout",
+        "description": "0 表示永不超时；超过该分钟数仍未回答则取消本次提问",
+        "description_en": "0 means never time out; the question is canceled after this many minutes",
+        "unit": "分钟",
+        "unit_en": "min"
+      },
+      "maxQuestions": {
+        "type": "integer",
+        "min": 1,
+        "max": 20,
+        "label": "单次最大问题数",
+        "label_en": "Max questions per call",
+        "description": "一次 ask 调用最多包含多少个问题",
+        "description_en": "Maximum number of questions in one ask call",
+        "unit": "个",
+        "unit_en": "questions"
+      },
+      "maxOptions": {
+        "type": "integer",
+        "min": 2,
+        "max": 10,
+        "label": "单题最大选项数",
+        "label_en": "Max options per question",
+        "description": "单选/多选题最多允许的选项数量",
+        "description_en": "Maximum options allowed for single/multi choice questions",
+        "unit": "个",
+        "unit_en": "options"
       }
     }
   }

@@ -295,12 +295,13 @@ export function createComputerInstallHandler(services: ServiceRegistry): RouteHa
     if (!service) {
       return { status: 503, body: { error: 'computer service unavailable' } };
     }
-    const result = await service.install();
-    return { status: result.ok ? 200 : 500, body: result };
+    // 后台安装：立即返回当前状态，进度由 /api/computer/status 轮询
+    const status = await service.startInstall();
+    return { status: 200, body: status };
   };
 }
 
-/** POST /api/computer/control { action: 'pause' | 'resume' | 'reconnect' } */
+/** POST /api/computer/control { action: 'enable' | 'disable' | 'pause' | 'resume' | 'reconnect' } */
 export function createComputerControlHandler(services: ServiceRegistry): RouteHandler {
   return async (req: HttpRequest): Promise<HttpResponse> => {
     const service = resolveComputer(services);
@@ -311,14 +312,18 @@ export function createComputerControlHandler(services: ServiceRegistry): RouteHa
     const action = typeof body.action === 'string' ? body.action : '';
 
     try {
-      if (action === 'pause') {
+      if (action === 'enable') {
+        return { status: 200, body: await service.setControlEnabled(true) };
+      } else if (action === 'disable') {
+        return { status: 200, body: await service.setControlEnabled(false) };
+      } else if (action === 'pause') {
         service.setPaused(true);
       } else if (action === 'resume') {
         service.setPaused(false);
       } else if (action === 'reconnect') {
         await service.reconnect();
       } else {
-        return { status: 400, body: { error: 'action must be pause, resume or reconnect' } };
+        return { status: 400, body: { error: 'action must be enable, disable, pause, resume or reconnect' } };
       }
       return { status: 200, body: service.getStatus() };
     } catch (err) {

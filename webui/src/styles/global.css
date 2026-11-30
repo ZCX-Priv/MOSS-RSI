@@ -371,6 +371,11 @@ pre,
   background: oklch(0.55 0.14 165 / 12%);
   border-color: oklch(0.55 0.14 165 / 22%);
 }
+.mchip--workspace {
+  color: oklch(0.58 0.16 70);
+  background: oklch(0.58 0.16 70 / 12%);
+  border-color: oklch(0.58 0.16 70 / 22%);
+}
 .mchip--file {
   color: var(--foreground);
   background: var(--muted);
@@ -390,6 +395,11 @@ pre,
   color: oklch(0.8 0.12 165);
   background: oklch(0.8 0.12 165 / 16%);
   border-color: oklch(0.8 0.12 165 / 28%);
+}
+.dark .mchip--workspace {
+  color: oklch(0.84 0.14 70);
+  background: oklch(0.84 0.14 70 / 16%);
+  border-color: oklch(0.84 0.14 70 / 28%);
 }
 
 /* 气泡内联 token：可点击（文件引用 → 右侧预览） */
@@ -425,6 +435,12 @@ pre,
   border-color: oklch(0.55 0.14 165 / 24%);
   font-weight: 500;
 }
+.mchip-inline--workspace {
+  color: oklch(0.48 0.16 70);
+  background: oklch(0.58 0.16 70 / 14%);
+  border-color: oklch(0.58 0.16 70 / 24%);
+  font-weight: 500;
+}
 .mchip-inline--file {
   color: inherit;
   background: rgb(0 0 0 / 6%);
@@ -449,6 +465,11 @@ pre,
   color: oklch(0.87 0.11 165);
   background: oklch(0.87 0.11 165 / 20%);
   border-color: oklch(0.87 0.11 165 / 30%);
+}
+.dark .mchip-inline--workspace {
+  color: oklch(0.9 0.12 70);
+  background: oklch(0.9 0.12 70 / 20%);
+  border-color: oklch(0.9 0.12 70 / 30%);
 }
 .dark .mchip-inline--file {
   background: rgb(255 255 255 / 12%);

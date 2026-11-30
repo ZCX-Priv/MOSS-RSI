@@ -114,13 +114,22 @@ export class ToolRegistryImpl implements ToolRegistry {
 
   /**
    * 判断工具是否启用：从 config.tools[name].enabled 实时读取，缺失默认 true。
+   * browser / computer 受各自 controlEnabled 总开关联动：关闭时视同未启用，
+   * 既不出现在模型工具清单中，也无法被调用（重新开启自动恢复）。
    * config 不可用时默认启用（不阻断工具调用）。
    */
   isEnabled(name: string): boolean {
     if (!this.config) return true;
     try {
-      const allTools = this.config.getAppConfig().tools as Record<string, { enabled?: boolean }>;
-      return allTools[name]?.enabled ?? true;
+      const allTools = this.config.getAppConfig().tools as Record<
+        string,
+        { enabled?: boolean; controlEnabled?: boolean }
+      >;
+      const entry = allTools[name];
+      if ((name === 'browser' || name === 'computer') && entry?.controlEnabled === false) {
+        return false;
+      }
+      return entry?.enabled ?? true;
     } catch {
       return true;
     }

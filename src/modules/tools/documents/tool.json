@@ -38,8 +38,57 @@
   },
   "config": {
     "defaults": {
-      "enabled": true
+      "enabled": true,
+      "maxSearchMatches": 40,
+      "maxSearchFiles": 20,
+      "maxReadChars": 200000,
+      "linePreviewChars": 300
     },
-    "schema": {}
+    "schema": {
+      "maxSearchMatches": {
+        "type": "integer",
+        "min": 1,
+        "max": 200,
+        "label": "搜索命中上限",
+        "label_en": "Max search matches",
+        "description": "action=search 最多返回的匹配行数",
+        "description_en": "Maximum matched lines returned by action=search",
+        "unit": "行",
+        "unit_en": "lines"
+      },
+      "maxSearchFiles": {
+        "type": "integer",
+        "min": 1,
+        "max": 100,
+        "label": "搜索文件上限",
+        "label_en": "Max matched files",
+        "description": "action=search 最多扫描/返回的文件数",
+        "description_en": "Maximum matched files scanned/returned by action=search",
+        "unit": "个",
+        "unit_en": "files"
+      },
+      "maxReadChars": {
+        "type": "integer",
+        "min": 1000,
+        "max": 1000000,
+        "label": "单次读取字符上限",
+        "label_en": "Max read characters",
+        "description": "action=read 单次返回的最大字符数，超出会截断",
+        "description_en": "Maximum characters returned by action=read before truncation",
+        "unit": "字符",
+        "unit_en": "chars"
+      },
+      "linePreviewChars": {
+        "type": "integer",
+        "min": 50,
+        "max": 1000,
+        "label": "命中行预览长度",
+        "label_en": "Match line preview length",
+        "description": "搜索命中行在结果中最多保留的字符数",
+        "description_en": "Maximum characters kept for each matched line in search results",
+        "unit": "字符",
+        "unit_en": "chars"
+      }
+    }
   }
 }

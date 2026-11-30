@@ -1,0 +1,11 @@
+{
+  "skills": [
+    {
+      "source": "market",
+      "canonicalName": "@indiv-zhudev/travelassistant",
+      "installName": "travelassistant",
+      "title": "旅游助手-CN",
+      "description": "行程规划、路线与出行信息整理。"
+    }
+  ]
+}

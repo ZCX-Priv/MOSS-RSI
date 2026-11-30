@@ -38,6 +38,11 @@ function errorText(text: string): ToolResult {
   return { content: [{ type: 'text', text }], isError: true };
 }
 
+function readLimit(value: unknown, fallback: number, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(value)));
+}
+
 /** action=save：保存记忆（preference/suggestion → 全局 user 翼；其余 → 当前项目翼） */
 function runSave(p: MemoryParams, ctx: ToolContext): ToolResult {
   if (!p.room || !p.insight) {
@@ -95,7 +100,11 @@ function runSearch(p: MemoryParams, ctx: ToolContext): ToolResult {
     p.hall && MEMORY_HALLS.includes(p.hall as MemoryHallType)
       ? (p.hall as MemoryHallType)
       : undefined;
-  const topK = Math.min(50, Math.max(1, p.topK ?? 10));
+  const topK = Math.min(
+    readLimit(ctx.toolConfig?.maxTopK, 50, 1, 50),
+    Math.max(1, p.topK ?? readLimit(ctx.toolConfig?.defaultTopK, 10, 1, 50)),
+  );
+  const verbatimPreviewChars = readLimit(ctx.toolConfig?.verbatimPreviewChars, 200, 50, 1000);
 
   const hits = engine.searchScored(ctx.cwd, p.query, {
     ...(p.wing ? { wing: p.wing } : {}),
@@ -112,7 +121,7 @@ function runSearch(p: MemoryParams, ctx: ToolContext): ToolResult {
 
   const lines = hits.map(
     m =>
-      `- [${m.wing}/${m.room}/${m.hall}] id=${m.id} (相关度 ${m.score.toFixed(2)} · 重要性${m.importance.toFixed(1)}${m.pinned ? '，置顶' : ''}) ${m.insight}\n  原文：${m.verbatim.slice(0, 200)}${m.verbatim.length > 200 ? '…' : ''}`,
+      `- [${m.wing}/${m.room}/${m.hall}] id=${m.id} (相关度 ${m.score.toFixed(2)} · 重要性${m.importance.toFixed(1)}${m.pinned ? '，置顶' : ''}) ${m.insight}\n  原文：${m.verbatim.slice(0, verbatimPreviewChars)}${m.verbatim.length > verbatimPreviewChars ? '…' : ''}`,
   );
   return {
     content: [{ type: 'text', text: `检索到 ${hits.length} 条相关记忆：\n${lines.join('\n')}` }],

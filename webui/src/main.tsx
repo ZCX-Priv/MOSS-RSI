@@ -82,6 +82,8 @@ async function initLocale() {
 // store 中需要持久化的 key 列表（与 store 内 idbSet 使用的 key 保持一致）
 const PERSISTED_KEYS = [
   'moss-working-directory',
+  // 当前工作台（默认 general；列表加载后由 useWorkspaces 校验）
+  'moss-current-workspace',
   'moss-recent-directories',
   'moss-recent-dir-aliases',
   'moss-send-shortcut',
@@ -184,6 +186,10 @@ function buildPersistedState(data: Record<string, unknown>): PersistedState {
     workingDirectory:
       typeof data['moss-working-directory'] === 'string'
         ? (data['moss-working-directory'] as string)
+        : undefined,
+    currentWorkspaceId:
+      typeof data['moss-current-workspace'] === 'string'
+        ? (data['moss-current-workspace'] as string)
         : undefined,
     recentDirectories: Array.isArray(data['moss-recent-directories'])
       ? (data['moss-recent-directories'] as string[])

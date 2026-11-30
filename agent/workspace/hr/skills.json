@@ -1,0 +1,11 @@
+{
+  "skills": [
+    {
+      "source": "market",
+      "canonicalName": "@user_c01972f2/hr-management-assistant",
+      "installName": "hr-management-assistant",
+      "title": "HR人力资源管理skill",
+      "description": "覆盖招聘、绩效与员工关系的 HR 工作流。"
+    }
+  ]
+}

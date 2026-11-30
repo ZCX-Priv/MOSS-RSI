@@ -7,11 +7,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
-  ArrowLeft, Cable, ChevronRight, Copy, Download, ExternalLink, Folder, Loader2, PlugZap, Trash2, Unplug,
+  Cable, ChevronRight, Copy, Download, ExternalLink, Folder, Loader2, PlugZap, Trash2, Unplug,
   WandSparkles, Wrench,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
@@ -20,6 +19,13 @@ import { ConfirmDialog } from '../shared/ConfirmDialog';
 import { FileTypeIcon } from '../shared/FileTypeIcon';
 import { PluginIcon } from '../shared/PluginIcon';
 import { McpInstallForm } from '../shared/McpInstallForm';
+import {
+  DetailHeaderCard,
+  DetailLoading,
+  DetailNotFound,
+  DetailPageShell,
+  DetailSectionCard,
+} from '../shared/PluginDetailLayout';
 import { SKILL_ICON_MAP } from './PluginMarketPage';
 import { MarkdownRenderer } from '@/render';
 import { cn, formatFileSize } from '@/lib/utils';
@@ -65,27 +71,6 @@ function CopyLine({ text, label }: { text: string; label?: string }) {
         }}
       >
         <Copy className="size-3.5" />
-      </Button>
-    </div>
-  );
-}
-
-function DetailLoading() {
-  return (
-    <div className="flex justify-center py-16">
-      <Loader2 className="size-5 animate-spin text-muted-foreground" />
-    </div>
-  );
-}
-
-function DetailNotFound({ backTo }: { backTo: string }) {
-  const { t } = useTranslation();
-  const navigate = useNavigate();
-  return (
-    <div className="flex flex-col items-center gap-3 py-16 text-sm text-muted-foreground">
-      <span>{t('plugins.detailNotFound')}</span>
-      <Button variant="outline" size="sm" onClick={() => navigate(backTo)}>
-        {t('plugins.detailBack')}
       </Button>
     </div>
   );
@@ -393,23 +378,29 @@ function InstalledSkillDetail({ name, backTo }: { name: string; backTo: string }
   return (
     <>
       <div className="flex flex-col gap-4">
-        <Card className="flex flex-col gap-4 p-4">
-          <div className="flex flex-wrap items-start gap-3">
-            <PluginIcon src={skill.iconUrl} fallback={<Icon className="size-5" />} />
-            <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-base font-semibold text-foreground">{skill.name}</h2>
-                <Badge variant="outline" className="font-normal">{t('plugins.detailSkillType')}</Badge>
-                {skill.builtin && (
-                  <Badge variant="secondary" className="font-normal">{t('plugins.builtinBadge')}</Badge>
-                )}
-              </div>
-              <p className="text-sm text-muted-foreground">{skill.description}</p>
-              <p className="text-[11px] text-muted-foreground/70">
-                {t('plugins.detailUsageHint', { name: skill.name })}
-              </p>
-            </div>
-            <div className="flex shrink-0 items-center gap-2">
+        <DetailHeaderCard
+          icon={<PluginIcon src={skill.iconUrl} fallback={<Icon className="size-5" />} />}
+          title={skill.name}
+          badges={
+            <>
+              <Badge variant="outline" className="font-normal">
+                {t('plugins.detailSkillType')}
+              </Badge>
+              {skill.builtin && (
+                <Badge variant="secondary" className="font-normal">
+                  {t('plugins.builtinBadge')}
+                </Badge>
+              )}
+            </>
+          }
+          description={skill.description}
+          meta={
+            <p className="text-[11px] text-muted-foreground/70">
+              {t('plugins.detailUsageHint', { name: skill.name })}
+            </p>
+          }
+          actions={
+            <>
               <Button size="sm" className="h-8 gap-1" onClick={useIt}>
                 <WandSparkles className="size-3.5" />
                 {t('plugins.detailUse')}
@@ -417,7 +408,9 @@ function InstalledSkillDetail({ name, backTo }: { name: string; backTo: string }
               <Switch
                 checked={enabled}
                 onCheckedChange={(checked) =>
-                  void toggleSkill(skill.name, checked).catch(() => toast.error(t('plugins.detailToggleFailed')))
+                  void toggleSkill(skill.name, checked).catch(() =>
+                    toast.error(t('plugins.detailToggleFailed')),
+                  )
                 }
                 aria-label={enabled ? t('common.close') : t('common.open')}
               />
@@ -433,19 +426,22 @@ function InstalledSkillDetail({ name, backTo }: { name: string; backTo: string }
                   <Trash2 className="size-4" />
                 </Button>
               )}
-            </div>
-          </div>
-
+            </>
+          }
+        >
           {sourcePath !== '' && (
             <div className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-muted-foreground">{t('plugins.detailSource')}</span>
+              <span className="text-xs font-medium text-muted-foreground">
+                {t('plugins.detailSource')}
+              </span>
               <CopyLine text={sourcePath} />
             </div>
           )}
-
           {skill.allowedTools && skill.allowedTools.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-xs font-medium text-muted-foreground">{t('plugins.detailConfig')}</span>
+              <span className="text-xs font-medium text-muted-foreground">
+                {t('plugins.detailConfig')}
+              </span>
               {skill.allowedTools.map((tool) => (
                 <Badge key={tool} variant="outline" className="font-mono text-[10px] font-normal">
                   {tool}
@@ -453,10 +449,10 @@ function InstalledSkillDetail({ name, backTo }: { name: string; backTo: string }
               ))}
             </div>
           )}
-        </Card>
+        </DetailHeaderCard>
 
         {/* 内容板块：已安装技能仅本地「预览 / 文件」，不联网 */}
-        <Card className="flex flex-col gap-3 p-4">
+        <DetailSectionCard>
           <Tabs defaultValue="preview" className="gap-3">
             <TabsList>
               <TabsTrigger value="preview">{t('plugins.skillTabPreview')}</TabsTrigger>
@@ -469,7 +465,7 @@ function InstalledSkillDetail({ name, backTo }: { name: string; backTo: string }
               <SkillFilesList files={fileEntries} emptyLabel={t('plugins.skillNoFiles')} />
             </TabsContent>
           </Tabs>
-        </Card>
+        </DetailSectionCard>
       </div>
 
       <ConfirmDialog
@@ -589,8 +585,8 @@ function InstalledMcpDetail({ name, backTo }: { name: string; backTo: string }) 
   return (
     <>
       <div className="flex flex-col gap-4">
-        <Card className="flex flex-col gap-4 p-4">
-          <div className="flex flex-wrap items-start gap-3">
+        <DetailHeaderCard
+          icon={
             <div className="relative">
               <PluginIcon src={server.market?.iconUrl} fallback={<Cable className="size-5" />} />
               <span
@@ -599,16 +595,24 @@ function InstalledMcpDetail({ name, backTo }: { name: string; backTo: string }) 
                 aria-label={server.status}
               />
             </div>
-            <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-base font-semibold text-foreground">{server.name}</h2>
-                <Badge variant="outline" className="font-normal">{t('plugins.detailMcpType')}</Badge>
-                <Badge variant="outline" className="font-normal">{server.transport ?? 'stdio'}</Badge>
-                <Badge variant="secondary" className="font-normal">
-                  {t('plugins.mcpToolCount', { count: server.toolCount })}
-                </Badge>
-              </div>
-              <p className="break-all text-xs text-muted-foreground">{endpoint}</p>
+          }
+          title={server.name}
+          badges={
+            <>
+              <Badge variant="outline" className="font-normal">
+                {t('plugins.detailMcpType')}
+              </Badge>
+              <Badge variant="outline" className="font-normal">
+                {server.transport ?? 'stdio'}
+              </Badge>
+              <Badge variant="secondary" className="font-normal">
+                {t('plugins.mcpToolCount', { count: server.toolCount })}
+              </Badge>
+            </>
+          }
+          description={<span className="break-all text-xs">{endpoint}</span>}
+          meta={
+            <>
               {server.market && (
                 <p className="text-[11px] text-muted-foreground/70">
                   {t('plugins.detailMarketInfo')}：{server.market.source} · {server.market.id}
@@ -619,7 +623,9 @@ function InstalledMcpDetail({ name, backTo }: { name: string; backTo: string }) 
                   {t('plugins.detailLastError')}：{server.lastError}
                 </p>
               )}
-            </div>
+            </>
+          }
+          actions={
             <div className="flex shrink-0 items-center gap-1.5">
               {server.status === 'connected' ? (
                 <Button
@@ -664,8 +670,8 @@ function InstalledMcpDetail({ name, backTo }: { name: string; backTo: string }) 
                 <Trash2 className="size-4" />
               </Button>
             </div>
-          </div>
-
+          }
+        >
           {server.env && Object.keys(server.env).length > 0 && (
             <div className="flex flex-col gap-1">
               <span className="text-xs font-medium text-muted-foreground">ENV</span>
@@ -688,9 +694,9 @@ function InstalledMcpDetail({ name, backTo }: { name: string; backTo: string }) 
             <span className="text-xs font-medium text-muted-foreground">{t('plugins.detailConfig')}</span>
             <CopyLine text={configJson} />
           </div>
-        </Card>
+        </DetailHeaderCard>
 
-        <Card className="flex flex-col gap-2 p-4">
+        <DetailSectionCard className="gap-2">
           <div className="flex items-center gap-2">
             <Wrench className="size-4 text-muted-foreground" />
             <span className="text-sm font-medium text-foreground">
@@ -724,7 +730,7 @@ function InstalledMcpDetail({ name, backTo }: { name: string; backTo: string }) 
               ))}
             </div>
           )}
-        </Card>
+        </DetailSectionCard>
       </div>
 
       <ConfirmDialog
@@ -833,30 +839,48 @@ function MarketSkillDetail({
 
   return (
     <div className="flex flex-col gap-4">
-      <Card className="flex flex-col gap-4 p-4">
-        <div className="flex flex-wrap items-start gap-3">
+      <DetailHeaderCard
+        icon={
           <PluginIcon
             src={item.iconUrl}
-            fallback={<span className="text-sm font-medium text-muted-foreground">{item.name.slice(0, 1)}</span>}
+            fallback={
+              <span className="text-sm font-medium text-muted-foreground">
+                {item.name.slice(0, 1)}
+              </span>
+            }
           />
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base font-semibold text-foreground">{item.name}</h2>
-              <Badge variant="outline" className="font-normal">{t('plugins.detailSkillType')}</Badge>
-              {item.verified && <Badge variant="secondary" className="font-normal">✓</Badge>}
-              <Badge variant={installed ? 'secondary' : 'outline'} className="font-normal">
-                {installed ? t('plugins.detailInstalled') : t('plugins.detailNotInstalled')}
+        }
+        title={item.name}
+        badges={
+          <>
+            <Badge variant="outline" className="font-normal">
+              {t('plugins.detailSkillType')}
+            </Badge>
+            {item.verified && (
+              <Badge variant="secondary" className="font-normal">
+                ✓
               </Badge>
-            </div>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
-              {item.category && <span>{item.category}</span>}
-              {item.subCategory && <span>/ {item.subCategory}</span>}
-              {item.version && <span>v{item.version}</span>}
-              <span>{t('plugins.detailDownloads')}：{item.downloads}</span>
-              <span>{t('plugins.detailStars')}：{item.stars}</span>
-            </div>
+            )}
+            <Badge variant={installed ? 'secondary' : 'outline'} className="font-normal">
+              {installed ? t('plugins.detailInstalled') : t('plugins.detailNotInstalled')}
+            </Badge>
+          </>
+        }
+        meta={
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+            {item.category && <span>{item.category}</span>}
+            {item.subCategory && <span>/ {item.subCategory}</span>}
+            {item.version && <span>v{item.version}</span>}
+            <span>
+              {t('plugins.detailDownloads')}：{item.downloads}
+            </span>
+            <span>
+              {t('plugins.detailStars')}：{item.stars}
+            </span>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
+        }
+        actions={
+          <>
             {canUse ? (
               <Button size="sm" className="h-8 gap-1" onClick={useIt}>
                 <WandSparkles className="size-3.5" />
@@ -869,7 +893,11 @@ function MarketSkillDetail({
                 disabled={installing}
                 onClick={() => void install()}
               >
-                {installing ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
+                {installing ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <Download className="size-3.5" />
+                )}
                 {installing ? t('plugins.marketInstalling') : t('plugins.marketInstall')}
               </Button>
             )}
@@ -880,8 +908,9 @@ function MarketSkillDetail({
                 </a>
               </Button>
             )}
-          </div>
-        </div>
+          </>
+        }
+      >
         {/* 来源 + 简介合并为一张卡片：来源行（可复制）在上，简介行在下 */}
         <div className="overflow-hidden rounded-md border border-border bg-muted/30">
           <div
@@ -890,8 +919,12 @@ function MarketSkillDetail({
               summaryText !== '' && 'border-b border-border/60',
             )}
           >
-            <span className="shrink-0 text-[11px] text-muted-foreground">{t('plugins.detailSource')}</span>
-            <code className="min-w-0 flex-1 break-all font-mono text-[11px] text-foreground">{item.canonicalName}</code>
+            <span className="shrink-0 text-[11px] text-muted-foreground">
+              {t('plugins.detailSource')}
+            </span>
+            <code className="min-w-0 flex-1 break-all font-mono text-[11px] text-foreground">
+              {item.canonicalName}
+            </code>
             <Button
               variant="ghost"
               size="icon-xs"
@@ -909,17 +942,19 @@ function MarketSkillDetail({
           </div>
           {summaryText !== '' && (
             <div className="flex items-start gap-2 px-2.5 py-1.5">
-              <span className="shrink-0 text-[11px] text-muted-foreground">{t('plugins.detailSummary')}</span>
+              <span className="shrink-0 text-[11px] text-muted-foreground">
+                {t('plugins.detailSummary')}
+              </span>
               <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-[11px] leading-relaxed text-foreground">
                 {summaryText}
               </span>
             </div>
           )}
         </div>
-      </Card>
+      </DetailHeaderCard>
 
-      {/* 内容板块：预览 / 文件（内容来自逆向的 SkillHub 公开接口） */}
-      <Card className="flex flex-col gap-3 p-4">
+      {/* 内容板块：预览 / 文件 */}
+      <DetailSectionCard>
         <Tabs defaultValue="preview" className="gap-3">
           <TabsList>
             <TabsTrigger value="preview">{t('plugins.skillTabPreview')}</TabsTrigger>
@@ -951,7 +986,7 @@ function MarketSkillDetail({
             )}
           </TabsContent>
         </Tabs>
-      </Card>
+      </DetailSectionCard>
     </div>
   );
 }
@@ -1015,35 +1050,48 @@ function MarketMcpDetail({
 
   return (
     <div className="flex flex-col gap-4">
-      <Card className="flex flex-col gap-3 p-4">
-        <div className="flex flex-wrap items-start gap-3">
-          <PluginIcon src={item.iconUrl} fallback={<Cable className="size-5" />} />
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base font-semibold text-foreground">{item.name}</h2>
-              <Badge variant="outline" className="font-normal">{t('plugins.detailMcpType')}</Badge>
-              {item.version && <Badge variant="outline" className="font-normal">{item.version}</Badge>}
-              {item.hosted && <Badge variant="secondary" className="font-normal">{t('plugins.mcpMarketHosted')}</Badge>}
-              <Badge variant={installed ? 'secondary' : 'outline'} className="font-normal">
-                {installed ? t('plugins.detailInstalled') : t('plugins.detailNotInstalled')}
+      <DetailHeaderCard
+        icon={<PluginIcon src={item.iconUrl} fallback={<Cable className="size-5" />} />}
+        title={item.name}
+        badges={
+          <>
+            <Badge variant="outline" className="font-normal">
+              {t('plugins.detailMcpType')}
+            </Badge>
+            {item.version && <Badge variant="outline" className="font-normal">{item.version}</Badge>}
+            {item.hosted && (
+              <Badge variant="secondary" className="font-normal">
+                {t('plugins.mcpMarketHosted')}
               </Badge>
-            </div>
-            <p className="text-sm text-muted-foreground">{item.description || t('plugins.mcpMarketNoDescription')}</p>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
-              <span>{item.source}</span>
-              {item.stars !== undefined && <span>{t('plugins.detailStars')}：{item.stars}</span>}
-              {item.views !== undefined && <span>{item.views}</span>}
-              {installed && <span className="font-mono">{installed.name}</span>}
-            </div>
+            )}
+            <Badge variant={installed ? 'secondary' : 'outline'} className="font-normal">
+              {installed ? t('plugins.detailInstalled') : t('plugins.detailNotInstalled')}
+            </Badge>
+          </>
+        }
+        description={item.description || t('plugins.mcpMarketNoDescription')}
+        meta={
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+            <span>{item.source}</span>
+            {item.stars !== undefined && (
+              <span>
+                {t('plugins.detailStars')}：{item.stars}
+              </span>
+            )}
+            {item.views !== undefined && <span>{item.views}</span>}
+            {installed && <span className="font-mono">{installed.name}</span>}
           </div>
-          {item.homepage && (
+        }
+        actions={
+          item.homepage ? (
             <Button variant="outline" size="icon-sm" asChild title={t('plugins.detailHomepage')}>
               <a href={item.homepage} target="_blank" rel="noopener noreferrer">
                 <ExternalLink className="size-4" />
               </a>
             </Button>
-          )}
-        </div>
+          ) : undefined
+        }
+      >
         {detail?.readme && (
           <details className="rounded-lg border border-border px-3 py-2">
             <summary className="cursor-pointer text-xs font-medium text-foreground">
@@ -1054,7 +1102,7 @@ function MarketMcpDetail({
             </div>
           </details>
         )}
-      </Card>
+      </DetailHeaderCard>
 
       {detail !== null ? (
         <McpInstallForm
@@ -1093,46 +1141,33 @@ export function PluginDetailPage() {
     : type === 'mcp' ? '/plugins/mcp' : '/plugins/skills';
 
   return (
-    <div className="flex flex-1 flex-col overflow-hidden">
-      <div className="hidden items-center justify-between gap-4 px-6 py-4 md:flex">
-        <div className="flex flex-col gap-1">
-          <Button
-            variant="ghost"
-            size="xs"
-            className="-ml-1.5 w-fit gap-1 px-1.5 text-xs text-muted-foreground"
-            onClick={() => navigate(backTo)}
-          >
-            <ArrowLeft className="size-3" />
-            {t('plugins.detailBack')}
-          </Button>
-          <h1 className="text-xl font-semibold text-foreground">{t('plugins.detailTitle')}</h1>
-        </div>
-      </div>
-
-      <div className="flex-1 overflow-auto px-6 pb-8 pt-2 md:pt-0">
-        {id === '' ? (
-          <DetailNotFound backTo={backTo} />
-        ) : from === 'market' ? (
-          type === 'mcp' ? (
-            <MarketMcpDetail
-              source={source}
-              marketId={id}
-              stateItem={stateItem as McpMarketItem | null}
-              backTo={backTo}
-            />
-          ) : (
-            <MarketSkillDetail
-              canonicalName={id}
-              stateItem={stateItem as MarketSkillItem | null}
-              backTo={backTo}
-            />
-          )
-        ) : type === 'mcp' ? (
-          <InstalledMcpDetail name={id} backTo={backTo} />
+    <DetailPageShell
+      title={t('plugins.detailTitle')}
+      backTo={backTo}
+      backLabel={t('plugins.detailBack')}
+    >
+      {id === '' ? (
+        <DetailNotFound backTo={backTo} />
+      ) : from === 'market' ? (
+        type === 'mcp' ? (
+          <MarketMcpDetail
+            source={source}
+            marketId={id}
+            stateItem={stateItem as McpMarketItem | null}
+            backTo={backTo}
+          />
         ) : (
-          <InstalledSkillDetail name={id} backTo={backTo} />
-        )}
-      </div>
-    </div>
+          <MarketSkillDetail
+            canonicalName={id}
+            stateItem={stateItem as MarketSkillItem | null}
+            backTo={backTo}
+          />
+        )
+      ) : type === 'mcp' ? (
+        <InstalledMcpDetail name={id} backTo={backTo} />
+      ) : (
+        <InstalledSkillDetail name={id} backTo={backTo} />
+      )}
+    </DetailPageShell>
   );
 }

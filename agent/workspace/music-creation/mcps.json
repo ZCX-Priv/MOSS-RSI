@@ -1,0 +1,22 @@
+{
+  "mcps": [
+    {
+      "source": "market",
+      "marketSource": "mcpmarket",
+      "id": "69bb8273e133a8d194eb0706",
+      "name": "minimax-music",
+      "title": "MiniMax 音乐生成",
+      "description": "根据描述生成音乐与音频。",
+      "prefer": "remote"
+    },
+    {
+      "source": "market",
+      "marketSource": "mcpmarket",
+      "id": "69bad1baa7a03239c8de8640",
+      "name": "volc-audio",
+      "title": "火山音乐音频",
+      "description": "音乐与音频处理能力。",
+      "prefer": "remote"
+    }
+  ]
+}

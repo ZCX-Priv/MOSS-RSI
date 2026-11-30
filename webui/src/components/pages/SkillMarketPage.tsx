@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { ArrowRight, Cable, Download, Loader2, Search, SlidersHorizontal, WandSparkles } from 'lucide-react';
+import { ArrowRight, Cable, Download, LayoutGrid, Loader2, Search, SlidersHorizontal, WandSparkles } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Card } from '@/components/ui/card';
@@ -18,6 +18,7 @@ import { api } from '../../api/http';
 import { RunningBar } from '../shared/RunningBar';
 import { PluginIcon } from '../shared/PluginIcon';
 import { McpMarketPage } from './McpMarketPage';
+import { WorkspaceMarketPage } from './WorkspaceMarketPage';
 import type { MarketCategoryItem, MarketSkillItem } from '../../types/api';
 
 const PAGE_SIZE = 24;
@@ -38,13 +39,15 @@ export function SkillMarketPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  // 插件库主页双 Tab：技能市场（默认）/ MCP 市场；用 ?tab=mcp 支持外部入口跳转
-  const tab = searchParams.get('tab') === 'mcp' ? 'mcp' : 'skills';
+  // 插件库主页三 Tab：技能市场（默认）/ MCP 市场 / 工作台；用 ?tab= 支持外部入口跳转
+  const tabParam = searchParams.get('tab');
+  const tab: 'skills' | 'mcp' | 'workspace' =
+    tabParam === 'mcp' ? 'mcp' : tabParam === 'workspace' ? 'workspace' : 'skills';
   const setTab = useCallback(
-    (next: 'skills' | 'mcp') => {
+    (next: 'skills' | 'mcp' | 'workspace') => {
       const params = new URLSearchParams(searchParams);
       if (next === 'skills') params.delete('tab');
-      else params.set('tab', 'mcp');
+      else params.set('tab', next);
       setSearchParams(params, { replace: true });
     },
     [searchParams, setSearchParams],
@@ -56,6 +59,8 @@ export function SkillMarketPage() {
   const [keyword, setKeyword] = useState('');
   // MCP Tab 搜索词（与技能搜索词相互独立）
   const [mcpKeyword, setMcpKeyword] = useState('');
+  // 工作台 Tab 搜索词（客户端过滤）
+  const [workspaceKeyword, setWorkspaceKeyword] = useState('');
   const [debouncedKeyword, setDebouncedKeyword] = useState('');
   const [items, setItems] = useState<MarketSkillItem[]>([]);
   const [total, setTotal] = useState(0);
@@ -201,7 +206,15 @@ export function SkillMarketPage() {
           variant="outline"
           size="sm"
           className="h-8 gap-1"
-          onClick={() => navigate(tab === 'mcp' ? '/plugins/mcp' : '/plugins/skills')}
+          onClick={() =>
+            navigate(
+              tab === 'mcp'
+                ? '/plugins/mcp'
+                : tab === 'workspace'
+                  ? '/plugins/workspaces'
+                  : '/plugins/skills',
+            )
+          }
         >
           <SlidersHorizontal className="size-3.5" />
           {t('plugins.manage')}
@@ -210,7 +223,12 @@ export function SkillMarketPage() {
 
       {/* 双 Tab + 搜索：技能市场 / MCP */}
       <div className="flex flex-col gap-3 px-6 pb-1 sm:flex-row sm:items-center sm:justify-between">
-        <Tabs value={tab} onValueChange={(value) => setTab(value === 'mcp' ? 'mcp' : 'skills')}>
+        <Tabs
+          value={tab}
+          onValueChange={(value) =>
+            setTab(value === 'mcp' ? 'mcp' : value === 'workspace' ? 'workspace' : 'skills')
+          }
+        >
           <TabsList>
             <TabsTrigger value="skills" className="gap-1.5">
               <WandSparkles className="size-3.5" />
@@ -219,6 +237,10 @@ export function SkillMarketPage() {
             <TabsTrigger value="mcp" className="gap-1.5">
               <Cable className="size-3.5" />
               {t('plugins.mcpMarketTab')}
+            </TabsTrigger>
+            <TabsTrigger value="workspace" className="gap-1.5">
+              <LayoutGrid className="size-3.5" />
+              {t('plugins.workspaceTab')}
             </TabsTrigger>
           </TabsList>
         </Tabs>
@@ -229,12 +251,15 @@ export function SkillMarketPage() {
             placeholder={
               tab === 'mcp'
                 ? t('plugins.mcpMarketSearchPlaceholder')
-                : t('plugins.marketSearchPlaceholder')
+                : tab === 'workspace'
+                  ? t('plugins.workspaceSearchPlaceholder')
+                  : t('plugins.marketSearchPlaceholder')
             }
             className="pl-8"
-            value={tab === 'mcp' ? mcpKeyword : keyword}
+            value={tab === 'mcp' ? mcpKeyword : tab === 'workspace' ? workspaceKeyword : keyword}
             onChange={(e) => {
               if (tab === 'mcp') setMcpKeyword(e.target.value);
+              else if (tab === 'workspace') setWorkspaceKeyword(e.target.value);
               else setKeyword(e.target.value);
             }}
           />
@@ -243,6 +268,8 @@ export function SkillMarketPage() {
 
       {tab === 'mcp' ? (
         <McpMarketPage keyword={mcpKeyword} onKeywordChange={setMcpKeyword} />
+      ) : tab === 'workspace' ? (
+        <WorkspaceMarketPage keyword={workspaceKeyword} />
       ) : (
         <>
       {/* 分类 Chips（SkillHub 场景分类） */}

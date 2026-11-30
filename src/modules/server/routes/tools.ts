@@ -7,9 +7,10 @@ import type { ConfigService, ServiceRegistry } from '../../../core/types';
 import { ServiceNames } from '../../../core/types';
 import type { ToolRegistry } from '../../contracts';
 import { ErrorCode } from '../../../core/error-codes';
+import { getBackendLocale } from '../../../core/i18n';
 import { localizeDescription } from '../../tools/loader';
 import { compareToolNames } from '../../tools/sort';
-import type { ToolConfigManifest } from '../../tools/types';
+import type { ConfigFieldOption, ConfigFieldSchema, ToolConfigManifest } from '../../tools/types';
 
 /** 读取 config.json 中某工具的当前配置值（config 不可用时返回空对象） */
 function readStoredToolConfig(config: ConfigService, name: string): Record<string, unknown> {
@@ -22,31 +23,53 @@ function readStoredToolConfig(config: ConfigService, name: string): Record<strin
 }
 
 /** 从工具的 configManifest 构建字段定义列表（排除 enabled；requireConfirmation 由通用行为区统一呈现） */
-function buildConfigFields(manifest: ToolConfigManifest | undefined): Array<{
+export function buildConfigFields(manifest: ToolConfigManifest | undefined): Array<{
   key: string;
-  type: 'boolean' | 'integer' | 'string';
+  type: 'boolean' | 'integer' | 'string' | 'enum';
   default: unknown;
   min?: number;
   max?: number;
+  step?: number;
+  options?: ConfigFieldOption[];
+  label?: string;
+  description?: string;
+  unit?: string;
 }> {
   if (!manifest) return [];
+  const en = getBackendLocale() === 'en';
   const fields: Array<{
     key: string;
-    type: 'boolean' | 'integer' | 'string';
+    type: 'boolean' | 'integer' | 'string' | 'enum';
     default: unknown;
     min?: number;
     max?: number;
+    step?: number;
+    options?: ConfigFieldOption[];
+    label?: string;
+    description?: string;
+    unit?: string;
   }> = [];
   for (const [key, def] of Object.entries(manifest.defaults)) {
-    if (key === 'enabled' || key === 'requireConfirmation') continue;
-    const fieldSchema = manifest.schema?.[key];
+    // 内部字段不暴露给设置页
+    if (key === 'enabled' || key === 'requireConfirmation' || key === 'modeSetByUser') continue;
+    const fieldSchema: ConfigFieldSchema | undefined = manifest.schema?.[key];
     const type = fieldSchema?.type ?? inferType(def);
+    const options = fieldSchema?.options?.map((item) => ({
+      value: item.value,
+      label: (en ? item.label_en : item.label) ?? item.label,
+    }));
     fields.push({
       key,
       type,
       default: def,
       ...(fieldSchema?.min !== undefined ? { min: fieldSchema.min } : {}),
       ...(fieldSchema?.max !== undefined ? { max: fieldSchema.max } : {}),
+      ...(fieldSchema?.step !== undefined ? { step: fieldSchema.step } : {}),
+      ...(options && options.length > 0 ? { options } : {}),
+      label: (en ? fieldSchema?.label_en : fieldSchema?.label) ?? fieldSchema?.label,
+      description:
+        (en ? fieldSchema?.description_en : fieldSchema?.description) ?? fieldSchema?.description,
+      unit: (en ? fieldSchema?.unit_en : fieldSchema?.unit) ?? fieldSchema?.unit,
     });
   }
   return fields;
@@ -67,23 +90,34 @@ export function createListToolsHandler(services: ServiceRegistry, config: Config
       return { status: 200, body: { tools: [] } };
     }
     // 顺序：首字母分组（A→Z→a→z→0→9），组内长度升序，同长度按字符序（与发给模型的工具列表一致）
-    const tools = registry.list().sort((a, b) => compareToolNames(a.name, b.name)).map((t) => {
-      const stored = readStoredToolConfig(config, t.name);
-      // 当前生效值 = defaults 深合并 config.json 覆盖值（config 优先）
-      const configValues: Record<string, unknown> = { ...(t.configManifest?.defaults ?? {}) };
-      for (const [k, v] of Object.entries(stored)) configValues[k] = v;
-      return {
-        name: t.name,
-        description: localizeDescription(t),
-        icon: t.icon,
-        source: t.source ?? 'builtin',
-        annotations: t.annotations,
-        sourceDir: t.sourceDir,
-        enabled: registry.isEnabled(t.name),
-        configFields: buildConfigFields(t.configManifest),
-        configValues,
-      };
-    });
+    // browser / computer 的控制总开关关闭时从列表移除：设置页工具卡片随之消失，重新开启自动恢复。
+    const tools = registry
+      .list()
+      .sort((a, b) => compareToolNames(a.name, b.name))
+      .map((t) => {
+        const stored = readStoredToolConfig(config, t.name);
+        if (
+          (t.name === 'browser' || t.name === 'computer') &&
+          stored.controlEnabled === false
+        ) {
+          return null;
+        }
+        // 当前生效值 = defaults 深合并 config.json 覆盖值（config 优先）
+        const configValues: Record<string, unknown> = { ...(t.configManifest?.defaults ?? {}) };
+        for (const [k, v] of Object.entries(stored)) configValues[k] = v;
+        return {
+          name: t.name,
+          description: localizeDescription(t),
+          icon: t.icon,
+          source: t.source ?? 'builtin',
+          annotations: t.annotations,
+          sourceDir: t.sourceDir,
+          enabled: registry.isEnabled(t.name),
+          configFields: buildConfigFields(t.configManifest),
+          configValues,
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
     return { status: 200, body: { tools } };
   };
 }

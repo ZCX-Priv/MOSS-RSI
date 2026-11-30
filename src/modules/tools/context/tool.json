@@ -55,8 +55,41 @@
   },
   "config": {
     "defaults": {
-      "enabled": true
+      "enabled": true,
+      "defaultTopK": 10,
+      "maxTopK": 50,
+      "defaultIncludeCompacted": true
     },
-    "schema": {}
+    "schema": {
+      "defaultTopK": {
+        "type": "integer",
+        "min": 1,
+        "max": 50,
+        "label": "默认检索条数",
+        "label_en": "Default search hits",
+        "description": "action=search 未显式传 topK 时返回的条数",
+        "description_en": "Hits returned by action=search when topK is omitted",
+        "unit": "条",
+        "unit_en": "hits"
+      },
+      "maxTopK": {
+        "type": "integer",
+        "min": 1,
+        "max": 50,
+        "label": "检索条数上限",
+        "label_en": "Max search hits",
+        "description": "topK 参数允许的最大值",
+        "description_en": "Maximum allowed value of topK",
+        "unit": "条",
+        "unit_en": "hits"
+      },
+      "defaultIncludeCompacted": {
+        "type": "boolean",
+        "label": "默认包含已压缩历史",
+        "label_en": "Include compacted history by default",
+        "description": "未显式传 includeCompacted 时是否检索已压缩的原始上下文",
+        "description_en": "Whether to search compacted original context when includeCompacted is omitted"
+      }
+    }
   }
 }

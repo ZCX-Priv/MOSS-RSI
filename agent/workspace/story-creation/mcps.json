@@ -1,0 +1,13 @@
+{
+  "mcps": [
+    {
+      "source": "market",
+      "marketSource": "mcpmarket",
+      "id": "69bb8275e133a8d194eb0708",
+      "name": "minimax-image",
+      "title": "MiniMax 图像生成",
+      "description": "根据文字描述生成图片素材。",
+      "prefer": "remote"
+    }
+  ]
+}

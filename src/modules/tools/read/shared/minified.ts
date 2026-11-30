@@ -42,13 +42,13 @@ export interface TruncateResult {
  * 仅在 detectMinified 返回 isMinified:true 时调用：
  * 每行超过 MAX_LINE_LENGTH 字符则截断并追加提示标记。
  */
-export function truncateMinifiedLines(text: string): TruncateResult {
+export function truncateMinifiedLines(text: string, maxLineLength = MAX_LINE_LENGTH): TruncateResult {
   const lines = text.split('\n');
   let truncated = false;
   const out = lines.map((line) => {
-    if (line.length > MAX_LINE_LENGTH) {
+    if (line.length > maxLineLength) {
       truncated = true;
-      return line.slice(0, MAX_LINE_LENGTH) + ' ...truncated (use grep for full content)';
+      return line.slice(0, maxLineLength) + ' ...truncated (use grep for full content)';
     }
     return line;
   });

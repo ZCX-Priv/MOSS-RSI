@@ -8,14 +8,26 @@ export type BrowserInstanceKind = 'builtin' | 'external' | 'cdp';
 /** 浏览器控制模式：内置 Chrome / 浏览器扩展 / 外部 CDP 直连 */
 export type BrowserMode = 'builtin' | 'extension' | 'cdp';
 
+/** 用户配置的模式偏好：auto 表示按环境自动选择 */
+export type BrowserModePreference = BrowserMode | 'auto';
+
+/** 扩展安装方式：auto=注册表优先并回退 UI；registry=仅注册表；ui=仅 UI 自动化 */
+export type BrowserExtensionInstallMethod = 'auto' | 'registry' | 'ui';
+
 /** 浏览器目标选择：auto / builtin / external / 具体实例 id */
 export type BrowserTarget = string;
 
 /** 工具运行时可配置参数（config.tools.browser） */
 export interface BrowserToolConfig {
   enabled: boolean;
-  /** 默认控制模式（browser 工具未显式指定 target 时使用） */
-  mode: BrowserMode;
+  /** 浏览器控制总开关（关闭时停止桥接/内置 Chrome/CDP） */
+  controlEnabled: boolean;
+  /** 默认控制模式偏好（auto 时按设备环境解析） */
+  mode: BrowserModePreference;
+  /** 用户是否在设置页显式切换过模式（隐藏字段） */
+  modeSetByUser: boolean;
+  /** 扩展安装方式偏好 */
+  extensionInstallMethod: BrowserExtensionInstallMethod;
   /** CDP 模式默认端点（http(s)://host:port、host:port、纯端口或 ws://） */
   cdpEndpoint: string;
   timeoutMs: number;
@@ -125,10 +137,38 @@ export interface BrowserCdpStatus {
   error: string | null;
 }
 
+/** 注册表策略写入结果（每个 Chromium 品牌一条） */
+export interface BrowserPolicyEntry {
+  browserId: string;
+  name: string;
+  policyRoot: string;
+  applied: boolean;
+  error?: string;
+}
+
+/** 注册表安装状态 */
+export interface BrowserRegistryStatus {
+  /** Windows 才支持 */
+  supported: boolean;
+  /** 固定扩展 ID（由本机签名公钥推导） */
+  extensionId: string | null;
+  /** Chrome 更新源地址（本地桥接） */
+  updateUrl: string | null;
+  policies: BrowserPolicyEntry[];
+  /** 是否已有策略写入（浏览器需重启后生效） */
+  applied: boolean;
+  requiresRestart: boolean;
+  error: string | null;
+}
+
 /** /api/browser/status 与工具 status 的共享状态 */
 export interface BrowserStatus {
   /** 当前默认控制模式（tools.browser.mode） */
   mode: BrowserMode;
+  /** 用户配置的模式偏好（auto/具体模式） */
+  modePreference: BrowserModePreference;
+  /** 浏览器控制总开关 */
+  controlEnabled: boolean;
   bridge: BrowserBridgeStatus;
   instances: BrowserInstanceInfo[];
   builtin: BrowserBuiltinStatus;
@@ -136,6 +176,7 @@ export interface BrowserStatus {
   extension: BrowserExtensionStatus;
   cft: BrowserCftStatus;
   installer: BrowserInstallerStatus;
+  registry: BrowserRegistryStatus;
   tabs: BrowserTabInfo[];
   currentTab: string | null;
   config: {
@@ -438,6 +479,10 @@ export interface BrowserInstallerStatus {
   checked: boolean;
   current: string | null;
   browsers: BrowserInstallerBrowser[];
+  /** 最近一次安装使用的方式 */
+  method: BrowserExtensionInstallMethod | null;
+  /** 注册表安装的分步进度（0-100） */
+  progress: { percent: number; step: string } | null;
 }
 
 /** 扩展桥接 hello 帧 */
@@ -459,6 +504,16 @@ export interface BrowserService {
   destroy(): Promise<void>;
 
   getStatus(): BrowserStatus;
+  /** 启用/禁用浏览器控制（关闭会停止桥接、关闭内置 Chrome、断开 CDP） */
+  setControlEnabled(enabled: boolean): Promise<BrowserStatus>;
+  /** 切换模式偏好并立即执行严格隔离（cdp 停桥接关内置；builtin/extension 断 CDP；extension 关内置） */
+  setModePreference(mode: BrowserModePreference): Promise<BrowserStatus>;
+  /** 安装扩展：auto=注册表优先回退 UI；registry=仅注册表；ui=仅 UI 自动化 */
+  installExtension(method?: BrowserExtensionInstallMethod): Promise<BrowserInstallerStatus>;
+  /** 移除注册表策略安装 */
+  uninstallExtensionRegistry(): Promise<BrowserRegistryStatus>;
+  /** 当前注册表安装状态 */
+  getRegistryStatus(): BrowserRegistryStatus;
   /** 连接外部 CDP 端点（不传时使用配置的 cdpEndpoint） */
   connectCdp(endpoint?: string): Promise<BrowserCdpStatus>;
   /** 断开外部 CDP 连接（同时清理该连接的 AI 标签页） */

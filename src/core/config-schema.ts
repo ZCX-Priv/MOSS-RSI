@@ -8,7 +8,7 @@
 
 import { z } from 'zod';
 import { toolConfigEntries } from '../modules/tools/manifest';
-import type { ToolConfigManifest } from '../modules/tools/types';
+import type { ConfigFieldSchema, ToolConfigManifest } from '../modules/tools/types';
 
 /** zod v4 的 ZodRawShape 是只读映射，内部构建/校验用可写别名 */
 type ZodShape = Record<string, z.ZodTypeAny>;
@@ -42,7 +42,7 @@ export function buildConfigShape(config: ToolConfigManifest): ZodShape {
   return shape;
 }
 
-function buildZodField(field: { type: string; min?: number; max?: number }): z.ZodTypeAny {
+function buildZodField(field: ConfigFieldSchema): z.ZodTypeAny {
   switch (field.type) {
     case 'boolean':
       return z.boolean();
@@ -51,6 +51,11 @@ function buildZodField(field: { type: string; min?: number; max?: number }): z.Z
       if (field.min !== undefined) s = s.min(field.min);
       if (field.max !== undefined) s = s.max(field.max);
       return s;
+    }
+    case 'enum': {
+      const values = (field.options ?? []).map((item) => item.value).filter(Boolean);
+      if (values.length === 0) return z.string();
+      return z.enum(values as [string, ...string[]]);
     }
     case 'string':
       return z.string();

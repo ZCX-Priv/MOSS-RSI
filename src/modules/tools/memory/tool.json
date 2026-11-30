@@ -79,8 +79,45 @@
   },
   "config": {
     "defaults": {
-      "enabled": true
+      "enabled": true,
+      "defaultTopK": 10,
+      "maxTopK": 50,
+      "verbatimPreviewChars": 200
     },
-    "schema": {}
+    "schema": {
+      "defaultTopK": {
+        "type": "integer",
+        "min": 1,
+        "max": 50,
+        "label": "默认检索条数",
+        "label_en": "Default search hits",
+        "description": "action=search 未显式传 topK 时返回的记忆条数",
+        "description_en": "Memory hits returned by action=search when topK is omitted",
+        "unit": "条",
+        "unit_en": "hits"
+      },
+      "maxTopK": {
+        "type": "integer",
+        "min": 1,
+        "max": 50,
+        "label": "检索条数上限",
+        "label_en": "Max search hits",
+        "description": "topK 参数允许的最大值",
+        "description_en": "Maximum allowed value of topK",
+        "unit": "条",
+        "unit_en": "hits"
+      },
+      "verbatimPreviewChars": {
+        "type": "integer",
+        "min": 50,
+        "max": 1000,
+        "label": "原文预览长度",
+        "label_en": "Verbatim preview length",
+        "description": "搜索结果中每条记忆原文最多显示的字符数",
+        "description_en": "Maximum verbatim characters shown per memory in search results",
+        "unit": "字符",
+        "unit_en": "chars"
+      }
+    }
   }
 }

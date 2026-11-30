@@ -1,0 +1,11 @@
+{
+  "skills": [
+    {
+      "source": "market",
+      "canonicalName": "@user_2ecc1bb2/gongwenformat-pro",
+      "installName": "gongwenformat-pro",
+      "title": "公文排版",
+      "description": "按规范完成公文格式与排版。"
+    }
+  ]
+}

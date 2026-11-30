@@ -1,0 +1,22 @@
+{
+  "mcps": [
+    {
+      "source": "market",
+      "marketSource": "mcpmarket",
+      "id": "69425a94aa5ba16728b2c539",
+      "name": "google-map",
+      "title": "谷歌地图",
+      "description": "查询地点、路线与地理信息。",
+      "prefer": "remote"
+    },
+    {
+      "source": "market",
+      "marketSource": "mcpmarket",
+      "id": "69c4b01576cf5c7322df8208",
+      "name": "weather-free",
+      "title": "天气查询",
+      "description": "查询城市天气与预报。",
+      "prefer": "remote"
+    }
+  ]
+}

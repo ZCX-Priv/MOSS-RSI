@@ -87,6 +87,11 @@ export function chipToToken(el: HTMLElement): ComposerToken | null {
       name,
     };
   }
+  if (kind === 'workspace') {
+    const name = el.getAttribute('data-name') ?? '';
+    if (!name) return null;
+    return { kind: 'workspace', id: el.getAttribute('data-id') ?? '', name };
+  }
   if (kind === 'agent') {
     const name = el.getAttribute('data-name') ?? '';
     if (!name) return null;
@@ -249,7 +254,7 @@ function createChipElement(token: ComposerToken, label: string): HTMLElement {
   if (token.kind === 'command') {
     span.setAttribute('data-source', token.source);
     span.setAttribute('data-name', token.name);
-  } else if (token.kind === 'agent') {
+  } else if (token.kind === 'workspace' || token.kind === 'agent') {
     span.setAttribute('data-id', token.id);
     span.setAttribute('data-name', token.name);
   } else {
@@ -634,6 +639,9 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
     if (item.kind === 'command') {
       if (!item.data) return null;
       return { kind: 'command', source: item.data.source, name: item.data.name };
+    }
+    if (item.kind === 'workspace') {
+      return { kind: 'workspace', id: item.id, name: item.name };
     }
     if (item.kind === 'agent') {
       return { kind: 'agent', id: item.id, name: item.name };

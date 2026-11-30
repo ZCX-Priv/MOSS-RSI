@@ -38,11 +38,18 @@ interface TodoReplaceInput {
   updatedAt?: string;
 }
 
-/** describe 归一化：trim 后空串视为未提供（删除已有描述） */
-function normalizeDescribe(value: unknown): string | undefined {
+/** describe 归一化：trim 后空串视为未提供（删除已有描述）；超长按配置截断 */
+function normalizeDescribe(value: unknown, maxChars = 500): string | undefined {
   if (typeof value !== 'string') return undefined;
-  const text = value.trim();
-  return text ? text : undefined;
+  let text = value.trim();
+  if (!text) return undefined;
+  if (maxChars > 0 && text.length > maxChars) text = text.slice(0, maxChars);
+  return text;
+}
+
+function readLimit(value: unknown, fallback: number, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(value)));
 }
 
 /**
@@ -91,6 +98,8 @@ export default function createExecute(env: Environment) {
       }
       const storePath = getSessionTodoPath(env, ctx.sessionId);
       const store = readSessionTodoStore(storePath);
+      const maxItems = readLimit(ctx.toolConfig?.maxItems, 100, 1, 500);
+      const maxDescribeChars = readLimit(ctx.toolConfig?.maxDescribeChars, 500, 0, 5000);
 
       const persist = (): void => {
         bumpNextId(store);
@@ -105,6 +114,9 @@ export default function createExecute(env: Environment) {
           if (mode === 'replace') {
             if (!Array.isArray(p.items) || p.items.length === 0) {
               return { content: [{ type: 'text', text: `Error: ${t('tools.todoReplaceItemsRequired')}` }], isError: true };
+            }
+            if (p.items.length > maxItems) {
+              return { content: [{ type: 'text', text: `Error: ${t('tools.todoTooManyItems', { max: maxItems })}` }], isError: true };
             }
             const invalid = p.items
               .map((it, idx) => ({ idx, it }))
@@ -125,7 +137,7 @@ export default function createExecute(env: Environment) {
                 usedIds.add(id);
                 next += 1;
               }
-              const describe = normalizeDescribe(it.describe);
+              const describe = normalizeDescribe(it.describe, maxDescribeChars);
               return {
                 id,
                 text: it.text,
@@ -151,8 +163,11 @@ export default function createExecute(env: Environment) {
           if (!p.text || typeof p.text !== 'string' || p.text.trim() === '') {
             return { content: [{ type: 'text', text: `Error: ${t('tools.todoTextRequired')}` }], isError: true };
           }
+          if (store.items.length >= maxItems) {
+            return { content: [{ type: 'text', text: `Error: ${t('tools.todoTooManyItems', { max: maxItems })}` }], isError: true };
+          }
           const now = new Date().toISOString();
-          const describe = normalizeDescribe(p.describe);
+          const describe = normalizeDescribe(p.describe, maxDescribeChars);
           const item: TodoItem = {
             id: String(store.nextId),
             text: p.text,
@@ -184,7 +199,7 @@ export default function createExecute(env: Environment) {
           }
           if (p.text !== undefined) item.text = p.text;
           if (p.describe !== undefined) {
-            const describe = normalizeDescribe(p.describe);
+            const describe = normalizeDescribe(p.describe, maxDescribeChars);
             if (describe) item.describe = describe;
             else delete item.describe;
           }
@@ -249,7 +264,7 @@ export default function createExecute(env: Environment) {
             const item = store.items.find(it => it.id === u.id)!;
             if (u.text !== undefined) item.text = u.text;
             if (u.describe !== undefined) {
-              const describe = normalizeDescribe(u.describe);
+              const describe = normalizeDescribe(u.describe, maxDescribeChars);
               if (describe) item.describe = describe;
               else delete item.describe;
             }

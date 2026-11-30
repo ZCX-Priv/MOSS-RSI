@@ -1,0 +1,13 @@
+{
+  "mcps": [
+    {
+      "source": "market",
+      "marketSource": "mcpmarket",
+      "id": "69673214aa5ba16728d18a70",
+      "name": "worldbank",
+      "title": "世界银行数据",
+      "description": "获取世界银行公开发展指标数据。",
+      "prefer": "remote"
+    }
+  ]
+}

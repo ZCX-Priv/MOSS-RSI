@@ -6,7 +6,6 @@ import {
   Plus,
   Mic,
   ArrowUp,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   FolderOpen,
@@ -16,13 +15,12 @@ import {
   Monitor,
   Paperclip,
   Zap,
-  Bot,
+  LayoutGrid,
   Search,
   Settings2,
 } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -52,6 +50,8 @@ import { VoiceWaveform } from './VoiceWaveform';
 import { useVoiceInput, useVoiceStatus } from '../../hooks/useVoiceInput';
 import { usePlatform } from '../../hooks/usePlatform';
 import { MentionEditor, type MentionEditorHandle } from './MentionEditor';
+import { WorkspaceBadge } from './WorkspaceBadge';
+import { ComposerToolbarSelect } from './ComposerToolbarSelect';
 import { SendAttachmentCard } from './AttachmentCard';
 import { fileTypeIconComponent } from './FileTypeIcon';
 import { buildAttachmentBlock } from '@/lib/attachment-block';
@@ -194,6 +194,8 @@ export function TaskInput({
   const skills = useStore((s) => s.skills);
   const commands = useStore((s) => s.commands);
   const agents = useStore((s) => s.agents);
+  const workspaces = useStore((s) => s.workspaces);
+  const currentWorkspaceId = useStore((s) => s.currentWorkspaceId);
   const {
     pickDirectory,
     browseOpen,
@@ -445,19 +447,21 @@ export function TaskInput({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [commands, skills, recentVersion]);
 
-  // ---- @ 智能体菜单数据源：真实 agents ----
-  const agentItems = useMemo<MentionItem[]>(
+  // ---- @ 工作台菜单数据源：已安装工作台（当前工作台从列表隐藏） ----
+  const workspaceItems = useMemo<MentionItem[]>(
     () =>
-      agents.map((a) => ({
-        id: a.id,
-        kind: 'agent' as const,
-        group: 'agents' as const,
-        name: a.name,
-        desc: a.description ?? '',
-        icon: Bot,
-        iconClass: 'text-success',
-      })),
-    [agents],
+      workspaces
+        .filter((workspace) => workspace.installed && workspace.id !== currentWorkspaceId)
+        .map((workspace) => ({
+          id: workspace.id,
+          kind: 'workspace' as const,
+          group: 'workspaces' as const,
+          name: workspace.name,
+          desc: workspace.description,
+          icon: LayoutGrid,
+          iconClass: 'text-muted-foreground',
+        })),
+    [workspaces, currentWorkspaceId],
   );
 
   // ---- # 文件菜单数据源：工作目录递归搜索（防抖 200ms，后端已按 q 过滤） ----
@@ -507,15 +511,15 @@ export function TaskInput({
   const mentionItems = trigger
     ? trigger.kind === 'command'
       ? filterMentionItems(commandItems, trigger.query)
-      : trigger.kind === 'agent'
-        ? filterMentionItems(agentItems, trigger.query)
+      : trigger.kind === 'workspace'
+        ? filterMentionItems(workspaceItems, trigger.query)
         : fileItems // 文件菜单：后端已按 query 过滤，前端直接展示
     : [];
 
   /** 线格式反解析名单（编辑器粘贴还原 / 发送时命令模板现查 共用口径） */
   const lookups = useMemo<MentionLookups>(
-    () => buildMentionLookups(commands, skills, agents),
-    [commands, skills, agents],
+    () => buildMentionLookups(commands, skills, agents, workspaces),
+    [commands, skills, agents, workspaces],
   );
 
   /** 触发状态由编辑器上报：仅在 token 段变化时重置高亮项；等价状态不触发重渲染 */
@@ -536,11 +540,12 @@ export function TaskInput({
     setTrigger(match);
   };
 
-  /** 菜单项选中的副作用：切智能体 / 记录最近命令（token 插入本身由编辑器完成） */
+  /** 菜单项选中的副作用：切工作台 / 记录最近命令（token 插入本身由编辑器完成） */
   const handleItemSelected = (item: MentionItem) => {
-    if (item.kind === 'agent') {
-      // 切换当前智能体（发送 payload.agentId 自动生效）
-      useStore.getState().setCurrentAgent(item.id);
+    if (item.kind === 'workspace') {
+      // 切换当前工作台（发送 payload.workspaceId 自动生效）
+      useStore.getState().setCurrentWorkspace(item.id);
+      toast.success(t('taskInput.workspaceSwitched', { name: item.name }));
       return;
     }
     if (item.kind === 'command' && item.data) {
@@ -906,59 +911,49 @@ export function TaskInput({
             </DropdownMenuContent>
           </DropdownMenu>
           <PermissionModeSelector fullLabel={!showDirBadge} />
+          <WorkspaceBadge fullLabel={!showDirBadge} />
           {showDirBadge && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Badge
-                variant="secondary"
-                className="min-w-0 shrink gap-1 h-7 rounded-[min(var(--radius-md),12px)] border border-border bg-transparent px-3 py-1 font-normal cursor-pointer [&>svg]:size-3.5"
-                title={
-                  isSystemScope
-                    ? t('directoryPicker.systemTitle')
-                    : workingDirectory
-                }
-              >
-                {isSystemScope ? (
-                  <Monitor className="size-3 shrink-0" />
-                ) : (
-                  <FolderOpen className="size-3 shrink-0" />
+          <ComposerToolbarSelect
+            icon={
+              isSystemScope ? (
+                <Monitor className="size-3.5 shrink-0" />
+              ) : (
+                <FolderOpen className="size-3.5 shrink-0" />
+              )
+            }
+            label={folderLabel}
+            title={isSystemScope ? t('directoryPicker.systemTitle') : workingDirectory}
+          >
+            <div className="px-2 py-1 text-[11px] text-muted-foreground">
+              {t('directoryPicker.recent')}
+            </div>
+            {/* 「本机（全盘访问）」与最近目录同列同一滚动容器：
+                不再单独固定在列表之上，与其他文件夹条目对齐（同宽、同缩进、一起滚动） */}
+            <div className="max-h-[10.5rem] overflow-y-auto pr-1">
+              <div key="__system__">
+                {renderDirItem(
+                  t('directoryPicker.system'),
+                  t('directoryPicker.systemDesc'),
+                  () => setWorkingDirectory(SYSTEM_WORKING_DIRECTORY),
+                  <Monitor key="system" className="size-3.5 shrink-0 text-muted-foreground" />,
                 )}
-                <span className="min-w-0 flex-1 truncate">{folderLabel}</span>
-                <ChevronDown className="size-3 shrink-0 opacity-70" />
-              </Badge>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" collisionPadding={8} className="min-w-[18rem]">
-              <div className="px-2 py-1 text-[11px] text-muted-foreground">
-                {t('directoryPicker.recent')}
               </div>
-              {/* 「本机（全盘访问）」与最近目录同列同一滚动容器：
-                  不再单独固定在列表之上，与其他文件夹条目对齐（同宽、同缩进、一起滚动） */}
-              <div className="max-h-[10.5rem] overflow-y-auto pr-1">
-                <div key="__system__">
+              {recentDirectories.map((dir) => (
+                <div key={dir}>
                   {renderDirItem(
-                    t('directoryPicker.system'),
-                    t('directoryPicker.systemDesc'),
-                    () => setWorkingDirectory(SYSTEM_WORKING_DIRECTORY),
-                    <Monitor key="system" className="size-3.5 shrink-0 text-muted-foreground" />,
+                    recentDirectoryAliases[dir]?.trim() || dirName(dir),
+                    dir,
+                    () => setWorkingDirectory(dir),
                   )}
                 </div>
-                {recentDirectories.map((dir) => (
-                  <div key={dir}>
-                    {renderDirItem(
-                      recentDirectoryAliases[dir]?.trim() || dirName(dir),
-                      dir,
-                      () => setWorkingDirectory(dir),
-                    )}
-                  </div>
-                ))}
-              </div>
-              <DropdownMenuSeparator className="mx-2" />
-              <DropdownMenuItem onSelect={() => pickDirectory()} className="gap-1.5">
-                <FolderInput className="size-3.5" />
-                <span>{t('directoryPicker.pickFolder')}</span>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+              ))}
+            </div>
+            <DropdownMenuSeparator className="mx-2" />
+            <DropdownMenuItem onSelect={() => pickDirectory()} className="gap-1.5">
+              <FolderInput className="size-3.5" />
+              <span>{t('directoryPicker.pickFolder')}</span>
+            </DropdownMenuItem>
+          </ComposerToolbarSelect>
           )}
         </div>
         <div className="flex min-w-0 items-center gap-1.5">

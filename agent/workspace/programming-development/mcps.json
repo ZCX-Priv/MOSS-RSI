@@ -1,0 +1,13 @@
+{
+  "mcps": [
+    {
+      "source": "market",
+      "marketSource": "mcpmarket",
+      "id": "67f018a890965e7bf66b06b9",
+      "name": "github",
+      "title": "GitHub",
+      "description": "检索仓库、代码与协作信息。",
+      "prefer": "remote"
+    }
+  ]
+}

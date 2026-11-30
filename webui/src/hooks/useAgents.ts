@@ -1,5 +1,5 @@
 // UI/src/hooks/useAgents.ts
-// Agent 管理 hook：挂载时拉取 agents 列表 + 默认 id 写入 store；
+// Agent 管理 hook：挂载时拉取 agents 列表写入 store；
 // 提供 create/update/delete/setDefault CRUD。
 
 import { useEffect, useCallback } from 'react';
@@ -12,18 +12,16 @@ import { runWhenIdle } from '../lib/idle';
 
 export function useAgents() {
   const setAgents = useStore((s) => s.setAgents);
-  const setCurrentAgent = useStore((s) => s.setCurrentAgent);
 
   const load = useCallback(async () => {
     try {
       // 首屏不等待后端就绪：启动窗口 503 退避重试
-      const { agents, default: defaultId } = await withRetry(() => api.listAgents());
+      const { agents } = await withRetry(() => api.listAgents());
       setAgents(agents);
-      if (defaultId) setCurrentAgent(defaultId);
     } catch (err) {
       console.warn('useAgents load failed:', err);
     }
-  }, [setAgents, setCurrentAgent]);
+  }, [setAgents]);
 
   useEffect(() => {
     // 首屏非关键：/@ 菜单数据空闲时再拉
@@ -80,19 +78,17 @@ export function useAgents() {
     async (id: string) => {
       try {
         await api.setDefaultAgent(id);
-        setCurrentAgent(id);
         await load();
       } catch (err) {
         toast.error(err instanceof Error ? err.message : String(err));
         throw err;
       }
     },
-    [load, setCurrentAgent],
+    [load],
   );
 
   return {
     agents: useStore((s) => s.agents),
-    currentAgent: useStore((s) => s.currentAgent),
     reload: load,
     createAgent,
     updateAgent,

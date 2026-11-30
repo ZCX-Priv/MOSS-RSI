@@ -15,7 +15,13 @@ import type {
 } from '../types';
 
 const VALID_ANSWER_TYPES = new Set(['text', 'single', 'multi', 'boolean', 'form']);
-const MAX_QUESTIONS = 6;
+const DEFAULT_MAX_QUESTIONS = 6;
+const DEFAULT_MAX_OPTIONS = 6;
+
+function readLimit(value: unknown, fallback: number, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(value)));
+}
 
 /** 单题回答 → 人类可读文本（不含附件行） */
 function formatAnswer(answerType: AskQuestion['answerType'], a: AskAnswer): string {
@@ -96,10 +102,10 @@ type NormalizeResult =
   | { ok: false; errorKey: string; params?: Record<string, string> };
 
 /** 归一化入参 → AskQuestion[]（单题扁平字段自动包成 1 题） */
-function normalizeQuestions(raw: RawQuestion[]): NormalizeResult {
+function normalizeQuestions(raw: RawQuestion[], limits: { maxQuestions: number; maxOptions: number }): NormalizeResult {
   if (raw.length === 0) return { ok: false, errorKey: 'askQuestionRequired' };
-  if (raw.length > MAX_QUESTIONS) {
-    return { ok: false, errorKey: 'askQuestionTooMany', params: { max: String(MAX_QUESTIONS) } };
+  if (raw.length > limits.maxQuestions) {
+    return { ok: false, errorKey: 'askQuestionTooMany', params: { max: String(limits.maxQuestions) } };
   }
   const questions: AskQuestion[] = [];
   for (let i = 0; i < raw.length; i++) {
@@ -114,7 +120,7 @@ function normalizeQuestions(raw: RawQuestion[]): NormalizeResult {
 
     let options: AskOption[] | undefined;
     if (answerType === 'single' || answerType === 'multi') {
-      if (!Array.isArray(r.options) || r.options.length < 2 || r.options.length > 6) {
+      if (!Array.isArray(r.options) || r.options.length < 2 || r.options.length > limits.maxOptions) {
         return { ok: false, errorKey: 'askOptionsRequired' };
       }
       for (const opt of r.options as AskOption[]) {
@@ -180,7 +186,10 @@ export default {
           ]
         : [];
 
-    const norm = normalizeQuestions(raw);
+    const norm = normalizeQuestions(raw, {
+      maxQuestions: readLimit(ctx.toolConfig?.maxQuestions, DEFAULT_MAX_QUESTIONS, 1, 20),
+      maxOptions: readLimit(ctx.toolConfig?.maxOptions, DEFAULT_MAX_OPTIONS, 2, 10),
+    });
     if (!norm.ok) {
       return {
         content: [{ type: 'text', text: `Error: ${t(`tools.${norm.errorKey}`, norm.params)}` }],

@@ -120,7 +120,7 @@ export function useTask() {
           sessionId = localId;
           taskId = localId;
           createdNew = true;
-          const lookups = buildMentionLookups(state.commands, state.skills, state.agents);
+          const lookups = buildMentionLookups(state.commands, state.skills, state.agents, state.workspaces);
           const visible = stripInjectBlock(stripAttachmentBlock(content));
           const derivedTitle = (
             stripMentionTokens(visible, lookups) ||
@@ -286,7 +286,7 @@ export function useTask() {
             // 附件绝对路径（后端结构化字段持久化 + 前端渲染卡片）
             attachments,
             model: state.currentModel || undefined,
-            agentId: state.currentAgent || undefined,
+            workspaceId: state.currentWorkspaceId || undefined,
             cwd: state.workingDirectory || undefined,
             runId,
             // 权限模式（会话级覆盖优先，缺省回退全局默认；后端 safety 统一决策）

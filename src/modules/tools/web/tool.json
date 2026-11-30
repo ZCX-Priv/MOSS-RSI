@@ -78,24 +78,42 @@
       "timeoutMs": {
         "type": "integer",
         "description": "单次调用默认总预算（毫秒，3000-120000）",
+        "description_en": "Default total budget per call (ms, 3000-120000)",
+        "label": "默认调用超时",
+        "label_en": "Default call timeout",
+        "unit": "毫秒",
+        "unit_en": "ms",
         "min": 3000,
         "max": 120000
       },
       "pageSize": {
         "type": "integer",
         "description": "搜索默认每页条数（10-20，默认 20）",
+        "description_en": "Default results per search page (10-20, default 20)",
+        "label": "搜索每页条数",
+        "label_en": "Search page size",
+        "unit": "条",
+        "unit_en": "results",
         "min": 10,
         "max": 20
       },
       "maxFetchChars": {
         "type": "integer",
         "description": "fetch 模式正文最大字符数（1000-100000）",
+        "description_en": "Maximum body characters in fetch mode (1000-100000)",
+        "label": "正文最大字符数",
+        "label_en": "Max body characters",
+        "unit": "字符",
+        "unit_en": "chars",
         "min": 1000,
         "max": 100000
       },
       "proxyUrl": {
         "type": "string",
-        "description": "可选 HTTP/HTTPS 代理（如 http://127.0.0.1:7890）；留空则读 HTTPS_PROXY/HTTP_PROXY 环境变量"
+        "description": "可选 HTTP/HTTPS 代理（如 http://127.0.0.1:7890）；留空则读 HTTPS_PROXY/HTTP_PROXY 环境变量",
+        "description_en": "Optional HTTP/HTTPS proxy (e.g. http://127.0.0.1:7890); empty reads HTTPS_PROXY/HTTP_PROXY",
+        "label": "网络代理",
+        "label_en": "Network proxy"
       }
     }
   }

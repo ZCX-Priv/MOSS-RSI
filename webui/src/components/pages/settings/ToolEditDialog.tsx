@@ -18,6 +18,13 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Separator } from '@/components/ui/separator';
 import { TOOL_ICON_MAP } from '../../../lib/tool-icons';
@@ -42,6 +49,15 @@ function buildInitialForm(tool: ToolItem): Record<string, unknown> {
     form[f.key] = tool.configValues?.[f.key] ?? f.default;
   }
   return form;
+}
+
+/** 无后端标签时的兜底展示：驼峰/下划线拆分 */
+function humanizeFieldKey(key: string): string {
+  return key
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 export function ToolEditDialog({ tool, open, onOpenChange, onSave }: ToolEditDialogProps) {
@@ -95,6 +111,13 @@ export function ToolEditDialog({ tool, open, onOpenChange, onSave }: ToolEditDia
         config[f.key] = v;
       } else if (f.type === 'boolean') {
         config[f.key] = Boolean(form[f.key]);
+      } else if (f.type === 'enum') {
+        const raw = String(form[f.key] ?? '');
+        if (!raw) {
+          toast.error(t('settings.tools.invalidEnum', { field: f.label || f.key }));
+          return null;
+        }
+        config[f.key] = raw;
       } else {
         config[f.key] = String(form[f.key] ?? '');
       }
@@ -167,54 +190,89 @@ export function ToolEditDialog({ tool, open, onOpenChange, onSave }: ToolEditDia
                 {t('settings.tools.paramsSection')}
               </div>
               <div className="flex flex-col divide-y divide-border">
-                {paramFields.map((f) => (
-                  <div key={f.key} className="flex items-center justify-between gap-4 py-2.5">
-                    <div className="flex min-w-0 flex-col gap-0.5">
-                      <Label
-                        htmlFor={`tool-field-${f.key}`}
-                        className="text-sm font-normal text-foreground"
-                      >
-                        {f.key}
-                      </Label>
-                      <span className="text-xs text-muted-foreground">
-                        {t('settings.tools.defaultValue', {
-                          value: String(f.default),
-                        })}
-                        {f.type === 'integer' && f.min !== undefined && f.max !== undefined
-                          ? ` · ${t('settings.tools.rangeHint', { min: f.min, max: f.max })}`
-                          : ''}
-                      </span>
+                {paramFields.map((f) => {
+                  const value = form[f.key];
+                  const label = f.label?.trim() || humanizeFieldKey(f.key);
+                  return (
+                    <div key={f.key} className="flex items-center justify-between gap-4 py-2.5">
+                      <div className="flex min-w-0 flex-col gap-0.5">
+                        <Label
+                          htmlFor={`tool-field-${f.key}`}
+                          className="text-sm font-normal text-foreground"
+                        >
+                          {label}
+                          {f.unit ? (
+                            <span className="ml-1 text-xs text-muted-foreground">({f.unit})</span>
+                          ) : null}
+                        </Label>
+                        {f.description ? (
+                          <span className="text-xs leading-relaxed text-muted-foreground">
+                            {f.description}
+                          </span>
+                        ) : null}
+                        <span className="text-xs text-muted-foreground">
+                          {t('settings.tools.defaultValue', {
+                            value: String(f.default),
+                          })}
+                          {f.type === 'integer' && f.min !== undefined && f.max !== undefined
+                            ? ` · ${t('settings.tools.rangeHint', { min: f.min, max: f.max })}`
+                            : ''}
+                        </span>
+                      </div>
+                      <div className="shrink-0">
+                        {f.type === 'boolean' ? (
+                          <Switch
+                            id={`tool-field-${f.key}`}
+                            checked={Boolean(value)}
+                            onCheckedChange={(v) => setField(f.key, v)}
+                          />
+                        ) : f.type === 'enum' ? (
+                          <Select
+                            value={String(value ?? '')}
+                            onValueChange={(v) => setField(f.key, v)}
+                          >
+                            <SelectTrigger
+                              id={`tool-field-${f.key}`}
+                              className="h-8 w-40 text-left"
+                            >
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {(f.options ?? []).map((option) => (
+                                <SelectItem key={option.value} value={option.value}>
+                                  {option.label}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        ) : f.type === 'integer' ? (
+                          <Input
+                            id={`tool-field-${f.key}`}
+                            type="number"
+                            className="h-8 w-28 text-right"
+                            value={String(value ?? '')}
+                            min={f.min}
+                            max={f.max}
+                            step={f.step}
+                            onChange={(e) => setField(f.key, e.target.value)}
+                          />
+                        ) : (
+                          <Input
+                            id={`tool-field-${f.key}`}
+                            type="text"
+                            className="h-8 w-40"
+                            value={String(value ?? '')}
+                            onChange={(e) => setField(f.key, e.target.value)}
+                          />
+                        )}
+                      </div>
                     </div>
-                    <div className="shrink-0">
-                      {f.type === 'boolean' ? (
-                        <Switch
-                          id={`tool-field-${f.key}`}
-                          checked={Boolean(form[f.key])}
-                          onCheckedChange={(v) => setField(f.key, v)}
-                        />
-                      ) : f.type === 'integer' ? (
-                        <Input
-                          id={`tool-field-${f.key}`}
-                          type="number"
-                          className="h-8 w-28 text-right"
-                          value={String(form[f.key] ?? '')}
-                          min={f.min}
-                          max={f.max}
-                          onChange={(e) => setField(f.key, e.target.value)}
-                        />
-                      ) : (
-                        <Input
-                          id={`tool-field-${f.key}`}
-                          type="text"
-                          className="h-8 w-40"
-                          value={String(form[f.key] ?? '')}
-                          onChange={(e) => setField(f.key, e.target.value)}
-                        />
-                      )}
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
+              <p className="pt-2 text-xs text-muted-foreground">
+                {t('settings.tools.paramsHint')}
+              </p>
             </>
           )}
         </DialogBody>

@@ -58,12 +58,39 @@
   "config": {
     "defaults": {
       "enabled": true,
-      "requireConfirmation": true
+      "requireConfirmation": true,
+      "defaultTimeoutMs": 0,
+      "maxOutputChars": 32768
     },
     "schema": {
       "requireConfirmation": {
         "type": "boolean",
-        "description": "执行程序前是否要求用户确认（与 terminal 同级风险）"
+        "label": "执行前确认",
+        "label_en": "Require confirmation",
+        "description": "执行程序前是否要求用户确认（与 terminal 同级风险）",
+        "description_en": "Ask for user confirmation before running a program (same risk tier as terminal)"
+      },
+      "defaultTimeoutMs": {
+        "type": "integer",
+        "min": 0,
+        "max": 600000,
+        "label": "默认执行超时",
+        "label_en": "Default execution timeout",
+        "description": "未传 timeoutMs 时使用的超时；0 表示继承 PTC 全局超时",
+        "description_en": "Timeout used when timeoutMs is omitted; 0 inherits the global PTC timeout",
+        "unit": "毫秒",
+        "unit_en": "ms"
+      },
+      "maxOutputChars": {
+        "type": "integer",
+        "min": 1000,
+        "max": 200000,
+        "label": "输出字符上限",
+        "label_en": "Output character limit",
+        "description": "运行日志超过该长度时只保留末尾部分（返回值预览不受影响）",
+        "description_en": "Keep only the tail of runtime logs longer than this (value preview is unaffected)",
+        "unit": "字符",
+        "unit_en": "chars"
       }
     }
   }

@@ -1,0 +1,13 @@
+{
+  "mcps": [
+    {
+      "source": "market",
+      "marketSource": "mcpmarket",
+      "id": "685a2f3c7aaa700924977a5e",
+      "name": "markitdown",
+      "title": "MarkItDown 文档转换",
+      "description": "把 PDF、Office 等文件转换为 Markdown。",
+      "prefer": "remote"
+    }
+  ]
+}

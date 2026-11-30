@@ -108,6 +108,112 @@ export function createBrowserChromeForTestingHandler(services: ServiceRegistry):
   };
 }
 
+/** POST /api/browser/control - {action:'enable'|'disable'} 浏览器控制总开关 */
+export function createBrowserControlHandler(services: ServiceRegistry): RouteHandler {
+  return async (req: HttpRequest): Promise<HttpResponse> => {
+    const service = resolveBrowser(services);
+    if (!service) return { status: 503, body: { error: 'browser service unavailable' } };
+    const body = req.body;
+    const action =
+      body && typeof body === 'object' && typeof (body as { action?: unknown }).action === 'string'
+        ? (body as { action: string }).action
+        : '';
+    if (action !== 'enable' && action !== 'disable') {
+      return { status: 400, body: { error: 'action must be enable or disable' } };
+    }
+    try {
+      const status = await service.setControlEnabled(action === 'enable');
+      return { status: 200, body: status };
+    } catch (err) {
+      return {
+        status: 502,
+        body: { error: err instanceof Error ? err.message : String(err) },
+      };
+    }
+  };
+}
+
+/** POST /api/browser/mode - {mode:'auto'|'builtin'|'extension'|'cdp'} 切换模式并执行严格隔离 */
+export function createBrowserModeHandler(services: ServiceRegistry): RouteHandler {
+  return async (req: HttpRequest): Promise<HttpResponse> => {
+    const service = resolveBrowser(services);
+    if (!service) return { status: 503, body: { error: 'browser service unavailable' } };
+    const body = req.body;
+    const mode =
+      body && typeof body === 'object' && typeof (body as { mode?: unknown }).mode === 'string'
+        ? (body as { mode: string }).mode
+        : '';
+    if (mode !== 'auto' && mode !== 'builtin' && mode !== 'extension' && mode !== 'cdp') {
+      return { status: 400, body: { error: 'mode must be auto, builtin, extension or cdp' } };
+    }
+    try {
+      const status = await service.setModePreference(mode);
+      return { status: 200, body: status };
+    } catch (err) {
+      return {
+        status: 502,
+        body: { error: err instanceof Error ? err.message : String(err) },
+      };
+    }
+  };
+}
+
+/** POST /api/browser/extension/install - {method:'auto'|'registry'|'ui'} 安装扩展 */
+export function createBrowserExtensionInstallHandler(services: ServiceRegistry): RouteHandler {
+  return async (req: HttpRequest): Promise<HttpResponse> => {
+    const service = resolveBrowser(services);
+    if (!service) return { status: 503, body: { error: 'browser service unavailable' } };
+    const body = req.body;
+    const methodRaw =
+      body && typeof body === 'object' && typeof (body as { method?: unknown }).method === 'string'
+        ? (body as { method: string }).method
+        : '';
+    if (methodRaw && methodRaw !== 'auto' && methodRaw !== 'registry' && methodRaw !== 'ui') {
+      return { status: 400, body: { error: 'method must be auto, registry or ui' } };
+    }
+    try {
+      const installer = await service.installExtension(
+        methodRaw ? (methodRaw as 'auto' | 'registry' | 'ui') : undefined,
+      );
+      const status = { ...service.getStatus(), installer };
+      if (installer.method === 'registry' && !status.registry.applied && status.registry.error) {
+        return { status: 502, body: status };
+      }
+      return { status: 200, body: status };
+    } catch (err) {
+      return {
+        status: 502,
+        body: { error: err instanceof Error ? err.message : String(err) },
+      };
+    }
+  };
+}
+
+/** POST /api/browser/extension/uninstall - {method:'registry'} 移除注册表策略 */
+export function createBrowserExtensionUninstallHandler(services: ServiceRegistry): RouteHandler {
+  return async (req: HttpRequest): Promise<HttpResponse> => {
+    const service = resolveBrowser(services);
+    if (!service) return { status: 503, body: { error: 'browser service unavailable' } };
+    const body = req.body;
+    const method =
+      body && typeof body === 'object' && typeof (body as { method?: unknown }).method === 'string'
+        ? (body as { method: string }).method
+        : 'registry';
+    if (method !== 'registry') {
+      return { status: 400, body: { error: 'method must be registry' } };
+    }
+    try {
+      const registry = await service.uninstallExtensionRegistry();
+      return { status: 200, body: { ...service.getStatus(), registry } };
+    } catch (err) {
+      return {
+        status: 502,
+        body: { error: err instanceof Error ? err.message : String(err) },
+      };
+    }
+  };
+}
+
 /** POST /api/browser/install - 手动重跑扩展自动安装 */
 export function createBrowserInstallHandler(services: ServiceRegistry): RouteHandler {
   return async (req: HttpRequest): Promise<HttpResponse> => {

@@ -1,0 +1,13 @@
+{
+  "mcps": [
+    {
+      "source": "market",
+      "marketSource": "mcpmarket",
+      "id": "69bad1baa7a03239c8de8637",
+      "name": "baidu-scholar",
+      "title": "百度学术",
+      "description": "检索学术论文与研究成果。",
+      "prefer": "remote"
+    }
+  ]
+}

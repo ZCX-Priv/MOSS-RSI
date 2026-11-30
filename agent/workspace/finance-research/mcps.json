@@ -1,0 +1,16 @@
+{
+  "mcps": [
+    {
+      "source": "market",
+      "marketSource": "mcpmarket",
+      "id": "69763c8e2d20cd6fa2ee7ff3",
+      "name": "alphavantage",
+      "title": "股票金融数据 Alpha Vantage",
+      "description": "提供股票、外汇与加密资产行情数据。",
+      "prefer": "remote",
+      "requiredEnv": [
+        "API_KEY"
+      ]
+    }
+  ]
+}

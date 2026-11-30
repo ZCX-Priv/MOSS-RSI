@@ -559,6 +559,8 @@ export const ServiceNames = {
   CONFIG_SERVICE: 'kernel.config',
   /** Skill 注册表（由 tools 模块注册） */
   SKILL_REGISTRY: 'skill.registry',
+  /** 工作台注册表（由 tools 模块注册：~/.moss/agent/workspace/<id>/） */
+  WORKSPACE_REGISTRY: 'workspace.registry',
   /** Command 注册表（由 tools 模块注册：~/.moss/commands/*.md 自定义斜杠命令） */
   COMMAND_REGISTRY: 'command.registry',
   /** Agent 注册表（由 subagent 模块注册：默认 Agent + 内置模板 + 自定义 Agent） */

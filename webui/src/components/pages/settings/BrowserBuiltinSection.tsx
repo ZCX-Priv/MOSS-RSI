@@ -44,6 +44,11 @@ export function BrowserBuiltinSection() {
   const cft = status?.cft;
   const builtinTabs = status?.tabs.filter((tab) => tab.instanceKind === 'builtin') ?? [];
   const builtinRunning = builtin?.running === true;
+  // 严格隔离：锁定为扩展/CDP 时不允许启动或下载内置浏览器
+  const modeLocked =
+    status?.modePreference !== undefined &&
+    status.modePreference !== 'auto' &&
+    status.modePreference !== 'builtin';
 
   const sourceLabel =
     builtin?.source === 'chrome-for-testing'
@@ -66,6 +71,14 @@ export function BrowserBuiltinSection() {
           {t('settings.browser.refresh')}
         </Button>
       </div>
+
+      {modeLocked && (
+        <div className="rounded-lg border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
+          {t('settings.browser.modeLockedHint', {
+            mode: t(`settings.browser.modeTabs.${status?.modePreference ?? 'auto'}`),
+          })}
+        </div>
+      )}
 
       {error && (
         <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
@@ -90,49 +103,98 @@ export function BrowserBuiltinSection() {
                 <span className="text-xs text-muted-foreground">
                   {builtinRunning
                     ? t('settings.browser.builtinRunning')
-                    : t('settings.browser.builtinStopped')}
+                    : builtin.executable
+                      ? t('settings.browser.builtinStopped')
+                      : t('settings.browser.builtinNotInstalled')}
                 </span>
               </div>
               <div className="flex flex-wrap gap-2">
-                <Button
-                  size="sm"
-                  disabled={builtinRunning || busy === 'builtin-launch'}
-                  onClick={() =>
-                    void run(
-                      'builtin-launch',
-                      () => api.controlBrowserBuiltin('launch'),
-                      'settings.browser.builtinLaunched',
-                    )
-                  }
-                >
-                  {busy === 'builtin-launch' ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Play className="h-4 w-4" />
-                  )}
-                  {t('settings.browser.launch')}
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={!builtinRunning || busy === 'builtin-close'}
-                  onClick={() =>
-                    void run(
-                      'builtin-close',
-                      () => api.controlBrowserBuiltin('close'),
-                      'settings.browser.builtinClosed',
-                    )
-                  }
-                >
-                  {busy === 'builtin-close' ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Square className="h-4 w-4" />
-                  )}
-                  {t('settings.browser.close')}
-                </Button>
+                {builtin.executable ? (
+                  <>
+                    <Button
+                      size="sm"
+                      disabled={
+                        builtinRunning || busy === 'builtin-launch' || !status.controlEnabled || modeLocked
+                      }
+                      onClick={() =>
+                        void run(
+                          'builtin-launch',
+                          () => api.controlBrowserBuiltin('launch'),
+                          'settings.browser.builtinLaunched',
+                        )
+                      }
+                    >
+                      {busy === 'builtin-launch' ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Play className="h-4 w-4" />
+                      )}
+                      {t('settings.browser.launch')}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={!builtinRunning || busy === 'builtin-close'}
+                      onClick={() =>
+                        void run(
+                          'builtin-close',
+                          () => api.controlBrowserBuiltin('close'),
+                          'settings.browser.builtinClosed',
+                        )
+                      }
+                    >
+                      {busy === 'builtin-close' ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Square className="h-4 w-4" />
+                      )}
+                      {t('settings.browser.close')}
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    size="sm"
+                    disabled={cft?.downloading === true || busy === 'cft-download' || modeLocked}
+                    onClick={() =>
+                      void run(
+                        'cft-download',
+                        () => api.downloadChromeForTesting(),
+                        'settings.browser.cftDownloadStarted',
+                      )
+                    }
+                  >
+                    {cft?.downloading || busy === 'cft-download' ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Download className="h-4 w-4" />
+                    )}
+                    {t('settings.browser.builtinInstall')}
+                  </Button>
+                )}
               </div>
             </Row>
+            {!builtin.executable && (
+              <Row>
+                <div className="flex w-full flex-col gap-1">
+                  <span className="text-xs text-muted-foreground">
+                    {t('settings.browser.builtinInstallDesc')}
+                  </span>
+                  {cft?.downloading && (
+                    <>
+                      <Progress value={cft.progress?.percent ?? 0} />
+                      <span className="text-xs text-muted-foreground">
+                        {t('settings.browser.cftDownloading', {
+                          percent: cft.progress?.percent ?? 0,
+                          received: formatBytes(cft.progress?.received ?? 0),
+                          total: formatBytes(cft.progress?.total ?? 0),
+                        })}
+                      </span>
+                    </>
+                  )}
+                  {cft?.error && <span className="break-all text-xs text-destructive">{cft.error}</span>}
+                </div>
+              </Row>
+            )}
             <Row last>
               <div className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
                 <span>

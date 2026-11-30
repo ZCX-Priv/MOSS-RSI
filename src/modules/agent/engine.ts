@@ -32,6 +32,7 @@ import type {
   TruncatePreview,
   TruncateResult,
   TruncateRestoreResult,
+  WorkspaceRegistryLike,
 } from '../contracts';
 import type { AgentBus } from '../agent-bus/types';
 import type { LLMRouter, ToolRegistry, MCPManager, FileHistoryService, FilesysService } from '../contracts';
@@ -143,6 +144,8 @@ interface ToolCallContext {
   model: string;
   /** 子代理的父会话 id（审查/确认事件的来源归属） */
   parentSessionId?: string;
+  /** 当前工作台 ID（Skill/MCP/文档库隔离；缺省=不限制） */
+  workspaceId?: string;
 }
 
 /** 确认元信息（预检阶段收集，本轮统一注册，前端合并分页） */
@@ -767,6 +770,16 @@ export class AgentEngineImpl implements AgentEngine {
     const agentProfile: AgentProfileLike | null = input.agentId
       ? agentRegistry?.get(input.agentId) ?? null
       : null;
+    // 工作台：未安装/无效按无工作台处理；unrestricted 工作台只追加提示词，不限制工具
+    const workspaceRegistry = this.services.tryResolve<WorkspaceRegistryLike>(
+      ServiceNames.WORKSPACE_REGISTRY,
+    );
+    const workspace = input.workspaceId
+      ? workspaceRegistry?.get(input.workspaceId) ?? null
+      : null;
+    const activeWorkspace = workspace?.installed ? workspace : null;
+    const restrictedWorkspace =
+      activeWorkspace && !activeWorkspace.unrestricted ? activeWorkspace : null;
     const model = input.model ?? agentProfile?.model ?? cfg.defaultModel;
 
 
@@ -1091,6 +1104,11 @@ export class AgentEngineImpl implements AgentEngine {
         error: err instanceof Error ? err.message : String(err),
       });
     }
+    // 工作台严格隔离：非 unrestricted 工作台只暴露清单内的 MCP 服务器
+    if (restrictedWorkspace) {
+      const allowedMcp = new Set(restrictedWorkspace.mcpNames);
+      mcpTools = mcpTools.filter((tool) => allowedMcp.has(tool.server));
+    }
     // PTC wire：开启 = 原生工具 + run_code 混合；关闭 = 排除 run_code。
     // Agent 模板 tools 白名单：非空时只暴露白名单工具（agent 永远并集，保证
     // 子代理能发现/联系同伴；delegate 的嵌套深度由工具运行时守卫拒绝）。
@@ -1151,6 +1169,14 @@ export class AgentEngineImpl implements AgentEngine {
         content: wrapper
           ? renderTemplate(wrapper, { NAME: agentProfile.name, PROMPT: raw }).trimEnd()
           : raw,
+      });
+    }
+    // 工作台专属提示词：叠加在 Agent 模板之后，限定当前工作台的工作方式与可用能力
+    if (activeWorkspace?.prompt?.trim()) {
+      promptExtras.push({
+        id: 'workspace',
+        title: `工作台：${activeWorkspace.name}`,
+        content: activeWorkspace.prompt.trim(),
       });
     }
     // 主代理：动态列出注册表中可派发的子代理（含用户自定义 Agent），
@@ -1644,6 +1670,7 @@ export class AgentEngineImpl implements AgentEngine {
             signal,
             permissionMode,
             model,
+            ...(restrictedWorkspace?.id ? { workspaceId: restrictedWorkspace.id } : {}),
             ...(input.bus?.parentSessionId ? { parentSessionId: input.bus.parentSessionId } : {}),
           });
           // 工具执行完毕后检查 abort：这里**不能** break，
@@ -2879,6 +2906,7 @@ export class AgentEngineImpl implements AgentEngine {
         sessionId,
         cwd,
         enabled: toolRegistry.isEnabled(healedName),
+        requireConfirmation: this.toolRequireConfirmation(healedName, tool?.annotations),
       });
       confirmMeta = {
         toolName: healedName,
@@ -3399,6 +3427,21 @@ export class AgentEngineImpl implements AgentEngine {
     }
   }
 
+  /** 读取工具级「执行前确认」：config 优先，annotations 兜底 */
+  private toolRequireConfirmation(
+    name: string,
+    annotations?: { requireConfirmation?: boolean },
+  ): boolean {
+    try {
+      const tools = this.config.getAppConfig().tools as Record<string, Record<string, unknown>>;
+      const raw = tools?.[name]?.requireConfirmation;
+      if (typeof raw === 'boolean') return raw;
+    } catch {
+      // config 不可用时回退 annotations
+    }
+    return annotations?.requireConfirmation === true;
+  }
+
   private async executeBuiltinTool(
     name: string,
     args: unknown,
@@ -3419,6 +3462,8 @@ export class AgentEngineImpl implements AgentEngine {
       codeDepth?: number;
       /** 子代理父会话 id（审查/确认来源归属） */
       parentSessionId?: string;
+      /** 当前工作台 ID（Skill/MCP/文档库隔离；缺省=不限制） */
+      workspaceId?: string;
     },
   ): Promise<ToolResult> {
     const toolRegistry = this.services.tryResolve<ToolRegistry>(ServiceNames.TOOL_REGISTRY);
@@ -3445,6 +3490,7 @@ export class AgentEngineImpl implements AgentEngine {
         sessionId: ctx.sessionId,
         cwd: ctx.cwd,
         enabled: toolRegistry.isEnabled(name),
+        requireConfirmation: this.toolRequireConfirmation(name, tool?.annotations),
       });
       if (decision.action === 'deny') {
         await this.eventBus.emit('tool:after', {
@@ -3515,6 +3561,7 @@ export class AgentEngineImpl implements AgentEngine {
       sessionId: ctx.sessionId,
       cwd: ctx.cwd,
       toolCallId: ctx.toolCallId,
+      ...(ctx.workspaceId ? { workspaceId: ctx.workspaceId } : {}),
       codeDepth: ctx.codeDepth ?? 0,
       emit: (event) => {
         // 通用 progress 只记日志：旧实现错误地转发成 tool-call-start，
@@ -3606,6 +3653,7 @@ export class AgentEngineImpl implements AgentEngine {
             permissionMode: this.sessionPermissionMode(ctx.sessionId, ctx.permissionMode),
             model: ctx.model ?? '',
             codeDepth: opts?.codeDepth ?? ctx.codeDepth ?? 0,
+            ...(ctx.workspaceId ? { workspaceId: ctx.workspaceId } : {}),
             ...(ctx.parentSessionId ? { parentSessionId: ctx.parentSessionId } : {}),
           },
           opts?.callId,
@@ -3661,6 +3709,8 @@ export class AgentEngineImpl implements AgentEngine {
       codeDepth?: number;
       /** 子代理父会话 id（审查/确认来源归属） */
       parentSessionId?: string;
+      /** 当前工作台 ID（工作台隔离；缺省=不限制） */
+      workspaceId?: string;
     },
     requestedCallId?: string,
   ): Promise<ToolResult> {
@@ -3724,6 +3774,7 @@ export class AgentEngineImpl implements AgentEngine {
       permissionMode: this.sessionPermissionMode(ctx.sessionId, ctx.permissionMode),
       model: ctx.model ?? '',
       codeDepth: ctx.codeDepth ?? 0,
+      ...(ctx.workspaceId ? { workspaceId: ctx.workspaceId } : {}),
       ...(ctx.parentSessionId ? { parentSessionId: ctx.parentSessionId } : {}),
     };
 
@@ -4133,6 +4184,8 @@ export class AgentEngineImpl implements AgentEngine {
       codeDepth?: number;
       /** 子代理父会话 id（审查/确认来源归属） */
       parentSessionId?: string;
+      /** 当前工作台 ID（工作台隔离；缺省=不限制） */
+      workspaceId?: string;
     },
   ): Promise<ToolResult> {
     const mcpManager = this.services.tryResolve<MCPManager>(ServiceNames.MCP_MANAGER);
@@ -4141,6 +4194,22 @@ export class AgentEngineImpl implements AgentEngine {
         content: [{ type: 'text', text: 'Error: MCP manager not available' }],
         isError: true,
       };
+    }
+
+    // 工作台严格隔离：直接调用也必须命中当前工作台清单（unrestricted 不限制）
+    if (ctx.workspaceId) {
+      const wsRegistry = this.services.tryResolve<WorkspaceRegistryLike>(
+        ServiceNames.WORKSPACE_REGISTRY,
+      );
+      const ws = wsRegistry?.get(ctx.workspaceId);
+      if (ws?.installed && !ws.unrestricted && !ws.mcpNames.includes(serverName)) {
+        return {
+          content: [
+            { type: 'text', text: `Error: MCP server "${serverName}" is not available in the current workspace` },
+          ],
+          isError: true,
+        };
+      }
     }
 
     // 1. server 启用检查（null=未定义，false=禁用）

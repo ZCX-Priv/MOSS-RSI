@@ -121,6 +121,9 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** mode 参数允许值（auto=跟随设置/自动探测；其余=本次任务指定） */
+const BROWSER_MODE_VALUES: ReadonlySet<string> = new Set(['auto', 'builtin', 'extension', 'cdp']);
+
 /** 解析截图/等待用的区域（CSS 像素） */
 function pickRegion(params: Record<string, unknown>): BrowserRect | undefined {
   const raw = params.region;
@@ -154,6 +157,17 @@ function formatStatus(status: BrowserStatus): string {
   const lines: string[] = [];
   lines.push(t('browserTool.statusTitle'));
   lines.push(t('browserTool.modeLine', { mode: formatMode(status.mode) }));
+  lines.push(
+    t('browserTool.controlLine', {
+      state: status.controlEnabled ? t('browserTool.controlOn') : t('browserTool.controlOff'),
+    }),
+  );
+  if (status.modePreference === 'auto') {
+    lines.push(t('browserTool.modePreferenceLine', { mode: formatMode(status.mode) }));
+    lines.push(t('browserTool.modeSelectHint'));
+  } else {
+    lines.push(t('browserTool.lockedModeLine', { mode: formatMode(status.modePreference) }));
+  }
 
   const cdp = status.cdp;
   if (cdp.connected) {
@@ -251,6 +265,16 @@ function formatStatus(status: BrowserStatus): string {
   if (status.currentTab) lines.push(t('browserTool.currentTab', { tab: status.currentTab }));
   lines.push('');
   lines.push(formatInstaller(status.installer));
+  lines.push(
+    t('browserTool.registryLine', {
+      state: status.registry.supported
+        ? status.registry.applied
+          ? t('browserTool.registryApplied')
+          : t('browserTool.registryNotApplied')
+        : t('browserTool.registryUnsupported'),
+      id: status.registry.extensionId ?? '-',
+    }),
+  );
   return lines.join('\n');
 }
 
@@ -291,10 +315,35 @@ export default {
 
     const service = ctx.services.tryResolve<BrowserService>(ServiceNames.BROWSER);
     if (!service) return errorResult(t('browserTool.serviceUnavailable'));
+    const status = service.getStatus();
+    // 控制总开关关闭时，除状态/安装引导外一律拒绝，避免模型误以为浏览器仍可用
+    if (action !== 'status' && action !== 'setup' && !status.controlEnabled) {
+      return errorResult(t('browserTool.controlDisabled'));
+    }
 
     const tab = pickString(params, 'tab');
     const browser = pickString(params, 'browser');
     const cdpEndpoint = pickString(params, 'cdp_endpoint');
+    // mode：自动模式下由模型按任务选择内置/扩展/CDP；固定模式下只允许与锁定值一致
+    const modeParam = pickString(params, 'mode');
+    if (modeParam && !BROWSER_MODE_VALUES.has(modeParam)) {
+      return errorResult(t('browserTool.invalidParams'));
+    }
+    if (
+      modeParam &&
+      modeParam !== 'auto' &&
+      status.modePreference !== 'auto' &&
+      modeParam !== status.modePreference
+    ) {
+      return errorResult(
+        t('browserTool.modeLocked', { mode: modeParam, locked: status.modePreference }),
+      );
+    }
+    // 非 CDP 模式禁止用 cdp_endpoint 绕过隔离
+    if (cdpEndpoint && status.modePreference !== 'auto' && status.modePreference !== 'cdp') {
+      return errorResult(t('browserTool.cdpModeLocked'));
+    }
+    const modeTarget = modeParam && modeParam !== 'auto' ? modeParam : undefined;
     const timeoutMs = pickNumber(params, 'timeout_ms');
     // 每个会话独立当前标签：无显式 tab 时只取本会话固定分组内的标签。
     const sessionId = ctx.sessionId;
@@ -349,11 +398,9 @@ export default {
 
         case 'setup': {
           const status = await service.ensureExtension();
-          void service.autoInstallExtensions(true).catch(() => undefined);
           const lines = [
             t('browserTool.setupTitle'),
             t('browserTool.setupPath', { dir: status.dir }),
-            t('browserTool.installerStarted'),
             formatInstaller(service.getInstallerStatus()),
             t('browserTool.setupSteps'),
           ];
@@ -364,7 +411,7 @@ export default {
           const groupName = pickString(params, 'group_name');
           const groupId = pickString(params, 'group_id');
           const info = await service.openTab({
-            target: cdpEndpoint ? 'cdp' : browser,
+            target: cdpEndpoint ? 'cdp' : modeTarget ?? browser,
             ...(cdpEndpoint ? { cdpEndpoint } : {}),
             ...(pickString(params, 'url') ? { url: pickString(params, 'url') } : {}),
             ...(timeoutMs !== undefined ? { timeoutMs } : {}),
@@ -391,7 +438,7 @@ export default {
 
         case 'tabs': {
           const all = pickBoolean(params, 'all') === true;
-          let tabs = await service.listTabs(all, cdpEndpoint ? 'cdp' : browser);
+          let tabs = await service.listTabs(all, cdpEndpoint ? 'cdp' : modeTarget ?? browser);
           // 非 all：只展示本会话固定分组内的标签，绝不展示其它会话/无归属标签
           if (!all) tabs = tabs.filter((item) => item.sessionId === sessionId);
           const fixed = service.getSessionGroup(sessionId);

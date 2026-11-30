@@ -1,0 +1,13 @@
+{
+  "mcps": [
+    {
+      "source": "market",
+      "marketSource": "mcpmarket",
+      "id": "681902af0b63a9cd4a5e885b",
+      "name": "markmap",
+      "title": "Markmap 思维导图",
+      "description": "把 Markdown 结构转换为思维导图。",
+      "prefer": "remote"
+    }
+  ]
+}

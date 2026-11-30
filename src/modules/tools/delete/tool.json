@@ -57,7 +57,11 @@
     },
     "schema": {
       "trackHistory": {
-        "type": "boolean"
+        "type": "boolean",
+        "label": "记录文件历史",
+        "label_en": "Track file history",
+        "description": "删除前是否写入文件历史，支持撤销",
+        "description_en": "Write file history before deletion so it can be undone"
       }
     }
   }

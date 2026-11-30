@@ -1,0 +1,11 @@
+{
+  "skills": [
+    {
+      "source": "market",
+      "canonicalName": "@laoxi/thesis-writing-companion",
+      "installName": "thesis-writing-companion",
+      "title": "论文写作全流程助手",
+      "description": "支持选题、文献梳理、写作与修改。"
+    }
+  ]
+}

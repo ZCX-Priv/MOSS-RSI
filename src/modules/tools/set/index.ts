@@ -75,6 +75,12 @@ function failResult(message: string): ToolResult {
   return { content: [{ type: 'text', text: `Error: ${message}` }], isError: true };
 }
 
+function listLimitOf(ctx: ToolContext): number {
+  const raw = ctx.toolConfig?.listLimit;
+  const n = typeof raw === 'number' && Number.isFinite(raw) ? Math.trunc(raw) : 50;
+  return Math.min(200, Math.max(1, n));
+}
+
 function parseKind(value: unknown): SetKind {
   if (value === 'rule' || value === 'hook' || value === 'command' || value === 'mode') {
     return value;
@@ -194,17 +200,18 @@ function listRules(p: SetParams, ctx: ToolContext): ToolResult {
   const engine = resolveRulesEngine(ctx);
   const scope = p.scope === 'project' || p.scope === 'global' ? (p.scope as RuleScope) : undefined;
   const nameFilter = typeof p.name === 'string' ? p.name.trim() : '';
-  const rules = allRules(engine, ctx.cwd, scope)
+  const allMatched = allRules(engine, ctx.cwd, scope)
     .filter((r) => !nameFilter || r.name === nameFilter)
     .sort((a, b) => a.name.localeCompare(b.name));
-  if (rules.length === 0) return textResult(t('tools.setListEmpty', { kind: 'rule' }));
-  const lines = rules.map((r) => {
+  if (allMatched.length === 0) return textResult(t('tools.setListEmpty', { kind: 'rule' }));
+  const limited = allMatched.slice(0, listLimitOf(ctx));
+  const lines = limited.map((r) => {
     const paths = r.paths.length > 0 ? `, paths=${r.paths.join(', ')}` : '';
     return `- [${r.scope}] ${r.name} (id=${r.id}, ${r.enabled ? 'enabled' : 'disabled'}${paths})`;
   });
   return textResult(
-    `${t('tools.setListHeader', { kind: 'rule', count: rules.length })}\n${lines.join('\n')}`,
-    { count: rules.length },
+    `${t('tools.setListHeader', { kind: 'rule', count: limited.length })}\n${lines.join('\n')}${allMatched.length > limited.length ? `\n…（共 ${allMatched.length} 条，已截断）` : ''}`,
+    { count: limited.length, total: allMatched.length },
   );
 }
 
@@ -319,16 +326,17 @@ function listHooks(p: SetParams, ctx: ToolContext): ToolResult {
   const engine = resolveHooksEngine(ctx);
   const scope = p.scope === 'project' || p.scope === 'global' ? (p.scope as HookScope) : undefined;
   const nameFilter = typeof p.name === 'string' ? p.name.trim() : '';
-  const hooks = allHooks(engine, ctx.cwd, scope)
+  const allMatched = allHooks(engine, ctx.cwd, scope)
     .filter((h) => !nameFilter || h.name === nameFilter)
     .sort((a, b) => a.name.localeCompare(b.name));
-  if (hooks.length === 0) return textResult(t('tools.setListEmpty', { kind: 'hook' }));
-  const lines = hooks.map((h) => {
+  if (allMatched.length === 0) return textResult(t('tools.setListEmpty', { kind: 'hook' }));
+  const limited = allMatched.slice(0, listLimitOf(ctx));
+  const lines = limited.map((h) => {
     return `- [${h.scope}] ${h.name} (id=${h.id}, event=${h.event}, type=${h.type}, ${h.enabled ? 'enabled' : 'disabled'})`;
   });
   return textResult(
-    `${t('tools.setListHeader', { kind: 'hook', count: hooks.length })}\n${lines.join('\n')}`,
-    { count: hooks.length },
+    `${t('tools.setListHeader', { kind: 'hook', count: limited.length })}\n${lines.join('\n')}${allMatched.length > limited.length ? `\n…（共 ${allMatched.length} 条，已截断）` : ''}`,
+    { count: limited.length, total: allMatched.length },
   );
 }
 
@@ -409,18 +417,19 @@ function deleteHook(p: SetParams, ctx: ToolContext): ToolResult {
 function listCommands(p: SetParams, ctx: ToolContext): ToolResult {
   const registry = resolveCommandRegistry(ctx);
   const nameFilter = typeof p.name === 'string' ? p.name.trim() : '';
-  const commands = registry
+  const allMatched = registry
     .list()
     .filter((c) => !nameFilter || c.name === nameFilter)
     .sort((a, b) => a.name.localeCompare(b.name));
-  if (commands.length === 0) return textResult(t('tools.setListEmpty', { kind: 'command' }));
-  const lines = commands.map((c) => {
+  if (allMatched.length === 0) return textResult(t('tools.setListEmpty', { kind: 'command' }));
+  const limited = allMatched.slice(0, listLimitOf(ctx));
+  const lines = limited.map((c) => {
     const flags = registry.isEnabled(c.name) ? 'enabled' : 'disabled';
     return `- ${c.name} [${flags}]: ${c.description || '-'}`;
   });
   return textResult(
-    `${t('tools.setListHeader', { kind: 'command', count: commands.length })}\n${lines.join('\n')}`,
-    { count: commands.length },
+    `${t('tools.setListHeader', { kind: 'command', count: limited.length })}\n${lines.join('\n')}${allMatched.length > limited.length ? `\n…（共 ${allMatched.length} 条，已截断）` : ''}`,
+    { count: limited.length, total: allMatched.length },
   );
 }
 

@@ -1,0 +1,7 @@
+{
+  "name": "HR 工作台",
+  "description": "面向招聘、人事与员工关系，支持 JD、面试评估与制度文档编写。",
+  "iconEmoji": "🧑‍💼",
+  "version": "1.0.0",
+  "order": 13
+}

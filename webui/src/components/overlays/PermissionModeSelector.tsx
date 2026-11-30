@@ -10,24 +10,21 @@ import {
   Hand,
   Shield,
   ShieldAlert,
-  ChevronDown,
   CheckCircle2,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
 import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu';
+import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import { useStore } from '../../store';
 import { wsClient } from '../../api/ws';
 import type { PermissionMode } from '../../types/api';
 import { ConfirmDialog } from './ConfirmDialog';
+import { ComposerToolbarSelect } from '../shared/ComposerToolbarSelect';
 
 /** 权限模式配置 */
 interface ModeConfig {
@@ -104,72 +101,44 @@ export function PermissionModeSelector({ fullLabel = false }: { fullLabel?: bool
 
   return (
     <>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Badge
-            variant="secondary"
-            className="min-w-0 shrink gap-1 h-7 rounded-[min(var(--radius-md),12px)] border border-border bg-transparent px-3 py-1 font-normal cursor-pointer [&>svg]:size-3.5"
-            title={t('permissionMode.title')}
-          >
-            <CurrentIcon className={cn('size-3 shrink-0', currentConfig.iconClass)} />
-            <span className={cn('min-w-0 flex-1 truncate whitespace-nowrap', !fullLabel && 'hidden sm:inline', currentConfig.iconClass)}>
-              {t(currentConfig.labelKey)}
-            </span>
-            <ChevronDown className="size-3 shrink-0 opacity-70" />
-          </Badge>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          side="top"
-          align="start"
-          sideOffset={6}
-          collisionPadding={8}
-          className="min-w-[18rem] p-1"
-        >
-          <DropdownMenuLabel className="px-2 py-1.5 text-xs font-medium text-muted-foreground">
-            {t('permissionMode.title')}
-          </DropdownMenuLabel>
-          <DropdownMenuSeparator />
-          {MODE_CONFIG.map((mode) => {
-            const isSelected = permissionMode === mode.id;
-            const Icon = mode.icon;
-            return (
-              <DropdownMenuItem
-                key={mode.id}
-                onSelect={() => handleSelectMode(mode.id)}
-                className={cn(
-                  'gap-2.5 px-2 py-1.5 focus:text-inherit',
-                )}
-              >
-                <Icon
-                  className={cn('size-4 shrink-0', mode.iconClass)}
-                />
-                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="text-sm leading-tight">
-                    {t(mode.labelKey)}
-                  </span>
-                  <span className="text-[11px] leading-tight text-muted-foreground">
-                    {t(mode.descKey)}
-                  </span>
-                </div>
-                {mode.badgeKey && (
-                  <Badge
-                    variant="secondary"
-                    className={cn(
-                      'shrink-0 border font-normal',
-                      mode.badgeClass,
-                    )}
-                  >
-                    {t(mode.badgeKey)}
-                  </Badge>
-                )}
-                {isSelected && (
-                  <CheckCircle2 className="ml-auto size-4 shrink-0 fill-primary text-primary-foreground" />
-                )}
-              </DropdownMenuItem>
-            );
-          })}
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <ComposerToolbarSelect
+        icon={<CurrentIcon className={cn('size-3 shrink-0', currentConfig.iconClass)} />}
+        label={t(currentConfig.labelKey)}
+        title={t('permissionMode.title')}
+        fullLabel={fullLabel}
+      >
+        <DropdownMenuLabel className="px-2 py-1.5 text-xs font-medium text-muted-foreground">
+          {t('permissionMode.title')}
+        </DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        {MODE_CONFIG.map((mode) => {
+          const isSelected = permissionMode === mode.id;
+          const Icon = mode.icon;
+          return (
+            <DropdownMenuItem
+              key={mode.id}
+              onSelect={() => handleSelectMode(mode.id)}
+              className={cn('gap-2.5 px-2 py-1.5 focus:text-inherit')}
+            >
+              <Icon className={cn('size-4 shrink-0', mode.iconClass)} />
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="text-sm leading-tight">{t(mode.labelKey)}</span>
+                <span className="text-[11px] leading-tight text-muted-foreground">
+                  {t(mode.descKey)}
+                </span>
+              </div>
+              {mode.badgeKey && (
+                <Badge variant="secondary" className={cn('shrink-0 border font-normal', mode.badgeClass)}>
+                  {t(mode.badgeKey)}
+                </Badge>
+              )}
+              {isSelected && (
+                <CheckCircle2 className="ml-auto size-4 shrink-0 fill-primary text-primary-foreground" />
+              )}
+            </DropdownMenuItem>
+          );
+        })}
+      </ComposerToolbarSelect>
 
       {/* 完全访问警告：统一确认弹窗样式，必须勾选风险确认后才能启用 */}
       <ConfirmDialog

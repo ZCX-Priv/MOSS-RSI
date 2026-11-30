@@ -24,12 +24,19 @@ const UPDATABLE_FIELDS = [
   'paused',
 ] as const;
 
+function readLimit(value: unknown, fallback: number, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(value)));
+}
+
 export default {
   async execute(params: unknown, ctx: ToolContext): Promise<ToolResult> {
     const svc = ctx.services.tryResolve<AutomationService>('automation.service');
     if (!svc) {
       return errorResult(t('tools.automationServiceUnavailable'));
     }
+    const listLimit = readLimit(ctx.toolConfig?.listLimit, 50, 1, 200);
+    const historyLimit = readLimit(ctx.toolConfig?.historyLimit, 20, 1, 200);
 
     const p = params as {
       action: 'create' | 'update' | 'delete' | 'list' | 'get' | 'trigger' | 'pause' | 'resume' | 'history';
@@ -123,12 +130,14 @@ export default {
 
       case 'list': {
         const items = svc.list();
-        const text = items.length === 0
+        const shown = items.slice(0, listLimit);
+        const truncated = items.length > shown.length;
+        const text = shown.length === 0
           ? t('tools.automationEmpty')
-          : `${t('tools.automationListHeader', { count: items.length })}:\n${JSON.stringify(items, null, 2)}`;
+          : `${t('tools.automationListHeader', { count: shown.length })}:\n${JSON.stringify(shown, null, 2)}${truncated ? `\n(${t('tools.automationListTruncated', { total: items.length, limit: listLimit })})` : ''}`;
         return {
           content: [{ type: 'text', text }],
-          metadata: { action: 'list', count: items.length },
+          metadata: { action: 'list', count: shown.length, total: items.length },
         };
       }
 
@@ -140,7 +149,7 @@ export default {
         if (!item) {
           return errorResult(t('tools.automationNotFound', { id: p.id }));
         }
-        const history = svc.getHistory(p.id);
+        const history = svc.getHistory(p.id).slice(-historyLimit);
         return {
           content: [{ type: 'text', text: `${t('tools.automationGetHeader')}:\n${JSON.stringify({ ...item, history }, null, 2)}` }],
           metadata: { action: 'get', id: p.id, historyCount: history.length },
@@ -198,7 +207,7 @@ export default {
         if (!item) {
           return errorResult(t('tools.automationNotFound', { id: p.id }));
         }
-        const history = svc.getHistory(p.id);
+        const history = svc.getHistory(p.id).slice(-historyLimit);
         return {
           content: [{ type: 'text', text: `${t('tools.automationHistoryHeader', { count: history.length })}:\n${JSON.stringify(history, null, 2)}` }],
           metadata: { action: 'history', id: p.id, count: history.length },

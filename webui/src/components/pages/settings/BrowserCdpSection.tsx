@@ -48,6 +48,11 @@ export function BrowserCdpSection() {
 
   const cdp = status?.cdp;
   const cdpTabs = status?.tabs.filter((tab) => tab.instanceKind === 'cdp') ?? [];
+  // 严格隔离：锁定为内置/扩展时不允许连接外部 CDP
+  const modeLocked =
+    status?.modePreference !== undefined &&
+    status.modePreference !== 'auto' &&
+    status.modePreference !== 'cdp';
 
   return (
     <div className="flex min-w-0 flex-col gap-6 p-6">
@@ -61,6 +66,14 @@ export function BrowserCdpSection() {
           {t('settings.browser.refresh')}
         </Button>
       </div>
+
+      {modeLocked && (
+        <div className="rounded-lg border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
+          {t('settings.browser.modeLockedHint', {
+            mode: t(`settings.browser.modeTabs.${status?.modePreference ?? 'auto'}`),
+          })}
+        </div>
+      )}
 
       {error && (
         <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
@@ -91,7 +104,7 @@ export function BrowserCdpSection() {
               <div className="flex flex-wrap gap-2">
                 <Button
                   size="sm"
-                  disabled={busy === 'cdp-connect'}
+                  disabled={busy === 'cdp-connect' || !status.controlEnabled || modeLocked}
                   onClick={() => void connect()}
                 >
                   {busy === 'cdp-connect' ? (

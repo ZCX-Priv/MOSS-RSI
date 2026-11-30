@@ -21,6 +21,7 @@ import type { ConfigService, Environment } from '../../../core/types';
 import { ServiceNames } from '../../../core/types';
 import type { ToolContext, ToolResult } from '../types';
 import type { SkillRegistry } from '../shared/skill-registry';
+import { allowedSkillNames } from '../shared/workspace-access';
 import { installMarketSkill, queryMarketSkills, SkillMarketError } from '../shared/skill-market';
 
 type SkillAction = 'list' | 'use' | 'create' | 'update' | 'delete' | 'search' | 'install';
@@ -59,6 +60,11 @@ function textResult(text: string, metadata?: Record<string, unknown>): ToolResul
 
 function errorText(text: string): ToolResult {
   return { content: [{ type: 'text', text }], isError: true };
+}
+
+function readLimit(value: unknown, fallback: number, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(value)));
 }
 
 function toStringArray(value: unknown): string[] | undefined {
@@ -118,25 +124,34 @@ function runList(ctx: ToolContext): ToolResult {
     return errorText(`Error: ${t('tools.listSkillRegistryUnavailable')}`);
   }
 
-  const skills = reg.list().filter(s => reg.isEnabled(s.name));
-  if (skills.length === 0) {
+  const allowed = allowedSkillNames(ctx);
+  const allSkills = reg
+    .list()
+    .filter(s => reg.isEnabled(s.name))
+    .filter(s => !allowed || allowed.has(s.name));
+  if (allSkills.length === 0) {
     return {
       content: [{ type: 'text', text: t('tools.listSkillNoSkills') }],
       metadata: { count: 0 },
     };
   }
 
+  const limit = readLimit(ctx.toolConfig?.listLimit, 50, 1, 200);
+  const skills = allSkills.slice(0, limit);
   const lines = skills.map(
     s => `- ${s.name}: ${s.description || t('tools.listSkillNoDescription')}`,
   );
+  const truncated = allSkills.length > skills.length
+    ? `\n…（共 ${allSkills.length} 个，已截断）`
+    : '';
   return {
     content: [
       {
         type: 'text',
-        text: `${t('tools.listSkillHeader', { count: skills.length })}\n${lines.join('\n')}\n\n${t('tools.listSkillUseHint')}`,
+        text: `${t('tools.listSkillHeader', { count: skills.length })}\n${lines.join('\n')}${truncated}\n\n${t('tools.listSkillUseHint')}`,
       },
     ],
-    metadata: { count: skills.length },
+    metadata: { count: skills.length, total: allSkills.length },
   };
 }
 
@@ -153,8 +168,19 @@ function runUse(p: SkillParams, ctx: ToolContext): ToolResult {
 
   const skill = reg.get(p.skill);
   if (!skill) {
-    const available = reg.list().filter(s => reg.isEnabled(s.name)).map(s => s.name).join(', ');
+    const allowed = allowedSkillNames(ctx);
+    const available = reg
+      .list()
+      .filter(s => reg.isEnabled(s.name))
+      .filter(s => !allowed || allowed.has(s.name))
+      .map(s => s.name)
+      .join(', ');
     return errorText(`Error: ${t('tools.useSkillNotFound', { skill: p.skill, available: available || t('tools.useSkillNoneAvailable') })}`);
+  }
+
+  const allowed = allowedSkillNames(ctx);
+  if (allowed && !allowed.has(p.skill)) {
+    return errorText(`Error: ${t('tools.skillNotInWorkspace', { skill: p.skill })}`);
   }
 
   // 启停校验（config.skills[name].enabled）
@@ -167,8 +193,11 @@ function runUse(p: SkillParams, ctx: ToolContext): ToolResult {
     // 渐进式披露第三级入口：目录式 skill 附带附属文件清单（LLM 用 read 工具按需读取）
     if (skill.files && skill.files.length > 0) {
       const base = skill.dir ?? '';
-      const fileList = skill.files.map(f => `- ${base ? `${base}/` : ''}${f}`).join('\n');
-      promptText += `\n\n---\n${t('tools.useSkillFilesHeader')}\n${fileList}`;
+      const maxFiles = readLimit(ctx.toolConfig?.maxListedFiles, 50, 1, 200);
+      const shownFiles = skill.files.slice(0, maxFiles);
+      const fileList = shownFiles.map(f => `- ${base ? `${base}/` : ''}${f}`).join('\n');
+      const more = skill.files.length > shownFiles.length ? `\n…（共 ${skill.files.length} 个文件，已截断）` : '';
+      promptText += `\n\n---\n${t('tools.useSkillFilesHeader')}\n${fileList}${more}`;
     }
     if (skill.allowedTools && skill.allowedTools.length > 0) {
       promptText += `\n\n${t('tools.useSkillAllowedTools', { tools: skill.allowedTools.join(', ') })}`;
@@ -287,11 +316,14 @@ function deleteSkill(p: SkillParams, ctx: ToolContext, env: Environment): ToolRe
 // search / install（SkillHub 市场）
 // ============================================================================
 
-async function searchMarket(p: SkillParams): Promise<ToolResult> {
+async function searchMarket(p: SkillParams, ctx: ToolContext): Promise<ToolResult> {
   const keyword = typeof p.keyword === 'string' ? p.keyword.trim() : '';
   if (!keyword) throw new SkillError(t('tools.skillMarketKeywordRequired'));
   try {
-    const { skills } = await queryMarketSkills({ keyword, pageSize: 12 });
+    const { skills } = await queryMarketSkills({
+      keyword,
+      pageSize: readLimit(ctx.toolConfig?.searchPageSize, 12, 1, 30),
+    });
     if (skills.length === 0) return textResult(t('tools.skillMarketNoResults'));
     const lines = skills.map((s) => {
       const canonical = s.canonicalName || s.slug;
@@ -365,7 +397,7 @@ async function dispatch(
     case 'delete':
       return deleteSkill(p, ctx, env);
     case 'search':
-      return searchMarket(p);
+      return searchMarket(p, ctx);
     case 'install':
       return installFromMarket(p, ctx, env);
   }

@@ -33,10 +33,37 @@ export interface ComputerHealth {
   checkedAt: number;
 }
 
+/** 安装阶段 */
+export type ComputerInstallPhase =
+  | 'idle'
+  | 'preparing'
+  | 'downloading'
+  | 'verifying'
+  | 'extracting'
+  | 'configuring'
+  | 'connecting'
+  | 'done'
+  | 'error';
+
+/** 驱动安装进度（真实字节 + 阶段） */
+export interface ComputerInstallStatus {
+  running: boolean;
+  phase: ComputerInstallPhase;
+  percent: number;
+  received: number;
+  total: number;
+  message: string | null;
+  error: string | null;
+}
+
 /** 对外状态快照（面板 / 工具错误提示共用） */
 export interface ComputerStatus {
   /** 是否找到 cua-driver 可执行文件 */
   installed: boolean;
+  /** 电脑控制总开关 */
+  controlEnabled: boolean;
+  /** 驱动安装进度 */
+  install: ComputerInstallStatus;
   /** 解析到的驱动绝对路径 */
   driverPath: string | null;
   /** 驱动版本（读取失败为 null） */
@@ -244,6 +271,10 @@ export interface ComputerService {
 
   /** Windows：通过官方 install.ps1 安装（-NoAutoStart -NoPathUpdate）；其他平台返回不支持 */
   install(): Promise<{ ok: boolean; output: string }>;
+  /** 启动后台安装（立即返回当前状态，进度通过 getStatus().install 轮询） */
+  startInstall(): Promise<ComputerStatus>;
+  /** 启用/禁用电脑控制（关闭会断开 MCP 连接） */
+  setControlEnabled(enabled: boolean): Promise<ComputerStatus>;
 
   isPaused(): boolean;
   setPaused(paused: boolean): void;

@@ -22,6 +22,7 @@ import type {
   ComputerFocusResult,
   ComputerHealth,
   ComputerHealthCheck,
+  ComputerInstallStatus,
   ComputerOverlayWindow,
   ComputerPreviewTarget,
   ComputerProcessWindow,
@@ -55,6 +56,7 @@ import {
   resolveCuaDriverPath,
   type ComputerDirs,
 } from './paths';
+import { startInstallerProxy, type InstallerProxy } from './install-proxy';
 
 const CONNECT_TIMEOUT_MS = 15_000;
 const VERSION_TIMEOUT_MS = 5_000;
@@ -340,6 +342,20 @@ export class ComputerServiceImpl implements ComputerService {
   private paused = false;
   private activities: ComputerActivity[] = [];
   private disposed = false;
+  /** 电脑控制总开关 */
+  private controlEnabled = true;
+  /** 安装进度 */
+  private installStatus: ComputerInstallStatus = {
+    running: false,
+    phase: 'idle',
+    percent: 0,
+    received: 0,
+    total: 0,
+    message: null,
+    error: null,
+  };
+  /** 后台安装单飞 */
+  private installPromise: Promise<void> | null = null;
   /** 连接失败冷却：避免驱动无响应时每次工具调用都重新拉起进程（进程风暴） */
   private nextConnectAt = 0;
   private consecutiveConnectFailures = 0;
@@ -383,7 +399,33 @@ export class ComputerServiceImpl implements ComputerService {
     this.dirs = getComputerDirs(deps.env);
   }
 
+  /** 读取工具配置（缺省安全值） */
+  private readControlConfig(): {
+    controlEnabled: boolean;
+    installTimeoutMs: number;
+    maxActivities: number;
+  } {
+    let controlEnabled = true;
+    let installTimeoutMs = INSTALL_TIMEOUT_MS;
+    let maxActivities = MAX_ACTIVITIES;
+    try {
+      const tools = this.config.getAppConfig().tools as Record<string, Record<string, unknown>>;
+      const cfg = tools.computer ?? {};
+      if (typeof cfg.controlEnabled === 'boolean') controlEnabled = cfg.controlEnabled;
+      if (typeof cfg.installTimeoutMs === 'number' && cfg.installTimeoutMs >= 60_000) {
+        installTimeoutMs = Math.min(600_000, Math.trunc(cfg.installTimeoutMs));
+      }
+      if (typeof cfg.maxActivities === 'number' && cfg.maxActivities >= 10) {
+        maxActivities = Math.min(200, Math.trunc(cfg.maxActivities));
+      }
+    } catch {
+      // 配置不可用时使用默认值
+    }
+    return { controlEnabled, installTimeoutMs, maxActivities };
+  }
+
   async initialize(): Promise<void> {
+    this.controlEnabled = this.readControlConfig().controlEnabled;
     this.driverPath = resolveCuaDriverPath(this.env);
     if (!this.driverPath) {
       this.connection = 'disconnected';
@@ -406,6 +448,10 @@ export class ComputerServiceImpl implements ComputerService {
     // 原生窗口枚举（Windows/Bun FFI）：失败自动回退 cua list_windows，不阻塞启动
     await initNativeWindows();
     if (!this.driverPath) return;
+    if (!this.controlEnabled) {
+      this.logger.info('computer: 控制已禁用，跳过自动连接');
+      return;
+    }
     await this.bootstrapDriver();
     this.logger.info('computer: warmup completed', { driverPath: this.driverPath });
   }
@@ -449,6 +495,8 @@ export class ComputerServiceImpl implements ComputerService {
   }
 
   getStatus(): ComputerStatus {
+    // 工具设置页与本页开关共用同一配置：以配置为准刷新内存开关
+    this.controlEnabled = this.readControlConfig().controlEnabled;
     // 手动安装后无需重启：每次读取时重新探测一次（existsSync 成本很低）
     if (!this.driverPath) {
       this.driverPath = resolveCuaDriverPath(this.env);
@@ -468,6 +516,8 @@ export class ComputerServiceImpl implements ComputerService {
 
     return {
       installed,
+      controlEnabled: this.controlEnabled,
+      install: { ...this.installStatus },
       driverPath: this.driverPath,
       version: this.version,
       connection: this.connection,
@@ -490,6 +540,7 @@ export class ComputerServiceImpl implements ComputerService {
 
   async ensureConnected(force = false): Promise<void> {
     if (this.disposed) throw new Error(t('computer.serviceDisposed'));
+    if (!this.controlEnabled) throw new Error(t('computer.controlDisabled'));
     if (this.client && this.connection === 'connected') return;
     // 连接失败冷却：避免驱动持续无响应时每次调用都拉起新进程
     if (!force && Date.now() < this.nextConnectAt) {
@@ -1481,26 +1532,209 @@ export class ComputerServiceImpl implements ComputerService {
     }
   }
 
-  async install(): Promise<{ ok: boolean; output: string }> {
-    if (this.env.isAndroid) {
-      return { ok: false, output: t('computer.installUnsupported') };
+  /** 启用/禁用电脑控制（关闭会断开 MCP 连接并停止驱动进程） */
+  async setControlEnabled(enabled: boolean): Promise<ComputerStatus> {
+    this.controlEnabled = enabled;
+    try {
+      await this.config.updateAppConfig({ tools: { computer: { controlEnabled: enabled } } } as never);
+    } catch {
+      // 配置写入失败不阻断当前会话内的开关
+    }
+    if (!enabled) {
+      this.paused = false;
+      const client = this.client;
+      this.client = null;
+      this.connection = 'disconnected';
+      this.tools = [];
+      this.toolMap.clear();
+      this.health = null;
+      this.screen = null;
+      if (client) {
+        try {
+          await client.disconnect();
+        } catch (err) {
+          this.logger.warn(t('computer.disconnectFailed', {
+            error: err instanceof Error ? err.message : String(err),
+          }));
+        }
+      }
+      this.emitStatus();
+      return this.getStatus();
     }
 
+    if (!this.driverPath) this.driverPath = resolveCuaDriverPath(this.env);
+    if (!this.driverPath) {
+      this.connection = 'disconnected';
+      this.error = t('computer.driverNotInstalled');
+      this.emitStatus();
+      throw new Error(this.error);
+    }
+    await this.ensureConnected(true);
+    this.emitStatus();
+    return this.getStatus();
+  }
+
+  /** 启动后台安装（立即返回；进度由 getStatus().install 暴露） */
+  async startInstall(): Promise<ComputerStatus> {
+    if (this.env.isAndroid) {
+      this.installStatus = {
+        running: false,
+        phase: 'error',
+        percent: 0,
+        received: 0,
+        total: 0,
+        message: null,
+        error: t('computer.installUnsupported'),
+      };
+      return this.getStatus();
+    }
+    if (this.installPromise) return this.getStatus();
+
+    this.installStatus = {
+      running: true,
+      phase: 'preparing',
+      percent: 2,
+      received: 0,
+      total: 0,
+      message: t('computer.installPhasePreparing'),
+      error: null,
+    };
     this.connection = 'installing';
     this.error = null;
     this.emitStatus();
 
+    this.installPromise = this.runInstall()
+      .catch((err) => {
+        const message = err instanceof Error ? err.message : String(err);
+        this.installStatus = {
+          ...this.installStatus,
+          running: false,
+          phase: 'error',
+          error: message,
+          message: null,
+        };
+        this.connection = 'error';
+        this.error = message;
+        this.logger.warn(`[computer] 安装失败: ${message}`);
+      })
+      .finally(() => {
+        this.installPromise = null;
+        this.emitStatus();
+      });
+    return this.getStatus();
+  }
+
+  /** 兼容旧调用：等待后台安装结束并返回结果 */
+  async install(): Promise<{ ok: boolean; output: string }> {
+    await this.startInstall();
+    const running = this.installPromise;
+    if (running) await running;
+    const status = this.installStatus;
+    return {
+      ok: status.phase === 'done',
+      output:
+        status.error ??
+        status.message ??
+        (status.phase === 'done' ? t('computer.installDone') : t('computer.installFailedWithReason', { message: 'unknown' })),
+    };
+  }
+
+  /** 读取安装器输出流，按行更新阶段提示 */
+  private async consumeInstallOutput(
+    stream: ReadableStream<Uint8Array>,
+    onLine: (line: string) => void,
+  ): Promise<void> {
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() ?? '';
+        for (const line of lines) {
+          if (line.trim()) onLine(line.trim());
+        }
+      }
+      if (buffer.trim()) onLine(buffer.trim());
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
+  private updateInstallLine(line: string): void {
+    if (!this.installStatus.running) return;
+    this.installStatus.message = line.slice(0, 300);
+    const lower = line.toLowerCase();
+    if (lower.includes('verif') || lower.includes('checksum') || lower.includes('sha256')) {
+      this.installStatus.phase = 'verifying';
+      this.installStatus.percent = Math.max(this.installStatus.percent, 74);
+    } else if (lower.includes('extract') || lower.includes('expand')) {
+      this.installStatus.phase = 'extracting';
+      this.installStatus.percent = Math.max(this.installStatus.percent, 82);
+    } else if (lower.includes('junction') || lower.includes('path') || lower.includes('config')) {
+      this.installStatus.phase = 'configuring';
+      this.installStatus.percent = Math.max(this.installStatus.percent, 88);
+    } else if (lower.includes('download')) {
+      this.installStatus.phase = 'downloading';
+      this.installStatus.percent = Math.max(this.installStatus.percent, 10);
+    }
+    this.emitStatus();
+  }
+
+  private async runInstall(): Promise<void> {
     const windows = this.env.isWindows;
     const scriptPath = join(this.dirs.root, windows ? 'install.ps1' : 'install.sh');
+    const cfg = this.readControlConfig();
+    let proxy: InstallerProxy | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
     try {
       const resp = await fetch(windows ? WINDOWS_INSTALLER_URL : UNIX_INSTALLER_URL);
-      if (!resp.ok) {
-        throw new Error(`HTTP ${resp.status}`);
-      }
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const script = await resp.text();
       if (!script.trim()) throw new Error('empty installer script');
       writeFileSync(scriptPath, script, 'utf8');
+
+      this.installStatus = {
+        ...this.installStatus,
+        phase: 'downloading',
+        percent: 8,
+        message: t('computer.installPhaseDownloading'),
+      };
+      this.emitStatus();
+
+      try {
+        proxy = await startInstallerProxy((progress) => {
+          if (!this.installStatus.running) return;
+          this.installStatus = {
+            ...this.installStatus,
+            phase: 'downloading',
+            received: progress.received,
+            total: progress.total,
+            percent:
+              progress.total > 0
+                ? Math.min(
+                    70,
+                    Math.max(
+                      this.installStatus.percent,
+                      10 + Math.round((progress.received / progress.total) * 60),
+                    ),
+                  )
+                : this.installStatus.percent,
+            message: progress.asset ? t('computer.installDownloadingAsset', { asset: progress.asset }) : t('computer.installPhaseDownloading'),
+          };
+          this.emitStatus();
+        });
+      } catch (err) {
+        this.logger.warn(
+          `[computer] 下载代理启动失败，将退化为阶段进度: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+
+      const env = { ...process.env };
+      if (proxy) env.CUA_DRIVER_RS_DOWNLOAD_BASE_URL = proxy.baseUrl;
 
       const proc = Bun.spawn(
         windows
@@ -1514,11 +1748,13 @@ export class ComputerServiceImpl implements ComputerService {
               '-NoAutoStart',
               '-NoPathUpdate',
             ]
-          : // macOS / Linux：官方 install.sh，禁止改写 shell rc（--no-modify-path）
-            ['/bin/bash', scriptPath, '--no-modify-path'],
-        windows
-          ? { stdout: 'pipe', stderr: 'pipe', windowsHide: true }
-          : { stdout: 'pipe', stderr: 'pipe' },
+          : ['/bin/bash', scriptPath, '--no-modify-path'],
+        {
+          stdout: 'pipe',
+          stderr: 'pipe',
+          ...(windows ? { windowsHide: true } : {}),
+          env,
+        },
       );
 
       const timeout = new Promise<'timeout'>(resolvePromise => {
@@ -1529,58 +1765,81 @@ export class ComputerServiceImpl implements ComputerService {
             // 忽略
           }
           resolvePromise('timeout');
-        }, INSTALL_TIMEOUT_MS);
+        }, cfg.installTimeoutMs);
       });
 
       const outputPromise = (async () => {
-        const [out, err] = await Promise.all([
-          new Response(proc.stdout).text(),
-          new Response(proc.stderr).text(),
+        const chunks: string[] = [];
+        await Promise.all([
+          this.consumeInstallOutput(proc.stdout, (line) => {
+            chunks.push(line);
+            this.updateInstallLine(line);
+          }),
+          this.consumeInstallOutput(proc.stderr, (line) => {
+            chunks.push(line);
+            this.updateInstallLine(line);
+          }),
         ]);
         const code = await proc.exited;
-        return { code, output: `${out}\n${err}`.trim() };
+        return { code, output: chunks.join('\n').trim() };
       })();
 
       const raced = await Promise.race([outputPromise, timeout]);
       if (raced === 'timeout') {
-        this.connection = 'error';
-        this.error = t('computer.installTimeout');
-        this.emitStatus();
-        return { ok: false, output: this.error };
+        throw new Error(t('computer.installTimeout'));
       }
-
       if (raced.code !== 0) {
-        this.connection = 'error';
-        this.error = t('computer.installFailed', { code: raced.code });
-        this.emitStatus();
-        return { ok: false, output: truncate(this.error + '\n' + raced.output) };
+        throw new Error(`${t('computer.installFailed', { code: raced.code })}\n${truncate(raced.output)}`);
       }
 
       this.driverPath = resolveCuaDriverPath(this.env);
       this.version = this.driverPath ? await this.readDriverVersion(this.driverPath) : null;
       if (!this.driverPath) {
-        this.connection = 'error';
-        this.error = t('computer.installPathNotFound');
-        this.emitStatus();
-        return { ok: false, output: truncate(this.error + '\n' + raced.output) };
+        throw new Error(t('computer.installPathNotFound'));
       }
 
-      // 安装完成后自动重连（失败由 reconnect 抛错，状态已广播）
+      this.installStatus = {
+        ...this.installStatus,
+        phase: 'connecting',
+        percent: 94,
+        message: t('computer.installPhaseConnecting'),
+      };
+      this.emitStatus();
+
+      this.controlEnabled = true;
       try {
-        await this.reconnect();
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        return { ok: false, output: truncate(`${raced.output}\n${message}`) };
+        await this.config.updateAppConfig({ tools: { computer: { controlEnabled: true } } } as never);
+      } catch {
+        // 配置写入失败不阻断安装结果
       }
-      return { ok: true, output: truncate(raced.output) };
+      await this.reconnect();
+
+      this.installStatus = {
+        running: false,
+        phase: 'done',
+        percent: 100,
+        received: this.installStatus.received,
+        total: this.installStatus.total,
+        message: t('computer.installDone'),
+        error: null,
+      };
+      this.connection = 'connected';
+      this.error = null;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
+      this.installStatus = {
+        ...this.installStatus,
+        running: false,
+        phase: 'error',
+        error: message,
+        message: null,
+      };
       this.connection = 'error';
       this.error = message;
-      this.emitStatus();
-      return { ok: false, output: t('computer.installFailedWithReason', { message }) };
     } finally {
       if (timer) clearTimeout(timer);
+      proxy?.stop();
+      this.emitStatus();
     }
   }
 
@@ -2029,8 +2288,9 @@ export class ComputerServiceImpl implements ComputerService {
     };
 
     this.activities.push(activity);
-    if (this.activities.length > MAX_ACTIVITIES) {
-      this.activities.splice(0, this.activities.length - MAX_ACTIVITIES);
+    const maxActivities = this.readControlConfig().maxActivities;
+    if (this.activities.length > maxActivities) {
+      this.activities.splice(0, this.activities.length - maxActivities);
     }
     this.emitter(activity.sessionId, {
       type: 'computer.activity',

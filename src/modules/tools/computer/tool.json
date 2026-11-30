@@ -365,9 +365,12 @@
     "defaults": {
       "enabled": true,
       "requireConfirmation": true,
+      "controlEnabled": true,
       "timeout": 120000,
+      "installTimeoutMs": 300000,
       "maxImageDimension": 1280,
       "maxTreeElements": 250,
+      "maxActivities": 50,
       "allowForeground": true,
       "autoFocus": true,
       "respectUserInput": true,
@@ -376,39 +379,117 @@
       "userInputWaitMs": 5000
     },
     "schema": {
+      "controlEnabled": {
+        "type": "boolean",
+        "label": "启用电脑控制",
+        "label_en": "Enable computer control",
+        "description": "关闭后断开 cua-driver 连接并停止驱动进程",
+        "description_en": "Disconnect cua-driver and stop the driver process when off"
+      },
       "timeout": {
         "type": "integer",
         "min": 5000,
-        "max": 300000
+        "max": 300000,
+        "label": "默认动作超时",
+        "label_en": "Default action timeout",
+        "description": "单次电脑操作的最长等待时间",
+        "description_en": "Maximum wait time for a computer action",
+        "unit": "毫秒",
+        "unit_en": "ms"
+      },
+      "installTimeoutMs": {
+        "type": "integer",
+        "min": 60000,
+        "max": 600000,
+        "label": "安装超时",
+        "label_en": "Install timeout",
+        "description": "下载并安装驱动的最长等待时间",
+        "description_en": "Maximum time allowed for downloading and installing the driver",
+        "unit": "毫秒",
+        "unit_en": "ms"
       },
       "maxImageDimension": {
         "type": "integer",
         "min": 0,
-        "max": 4096
+        "max": 4096,
+        "label": "截图长边上限",
+        "label_en": "Screenshot max edge",
+        "description": "电脑截图长边最大像素（0=不限制）",
+        "description_en": "Maximum screenshot edge in pixels (0 = unlimited)",
+        "unit": "像素",
+        "unit_en": "px"
       },
       "maxTreeElements": {
         "type": "integer",
         "min": 10,
-        "max": 2000
+        "max": 2000,
+        "label": "元素树节点上限",
+        "label_en": "Tree node limit",
+        "description": "get_window_state 返回的最大节点数",
+        "description_en": "Maximum nodes returned by get_window_state",
+        "unit": "个",
+        "unit_en": "nodes"
+      },
+      "maxActivities": {
+        "type": "integer",
+        "min": 10,
+        "max": 200,
+        "label": "活动记录上限",
+        "label_en": "Activity limit",
+        "description": "电脑控制面板保留的最近动作条数",
+        "description_en": "Recent activities kept for the computer panel",
+        "unit": "条",
+        "unit_en": "records"
+      },
+      "allowForeground": {
+        "type": "boolean",
+        "label": "允许前台操作",
+        "label_en": "Allow foreground actions",
+        "description": "允许把目标窗口带到前台（可能打断用户当前操作）",
+        "description_en": "Allow bringing target windows to the foreground (may interrupt the user)"
       },
       "autoFocus": {
-        "type": "boolean"
+        "type": "boolean",
+        "label": "自动聚焦目标窗口",
+        "label_en": "Auto focus target window",
+        "description": "执行动作前自动聚焦目标窗口；关闭时尽量后台完成",
+        "description_en": "Focus the target window before actions; keep background when off"
       },
       "respectUserInput": {
-        "type": "boolean"
+        "type": "boolean",
+        "label": "让路用户输入",
+        "label_en": "Respect user input",
+        "description": "检测到用户正在操作时暂停 Agent 动作",
+        "description_en": "Pause agent actions while the user is interacting"
       },
       "restoreCursor": {
-        "type": "boolean"
+        "type": "boolean",
+        "label": "恢复鼠标位置",
+        "label_en": "Restore cursor",
+        "description": "前台动作结束后恢复用户鼠标位置",
+        "description_en": "Restore the user cursor position after foreground actions"
       },
       "userInputGraceMs": {
         "type": "integer",
         "min": 0,
-        "max": 5000
+        "max": 5000,
+        "label": "用户输入宽限",
+        "label_en": "User input grace",
+        "description": "检测到用户输入后等待多久再继续",
+        "description_en": "How long to wait after detecting user input",
+        "unit": "毫秒",
+        "unit_en": "ms"
       },
       "userInputWaitMs": {
         "type": "integer",
         "min": 0,
-        "max": 60000
+        "max": 60000,
+        "label": "用户输入等待上限",
+        "label_en": "User input wait limit",
+        "description": "等待用户停止操作的最长时间",
+        "description_en": "Maximum time to wait for the user to stop interacting",
+        "unit": "毫秒",
+        "unit_en": "ms"
       }
     }
   }

@@ -1,0 +1,13 @@
+{
+  "mcps": [
+    {
+      "source": "market",
+      "marketSource": "mcpmarket",
+      "id": "6add00c819f3884b969a7765",
+      "name": "trending-digest",
+      "title": "热点聚合速递",
+      "description": "聚合多平台热点与趋势信息。",
+      "prefer": "remote"
+    }
+  ]
+}

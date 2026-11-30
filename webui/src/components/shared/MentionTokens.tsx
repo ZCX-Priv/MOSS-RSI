@@ -28,7 +28,11 @@ export function useMentionLookups(): MentionLookups {
   const commands = useStore((s) => s.commands);
   const skills = useStore((s) => s.skills);
   const agents = useStore((s) => s.agents);
-  return useMemo(() => buildMentionLookups(commands, skills, agents), [commands, skills, agents]);
+  const workspaces = useStore((s) => s.workspaces);
+  return useMemo(
+    () => buildMentionLookups(commands, skills, agents, workspaces),
+    [commands, skills, agents, workspaces],
+  );
 }
 
 /** 内联渲染一段含 token 的文本 */
