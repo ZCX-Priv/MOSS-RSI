@@ -902,6 +902,16 @@ export const en = {
     registryUnsupported: 'unsupported on this platform',
     registryUnsupportedError: 'Registry policy is only supported on Windows',
     registryApplyFailed: 'failed to write registry policy',
+    registryReadOnly: 'read-only (protected by system policy)',
+    registryNotWritable:
+      'The registry policy key is not writable (HKCU\\Software\\Policies is protected by system policy); use UI automation installation instead.',
+    registryNotWritableHint:
+      'Registry policy is unavailable; ask the user to use "Manual install (UI automation)" in Settings → Browser.',
+    elevationNotAdmin: 'The current account is not in the Administrators group; UAC elevation is unavailable.',
+    elevationCancelled: 'Administrator authorization was cancelled; the registry policy was not written.',
+    elevationTimeout: 'Timed out waiting for administrator authorization; the registry policy was not confirmed.',
+    elevationFailed: 'Elevated installation failed (exit code/reason: {{code}}).',
+    noPolicyTargets: 'No browser found for policy installation (install Chrome/Edge or another Chromium browser first).',
     modeBuiltin: 'built-in Chrome',
     modeExtension: 'browser extension',
     modeCdp: 'external CDP',

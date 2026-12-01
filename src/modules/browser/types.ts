@@ -150,6 +150,8 @@ export interface BrowserPolicyEntry {
 export interface BrowserRegistryStatus {
   /** Windows 才支持 */
   supported: boolean;
+  /** 当前用户是否可写 HKCU\Software\Policies（不可写时注册表安装不可用，需回退 UI 自动化） */
+  writable: boolean;
   /** 固定扩展 ID（由本机签名公钥推导） */
   extensionId: string | null;
   /** Chrome 更新源地址（本地桥接） */
@@ -159,6 +161,8 @@ export interface BrowserRegistryStatus {
   applied: boolean;
   requiresRestart: boolean;
   error: string | null;
+  /** 当前账户是否属于 Administrators 组（决定能否发起 UAC 提权安装） */
+  canElevate?: boolean;
 }
 
 /** /api/browser/status 与工具 status 的共享状态 */
@@ -512,6 +516,8 @@ export interface BrowserService {
   installExtension(method?: BrowserExtensionInstallMethod): Promise<BrowserInstallerStatus>;
   /** 移除注册表策略安装 */
   uninstallExtensionRegistry(): Promise<BrowserRegistryStatus>;
+  /** 后台发起 UAC 提权安装（写 HKLM 机器级策略）；立返回当前状态，前端轮询 */
+  startElevatedInstall(): BrowserStatus;
   /** 当前注册表安装状态 */
   getRegistryStatus(): BrowserRegistryStatus;
   /** 连接外部 CDP 端点（不传时使用配置的 cdpEndpoint） */

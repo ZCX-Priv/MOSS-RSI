@@ -88,6 +88,7 @@ import {
   createBrowserControlHandler,
   createBrowserModeHandler,
   createBrowserExtensionInstallHandler,
+  createBrowserExtensionElevatedInstallHandler,
   createBrowserExtensionUninstallHandler,
 } from './routes/browser';
 import { createVersionHandler } from './routes/version';
@@ -583,6 +584,7 @@ class ServerModule implements Module {
     this.router.addRoute({ method: 'POST', pattern: '/api/browser/control', handler: createBrowserControlHandler(services), auth: true });
     this.router.addRoute({ method: 'POST', pattern: '/api/browser/mode', handler: createBrowserModeHandler(services), auth: true });
     this.router.addRoute({ method: 'POST', pattern: '/api/browser/extension/install', handler: createBrowserExtensionInstallHandler(services), auth: true });
+    this.router.addRoute({ method: 'POST', pattern: '/api/browser/extension/elevated-install', handler: createBrowserExtensionElevatedInstallHandler(services), auth: true });
     this.router.addRoute({ method: 'POST', pattern: '/api/browser/extension/uninstall', handler: createBrowserExtensionUninstallHandler(services), auth: true });
     // # 文件提及菜单：工作目录递归文件名搜索
     this.router.addRoute({ method: 'GET', pattern: '/api/filesystem/search-files', handler: createSearchFilesHandler(env), auth: true });

@@ -2446,6 +2446,8 @@ export interface BrowserPolicyEntry {
 
 export interface BrowserRegistryStatus {
   supported: boolean;
+  writable: boolean;
+  canElevate?: boolean;
   extensionId: string | null;
   updateUrl: string | null;
   policies: BrowserPolicyEntry[];

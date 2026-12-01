@@ -68,6 +68,7 @@ const VALID_COMMANDS = new Set([
   'version',
   'help',
   'mcp',
+  'browser-policy',
 ]);
 
 export async function runCommand(parsed: ParsedArgs): Promise<number> {
@@ -93,6 +94,10 @@ export async function runCommand(parsed: ParsedArgs): Promise<number> {
       return cmdVersion();
     case 'mcp':
       return cmdMcp(parsed);
+    case 'browser-policy': {
+      const { runBrowserPolicyCommand } = await import('./browser-policy');
+      return runBrowserPolicyCommand(parsed.rest);
+    }
     case 'help':
       printHelp();
       return 0;

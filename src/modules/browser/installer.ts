@@ -518,24 +518,16 @@ export class BrowserExtensionInstaller {
     return fallback;
   }
 
-  /** 读取指定浏览器可执行文件对应的进程 id（排除 Chrome for Testing 等同名进程） */
+  /** 读取指定浏览器对应的进程 id（基于 cua 窗口列表，不启动 PowerShell） */
   private async getBrowserPids(browser: InstalledBrowserInfo): Promise<Set<number>> {
     try {
-      const proc = Bun.spawn(
-        [
-          'powershell.exe',
-          '-NoProfile',
-          '-Command',
-          `Get-Process -Name '${browser.imageName.replace(/\.exe$/i, '')}' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.ToLower() -eq '${browser.executable.toLowerCase()}' } | Select-Object -ExpandProperty Id`,
-        ],
-        { stdout: 'pipe', stderr: 'ignore' },
-      );
-      const text = await new Response(proc.stdout).text();
-      await proc.exited;
+      const name = browser.imageName.replace(/\.exe$/i, '').toLowerCase();
+      const image = browser.imageName.toLowerCase();
+      const windows = await this.listWindows();
       const pids = new Set<number>();
-      for (const line of text.split(/\r?\n/)) {
-        const value = Number(line.trim());
-        if (Number.isFinite(value) && value > 0) pids.add(value);
+      for (const win of windows) {
+        const app = win.appName.toLowerCase();
+        if (app === name || app === image || app.includes(name)) pids.add(win.pid);
       }
       return pids;
     } catch {
@@ -684,22 +676,8 @@ export class BrowserExtensionInstaller {
   }
 
   private async isBrowserRunning(browser: InstalledBrowserInfo): Promise<boolean> {
-    try {
-      const proc = Bun.spawn(
-        [
-          'powershell.exe',
-          '-NoProfile',
-          '-Command',
-          `Get-Process -Name ${browser.imageName.replace(/\.exe$/i, '')} -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty ProcessName`,
-        ],
-        { stdout: 'pipe', stderr: 'ignore' },
-      );
-      const output = (await new Response(proc.stdout).text()).trim();
-      await proc.exited;
-      return output.length > 0;
-    } catch {
-      return false;
-    }
+    const pids = await this.getBrowserPids(browser);
+    return pids.size > 0;
   }
 
   /** 在已打开的浏览器窗口里导航到扩展页（命令行 URL 在已运行浏览器中常被忽略） */

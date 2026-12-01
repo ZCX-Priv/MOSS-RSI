@@ -101,9 +101,6 @@ const ImSettingsSection = lazy(() =>
 const BrowserSettingsSection = lazy(() =>
   import('./components/pages/SettingsPage').then((m) => ({ default: m.BrowserSettingsSection })),
 );
-const BrowserModeRedirect = lazy(() =>
-  import('./components/pages/SettingsPage').then((m) => ({ default: m.BrowserModeRedirect })),
-);
 const BrowserBuiltinSection = lazy(() =>
   import('./components/pages/SettingsPage').then((m) => ({ default: m.BrowserBuiltinSection })),
 );
@@ -443,13 +440,12 @@ export default function App() {
               </Route>
               <Route path="tools" element={<ToolsSettings />} />
               <Route path="safety" element={<SafetySettings />} />
-              {/* 浏览器：Tab 容器（内置 / 插件 / CDP 三模式，路由驱动） */}
+              {/* 浏览器：胶囊导航容器（常规 / 内置 / 插件 / CDP，路由驱动） */}
               <Route path="browser" element={<BrowserSettingsSection />}>
-                <Route index element={<BrowserModeRedirect />} />
                 <Route path="builtin" element={<BrowserBuiltinSection />} />
                 <Route path="extension" element={<BrowserExtensionSection />} />
                 <Route path="cdp" element={<BrowserCdpSection />} />
-                <Route path="*" element={<Navigate to="/settings/browser/extension" replace />} />
+                <Route path="*" element={<Navigate to="/settings/browser" replace />} />
               </Route>
               <Route path="computer" element={<ComputerSettingsSection />} />
               <Route path="remote" element={<RemoteSettingsSection />} />

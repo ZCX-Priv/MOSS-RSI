@@ -4,7 +4,7 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { AlertCircle, Copy, Download, FolderOpen, Loader2, RefreshCw } from 'lucide-react';
+import { AlertCircle, Copy, Download, FolderOpen, Loader2, RefreshCw, ShieldCheck } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -104,30 +104,56 @@ export function BrowserExtensionSection() {
           desc={t('settings.browser.extensionInstallDesc')}
           action={
             <div className="flex flex-wrap gap-2">
+              {status.registry.writable && (
+                <Button
+                  size="sm"
+                  disabled={
+                    !status.registry.supported ||
+                    status.installer.running ||
+                    busy === 'install-registry'
+                  }
+                  onClick={() =>
+                    void run(
+                      'install-registry',
+                      () => api.installBrowserExtension('registry'),
+                      'settings.browser.registryInstallStarted',
+                    )
+                  }
+                >
+                  {busy === 'install-registry' ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Download className="h-4 w-4" />
+                  )}
+                  {t('settings.browser.registryInstall')}
+                </Button>
+              )}
+              {!status.registry.applied && (
+                <Button
+                  size="sm"
+                  disabled={
+                    status.installer.running ||
+                    busy === 'install-elevated' ||
+                    status.installer.progress?.step === 'elevate'
+                  }
+                  onClick={() =>
+                    void run(
+                      'install-elevated',
+                      () => api.elevatedInstallBrowserExtension(),
+                      'settings.browser.elevatedInstallStarted',
+                    )
+                  }
+                >
+                  {busy === 'install-elevated' ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <ShieldCheck className="h-4 w-4" />
+                  )}
+                  {t('settings.browser.elevatedInstall')}
+                </Button>
+              )}
               <Button
-                size="sm"
-                disabled={
-                  !status.registry.supported ||
-                  status.installer.running ||
-                  busy === 'install-registry'
-                }
-                onClick={() =>
-                  void run(
-                    'install-registry',
-                    () => api.installBrowserExtension('registry'),
-                    'settings.browser.registryInstallStarted',
-                  )
-                }
-              >
-                {busy === 'install-registry' ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Download className="h-4 w-4" />
-                )}
-                {t('settings.browser.registryInstall')}
-              </Button>
-              <Button
-                variant="outline"
+                variant={status.registry.writable ? 'outline' : 'default'}
                 size="sm"
                 disabled={status.installer.running || busy === 'install-ui'}
                 onClick={() =>
@@ -174,6 +200,16 @@ export function BrowserExtensionSection() {
                     : t('settings.browser.registryUnsupported')}
                 </span>
               </span>
+              {status.registry.supported && (
+                <span>
+                  {t('settings.browser.registryWritableLabel')}:{' '}
+                  <span className={status.registry.writable ? 'text-success' : 'text-warning'}>
+                    {status.registry.writable
+                      ? t('settings.browser.registryWritable')
+                      : t('settings.browser.registryReadOnly')}
+                  </span>
+                </span>
+              )}
               <span className="break-all">
                 {t('settings.browser.registryExtensionId')}:{' '}
                 <code className="text-foreground">{status.registry.extensionId ?? '—'}</code>
@@ -213,17 +249,46 @@ export function BrowserExtensionSection() {
                         ? t('settings.browser.registryPolicyApplied')
                         : policy.error ?? t('settings.browser.registryPolicyFailed')}
                     </span>
+                    {policy.applied &&
+                      (policy.policyRoot.startsWith('HKLM') || policy.policyRoot.startsWith('/')) && (
+                        <span className="text-muted-foreground">
+                          {' '}
+                          ·{' '}
+                          {policy.policyRoot.startsWith('HKLM')
+                            ? t('settings.browser.registryMachineScope')
+                            : t('settings.browser.registrySystemScope')}
+                        </span>
+                      )}
                   </span>
                 ))}
               </div>
             </Row>
           )}
           <Row last>
-            <span className="text-xs text-muted-foreground">
-              {status.registry.requiresRestart
-                ? t('settings.browser.registryRestartHint')
-                : t('settings.browser.registryInstallHint')}
-            </span>
+            <div className="flex min-w-0 flex-col gap-1">
+              <span className="text-xs text-muted-foreground">
+                {!status.registry.supported
+                  ? t('settings.browser.registryUnsupported')
+                  : !status.registry.writable
+                    ? t('settings.browser.registryReadOnlyHint')
+                    : status.registry.requiresRestart
+                      ? t('settings.browser.registryRestartHint')
+                      : t('settings.browser.registryInstallHint')}
+              </span>
+              {!status.registry.writable && status.registry.canElevate && (
+                <span className="text-xs text-muted-foreground">
+                  {t('settings.browser.elevatedInstallHint')}
+                </span>
+              )}
+              {!status.registry.writable && !status.registry.canElevate && (
+                <span className="text-xs text-warning">
+                  {t('settings.browser.elevatedInstallNotAdmin')}
+                </span>
+              )}
+              <span className="text-xs text-muted-foreground">
+                {t('settings.browser.uiInstallNeedsComputer')}
+              </span>
+            </div>
           </Row>
         </Section>
       )}

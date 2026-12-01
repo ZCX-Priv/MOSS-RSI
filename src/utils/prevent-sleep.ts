@@ -1,15 +1,13 @@
 // src/utils/prevent-sleep.ts
-// 系统级防休眠：让 MOSS 后端持有一个「阻止系统进入睡眠」的常驻子进程。
+// 系统级防休眠：让 MOSS 后端持有「阻止系统进入睡眠」的常驻状态/子进程。
 //
-// 为什么必须由后端做：浏览器的 Screen Wake Lock 只能保持屏幕/标签页活跃，
-// 无法阻止合盖或系统空闲睡眠（睡眠会杀掉 WebSocket → WebUI 掉线重连）。
 // 各平台实现：
-//   - Windows：PowerShell 调 kernel32!SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
+//   - Windows：bun:ffi 调 kernel32!SetThreadExecutionState（不启动 PowerShell）
 //   - macOS：caffeinate -i -w <moss pid>
 //   - Linux：systemd-inhibit --what=sleep:idle ...（用 kill -0 轮询父进程，父进程退出即释放）
 //
 // 只阻止「系统睡眠」，不阻止关屏（不含 ES_DISPLAY_REQUIRED / caffeinate -d）。
-// 所有子进程都监视 MOSS 的 pid：即使 MOSS 被强杀，防休眠也会随之解除，避免残留。
+// macOS/Linux 子进程都监视 MOSS 的 pid：即使 MOSS 被强杀，防休眠也会随之解除。
 
 import type { Logger } from '../core/types';
 
@@ -21,31 +19,28 @@ interface KeepAwakeChild {
 let child: KeepAwakeChild | null = null;
 let activePlatform: string | null = null;
 let lastWarned = false;
+let windowsRequested = false;
+let windowsApi: ((flags: number) => number) | null = null;
 
-/** 构造各平台的常驻命令；不支持的平台返回 null */
+/** Windows：懒加载 kernel32!SetThreadExecutionState（避免 PowerShell 被杀软关注） */
+async function ensureWindowsApi(): Promise<((flags: number) => number) | null> {
+  if (windowsApi) return windowsApi;
+  try {
+    const { dlopen, FFIType } = await import('bun:ffi');
+    const k32 = dlopen('kernel32.dll', {
+      SetThreadExecutionState: { args: [FFIType.u32], returns: FFIType.u32 },
+    });
+    windowsApi = (flags: number): number =>
+      Number(k32.symbols.SetThreadExecutionState(flags));
+    return windowsApi;
+  } catch {
+    return null;
+  }
+}
+
+/** 构造 macOS/Linux 的常驻命令；Windows 由原生 API 处理 */
 function buildCommand(): { cmd: string[]; label: string } | null {
   const pid = process.pid;
-  if (process.platform === 'win32') {
-    // -EncodedCommand 避免脚本里的引号/换行被 shell 破坏；脚本在父进程消失后自然退出
-    const script = [
-      "Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class MossPower { [DllImport(\"kernel32.dll\", SetLastError=true)] public static extern uint SetThreadExecutionState(uint esFlags); }';",
-      '[MossPower]::SetThreadExecutionState(0x80000001) | Out-Null;',
-      `while (Get-Process -Id ${pid} -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 20 }`,
-    ].join('\n');
-    const encoded = Buffer.from(script, 'utf16le').toString('base64');
-    return {
-      cmd: [
-        'powershell.exe',
-        '-NoProfile',
-        '-NonInteractive',
-        '-WindowStyle',
-        'Hidden',
-        '-EncodedCommand',
-        encoded,
-      ],
-      label: 'SetThreadExecutionState',
-    };
-  }
   if (process.platform === 'darwin') {
     return { cmd: ['caffeinate', '-i', '-w', String(pid)], label: 'caffeinate' };
   }
@@ -72,7 +67,29 @@ function buildCommand(): { cmd: string[]; label: string } | null {
  */
 export function applyPreventSleep(enabled: boolean, logger?: Logger): void {
   if (!enabled) {
-    disposePreventSleep();
+    disposePreventSleep(logger);
+    return;
+  }
+  if (process.platform === 'win32') {
+    if (windowsRequested) return;
+    windowsRequested = true;
+    void ensureWindowsApi().then((api) => {
+      if (!windowsRequested) return;
+      if (!api) {
+        if (!lastWarned) {
+          lastWarned = true;
+          logger?.warn('prevent-sleep: failed to load SetThreadExecutionState');
+        }
+        return;
+      }
+      // ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+      api(0x80000001);
+      activePlatform = 'SetThreadExecutionState';
+      logger?.info('prevent-sleep: enabled', {
+        platform: process.platform,
+        helper: activePlatform,
+      });
+    });
     return;
   }
   if (child) return;
@@ -111,6 +128,15 @@ export function applyPreventSleep(enabled: boolean, logger?: Logger): void {
 
 /** 释放防休眠句柄（进程退出/配置关闭时调用） */
 export function disposePreventSleep(logger?: Logger): void {
+  if (process.platform === 'win32') {
+    windowsRequested = false;
+    if (windowsApi) windowsApi(0x80000000); // ES_CONTINUOUS：清除防休眠标志
+    if (activePlatform) {
+      logger?.info('prevent-sleep: disabled', { helper: activePlatform });
+      activePlatform = null;
+    }
+    return;
+  }
   if (!child) return;
   const proc = child;
   child = null;

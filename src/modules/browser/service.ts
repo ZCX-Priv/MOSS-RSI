@@ -64,6 +64,12 @@ import { ensureExtensionKey } from './extension-key';
 import { buildUpdateManifest, packCrx } from './crx';
 import {
   applyExtensionPolicy,
+  buildMachinePolicyPayload,
+  cleanupElevatedPayload,
+  initExtensionPolicyFfi,
+  isPolicyWritable,
+  isUserInAdminGroup,
+  launchElevatedMachineInstall,
   readExtensionPolicyStatus,
   removeExtensionPolicy,
 } from './extension-policy';
@@ -578,6 +584,8 @@ export class BrowserServiceImpl implements BrowserService {
   /** 最近一次注册表安装状态 */
   private registryStatus: BrowserRegistryStatus = {
     supported: false,
+    // 未知时保守允许尝试；warmup / refreshRegistryInfo 会探测并更新
+    writable: true,
     extensionId: null,
     updateUrl: null,
     policies: [],
@@ -589,6 +597,8 @@ export class BrowserServiceImpl implements BrowserService {
   private installerMethod: BrowserExtensionInstallMethod | null = null;
   /** 注册表安装的分步进度 */
   private registryProgress: { percent: number; step: string } | null = null;
+  /** 是否正在等待/执行 UAC 提权安装 */
+  private elevating = false;
 
   constructor(deps: BrowserServiceDeps) {
     this.env = deps.env;
@@ -640,6 +650,8 @@ export class BrowserServiceImpl implements BrowserService {
   async initialize(): Promise<void> {
     ensureBrowserDirs(this.dirs);
     this.groups.load();
+    // 提前加载原生注册表/提权 DLL（Windows）；失败不影响浏览器模块启动
+    await initExtensionPolicyFfi();
     // 扩展播种 / 截图清理移到 warmup（递归目录 + 哈希是启动期明显开销）
     const cfg = this.getToolConfig();
     if (cfg.controlEnabled) {
@@ -802,7 +814,10 @@ export class BrowserServiceImpl implements BrowserService {
         method: this.installerMethod,
         progress: this.registryProgress,
       },
-      registry: this.getRegistryStatus(),
+      registry: {
+        ...this.getRegistryStatus(),
+        canElevate: isUserInAdminGroup(this.env),
+      },
       tabs: this.listTabInfos().filter((tab) => this.isKindAllowed(tab.instanceKind)),
       currentTab: this.currentTabKey,
       config: {
@@ -950,6 +965,17 @@ export class BrowserServiceImpl implements BrowserService {
     if (!this.env.isWindows) {
       throw new Error(t('browserTool.registryUnsupportedError'));
     }
+    // 写入前探测 HKCU\Software\Policies 的 ACL：部分机器（含本机）只允许管理员写入，
+    // 直接 reg add 只会得到“拒绝访问”。不可写时立即返回可读错误，由上层回退 UI 自动化。
+    if (!isPolicyWritable(this.env)) {
+      this.registryStatus = {
+        ...this.registryStatus,
+        supported: true,
+        writable: false,
+        error: t('browserTool.registryNotWritable'),
+      };
+      throw new Error(t('browserTool.registryNotWritable'));
+    }
     if (!this.bridge.running) {
       this.bridge.start(this.getToolConfig().bridgePort);
     }
@@ -974,8 +1000,17 @@ export class BrowserServiceImpl implements BrowserService {
     this.installerMethod = preferred;
     this.registryProgress = null;
     this.registryStatus.error = null;
+    // 策略键可写性：不可写时不执行注定失败的 reg add；显式 registry 请求直接返回可读原因，
+    // auto 请求则跳过注册表、直接走 UI 自动化。
+    const writable = this.env.isWindows ? isPolicyWritable(this.env) : false;
+    this.registryStatus = { ...this.registryStatus, writable };
+    if (!writable && preferred === 'registry') {
+      this.registryStatus.error = t('browserTool.registryNotWritable');
+      this.registryProgress = null;
+      return this.getInstallerStatus();
+    }
 
-    if (preferred === 'registry' || preferred === 'auto') {
+    if (writable && (preferred === 'registry' || preferred === 'auto')) {
       try {
         await this.installRegistryExtension();
         await this.persistBrowserConfig({ controlEnabled: true });
@@ -1013,6 +1048,88 @@ export class BrowserServiceImpl implements BrowserService {
     return status;
   }
 
+  /**
+   * 发起全局安装：Windows 弹 UAC，macOS/Linux 弹系统授权；
+   * 提权子进程（browser-policy）写系统级策略。立即返回，前端轮询 applied/error。
+   */
+  startElevatedInstall(): BrowserStatus {
+    if (this.elevating) return this.getStatus();
+    if (this.env.isWindows && !isUserInAdminGroup(this.env)) {
+      this.registryStatus = {
+        ...this.registryStatus,
+        error: t('browserTool.elevationNotAdmin'),
+      };
+      return this.getStatus();
+    }
+    this.elevating = true;
+    this.registryProgress = { percent: 10, step: 'elevate' };
+    this.registryStatus = { ...this.registryStatus, error: null };
+    void this.runElevatedInstall().finally(() => {
+      this.elevating = false;
+    });
+    return this.getStatus();
+  }
+
+  private async runElevatedInstall(): Promise<void> {
+    let payloadFile: string | undefined;
+    try {
+      // 本地更新源必须可用：浏览器重启后从 update.xml 拉取 CRX
+      if (!this.bridge.running) this.bridge.start(this.getToolConfig().bridgePort);
+      this.registryProgress = { percent: 30, step: 'crx' };
+      const update = await this.buildExtensionUpdateForInstall();
+      const payload = buildMachinePolicyPayload(this.env, update.extensionId, update.updateUrl);
+      if (payload.targets.length === 0) {
+        this.registryStatus = {
+          ...this.registryStatus,
+          error: t('browserTool.noPolicyTargets'),
+        };
+        return;
+      }
+      this.registryProgress = { percent: 50, step: 'elevate' };
+      const launch = launchElevatedMachineInstall(this.env, payload);
+      payloadFile = launch.payloadFile;
+      if (!launch.started) {
+        this.registryStatus = {
+          ...this.registryStatus,
+          error: launch.cancelled
+            ? t('browserTool.elevationCancelled')
+            : t('browserTool.elevationFailed', { code: launch.error ?? 'launch failed' }),
+        };
+        return;
+      }
+      // 提权子进程异步写入；轮询系统策略确认结果
+      const deadline = Date.now() + 60_000;
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        this.refreshRegistryInfo();
+        if (this.registryStatus.applied) {
+          await this.persistBrowserConfig({ controlEnabled: true });
+          this.registryStatus = {
+            ...this.registryStatus,
+            requiresRestart: true,
+            error: null,
+          };
+          this.registryProgress = { percent: 100, step: 'done' };
+          return;
+        }
+      }
+      this.registryStatus = {
+        ...this.registryStatus,
+        error: t('browserTool.elevationTimeout'),
+      };
+    } catch (err) {
+      this.registryStatus = {
+        ...this.registryStatus,
+        error: t('browserTool.elevationFailed', {
+          code: err instanceof Error ? err.message : String(err),
+        }),
+      };
+    } finally {
+      cleanupElevatedPayload(payloadFile);
+      this.registryProgress = null;
+    }
+  }
+
   async setControlEnabled(enabled: boolean): Promise<BrowserStatus> {
     await this.persistBrowserConfig({ controlEnabled: enabled });
     if (!enabled) {
@@ -1027,9 +1144,9 @@ export class BrowserServiceImpl implements BrowserService {
     const cfg = this.getToolConfig();
     // CDP 模式不启动桥接：避免扩展连接、实例可见（严格隔离）
     if (cfg.mode !== 'cdp' && !this.bridge.running) this.bridge.start(cfg.bridgePort);
-    if (cfg.mode === 'builtin') {
-      await this.launchBuiltinSafely();
-    } else if (cfg.mode === 'cdp') {
+    // 启用控制只建立连接能力，不启动浏览器：
+    // 内置 Chrome 由「启动」按钮、工具调用懒启动或 Chrome for Testing 下载完成后拉起
+    if (cfg.mode === 'cdp') {
       try {
         await this.connectCdp();
       } catch (err) {
@@ -1037,18 +1154,13 @@ export class BrowserServiceImpl implements BrowserService {
           `[browser] 启用控制时 CDP 连接失败: ${err instanceof Error ? err.message : String(err)}`,
         );
       }
-    } else if (cfg.mode === 'auto') {
-      const effective = this.resolveEffectiveMode('auto');
-      if (effective === 'builtin') {
-        await this.launchBuiltinSafely();
-      } else if (effective === 'cdp') {
-        try {
-          await this.connectCdp();
-        } catch (err) {
-          this.logger.warn(
-            `[browser] 启用控制时 CDP 连接失败: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        }
+    } else if (cfg.mode === 'auto' && this.resolveEffectiveMode('auto') === 'cdp') {
+      try {
+        await this.connectCdp();
+      } catch (err) {
+        this.logger.warn(
+          `[browser] 启用控制时 CDP 连接失败: ${err instanceof Error ? err.message : String(err)}`,
+        );
       }
     }
     this.refreshRegistryInfo();
@@ -1066,7 +1178,7 @@ export class BrowserServiceImpl implements BrowserService {
   /**
    * 切换浏览器模式偏好，并立即执行严格隔离：
    * - cdp：关闭内置 + 停止桥接（断开所有扩展实例），只保留 CDP；
-   * - builtin：断开 CDP，只保留内置浏览器；
+   * - builtin：断开 CDP，保留内置能力但不主动启动浏览器（由启动按钮或工具调用懒启动）；
    * - extension：关闭内置 + 断开 CDP，只保留外部扩展实例；
    * - auto：恢复桥接，CDP/内置按需懒启动。
    */
@@ -1088,7 +1200,6 @@ export class BrowserServiceImpl implements BrowserService {
     } else if (mode === 'builtin') {
       await this.disconnectCdp();
       if (!this.bridge.running) this.bridge.start(cfg.bridgePort);
-      await this.launchBuiltinSafely();
     } else if (mode === 'extension') {
       await this.closeBuiltin();
       await this.disconnectCdp();
@@ -1098,17 +1209,6 @@ export class BrowserServiceImpl implements BrowserService {
     }
     this.refreshRegistryInfo();
     return this.getStatus();
-  }
-
-  /** 启动内置浏览器；浏览器不可用时只记录状态，不阻断模式切换 */
-  private async launchBuiltinSafely(): Promise<void> {
-    try {
-      await this.launchBuiltin();
-    } catch (err) {
-      this.logger.warn(
-        `[browser] 启动内置浏览器失败: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
   }
 
   async launchBuiltin(): Promise<BrowserStatus['builtin']> {

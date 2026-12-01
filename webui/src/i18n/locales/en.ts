@@ -569,6 +569,7 @@ export const en = {
       cftDownload: 'Download Chrome for Testing',
       cftDownloadStarted: 'Background download started; progress appears on this page',
       cftHint: 'Downloaded from Google\'s official CDN; it may fail on restricted networks.',
+      tabGeneral: 'General',
       modeTabs: {
         auto: 'Auto',
         builtin: 'Built-in',
@@ -599,6 +600,20 @@ export const en = {
       registrySupport: 'Registry support',
       registrySupported: 'Supported (Windows)',
       registryUnsupported: 'Not supported on this platform; use manual install',
+      registryWritableLabel: 'Registry writability',
+      registryWritable: 'Writable',
+      registryReadOnly: 'Read-only (protected by system policy)',
+      registryReadOnlyHint:
+        'The system policy key is protected and cannot be written by a normal process. Click "Install as administrator (UAC)" and confirm the system prompt, or use "Manual install (UI automation)".',
+      elevatedInstall: 'Global install (admin authorization)',
+      elevatedInstallStarted: 'System authorization requested; confirm the prompt',
+      elevatedInstallHint:
+        'A system authorization prompt will appear; confirming writes a system-wide policy (Windows HKLM / macOS/Linux system policy). Restart the browser to apply.',
+      elevatedInstallNotAdmin:
+        'The current account is not in the Administrators group, so elevation is unavailable; use an administrator account.',
+      registryMachineScope: 'machine-wide',
+      registrySystemScope: 'system-wide',
+      uiInstallNeedsComputer: 'Manual install requires Computer Control to be enabled and connected to cua-driver.',
       registryExtensionId: 'Extension ID',
       registryUpdateUrl: 'Local update source',
       registryPolicyApplied: 'Applied',
@@ -610,6 +625,7 @@ export const en = {
         key: 'Generate signing key',
         crx: 'Pack and sign CRX',
         policy: 'Write registry policy',
+        elevate: 'Waiting for administrator',
         done: 'Done',
       },
       modeRowLabel: 'Browser mode',

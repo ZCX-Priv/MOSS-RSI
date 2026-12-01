@@ -149,15 +149,22 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   if (!resp.ok) {
     if (resp.status === 401) redirectToRemoteGate();
     const text = await resp.text();
-    let msg = text;
+    let msg = `HTTP ${resp.status}`;
     try {
-      const json = JSON.parse(text);
-      const errorCode = json.error ?? text;
-      // 尝试通过 i18n 翻译错误码
-      msg = i18n.exists(`errors.${errorCode}`) ? i18n.t(`errors.${errorCode}`) : errorCode;
+      const json = JSON.parse(text) as { error?: unknown; message?: unknown };
+      const raw =
+        typeof json.error === 'string'
+          ? json.error
+          : typeof json.message === 'string'
+            ? json.message
+            : `HTTP ${resp.status}`;
+      // 避免把完整状态/日志 JSON 塞进 Toast
+      msg = i18n.exists(`errors.${raw}`) ? i18n.t(`errors.${raw}`) : raw;
     } catch {
-      // 非 JSON
+      // 非 JSON：只保留截断后的文本
+      msg = text.length > 300 ? `${text.slice(0, 300)}…` : text || msg;
     }
+    if (msg.length > 300) msg = `${msg.slice(0, 300)}…`;
     throw new Error(`${resp.status}: ${msg}`);
   }
 
@@ -480,6 +487,9 @@ export const api = {
     request<BrowserStatus>('POST', '/api/browser/mode', { mode }),
   installBrowserExtension: (method: 'auto' | 'registry' | 'ui') =>
     request<BrowserStatus>('POST', '/api/browser/extension/install', { method }),
+  /** 发起 UAC 提权安装（写 HKLM 机器级策略）；后台等待确认，轮询 status 查看结果 */
+  elevatedInstallBrowserExtension: () =>
+    request<BrowserStatus>('POST', '/api/browser/extension/elevated-install'),
   uninstallBrowserExtensionRegistry: () =>
     request<BrowserStatus>('POST', '/api/browser/extension/uninstall', { method: 'registry' }),
   /** 面板实时画面：带 Authorization 直接拉二进制（不能走 <img src>，否则 token 丢失） */

@@ -177,7 +177,8 @@ export function createBrowserExtensionInstallHandler(services: ServiceRegistry):
       );
       const status = { ...service.getStatus(), installer };
       if (installer.method === 'registry' && !status.registry.applied && status.registry.error) {
-        return { status: 502, body: status };
+        // 只回传简短错误，避免前端 Toast 被完整状态 JSON 撑爆
+        return { status: 502, body: { error: status.registry.error } };
       }
       return { status: 200, body: status };
     } catch (err) {
@@ -205,6 +206,25 @@ export function createBrowserExtensionUninstallHandler(services: ServiceRegistry
     try {
       const registry = await service.uninstallExtensionRegistry();
       return { status: 200, body: { ...service.getStatus(), registry } };
+    } catch (err) {
+      return {
+        status: 502,
+        body: { error: err instanceof Error ? err.message : String(err) },
+      };
+    }
+  };
+}
+
+/** POST /api/browser/extension/elevated-install - 后台发起 UAC 提权安装（HKLM 机器级策略） */
+export function createBrowserExtensionElevatedInstallHandler(
+  services: ServiceRegistry,
+): RouteHandler {
+  return async (): Promise<HttpResponse> => {
+    const service = resolveBrowser(services);
+    if (!service) return { status: 503, body: { error: 'browser service unavailable' } };
+    try {
+      // 后台等待 UAC 确认；立即返回状态，前端轮询 applied/error
+      return { status: 200, body: service.startElevatedInstall() };
     } catch (err) {
       return {
         status: 502,

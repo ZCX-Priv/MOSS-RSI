@@ -1,10 +1,9 @@
 // src/modules/browser/paths.ts
 // 浏览器模块的目录布局、扩展播种、Chrome 可执行文件探测、Chrome for Testing 下载与截图文件管理。
 
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, join } from 'node:path';
 import {
   Browser as PuppeteerBrowser,
   BrowserTag,
@@ -421,106 +420,12 @@ const CHROMIUM_IMAGE_NAMES = new Set([
 
 const EXCLUDED_IMAGE_NAMES = new Set(['iexplore.exe', 'firefox.exe', 'msedgewebview2.exe']);
 
-function isChromiumBrowser(imageName: string, executable: string): boolean {
-  if (EXCLUDED_IMAGE_NAMES.has(imageName)) return false;
-  if (CHROMIUM_IMAGE_NAMES.has(imageName)) return true;
-  return /(chrome|chromium|edge|brave|opera|vivaldi|360|qqbrowser|sogou|yandex|thorium)/i.test(
-    executable,
-  );
-}
 
-interface RegistryBrowserEntry {
-  key: string;
-  command: string;
-}
-
-/** 枚举 StartMenuInternet 注册的浏览器（HKLM + HKCU） */
-function scanRegistryBrowsers(): RegistryBrowserEntry[] {
-  try {
-    const script = [
-      // 强制 PowerShell 以 UTF-8 输出：中文系统默认代码页为 GBK，直接按 utf8 解码会乱码。
-      '[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8;',
-      "$roots = @('HKLM:\\SOFTWARE\\Clients\\StartMenuInternet','HKCU:\\SOFTWARE\\Clients\\StartMenuInternet');",
-      '$out = @();',
-      'foreach ($root in $roots) {',
-      '  if (Test-Path $root) {',
-      '    Get-ChildItem $root | ForEach-Object {',
-      "      $cmdKey = Join-Path $_.PSPath 'shell\\open\\command';",
-      '      if (Test-Path $cmdKey) {',
-      "        $cmd = (Get-ItemProperty $cmdKey -ErrorAction SilentlyContinue).'(default)';",
-      '        if ($cmd) { $out += [pscustomobject]@{ key = $_.PSChildName; command = [string]$cmd } }',
-      '      }',
-      '    }',
-      '  }',
-      '}',
-      'if ($out.Count -gt 0) { $out | ConvertTo-Json -Compress }',
-    ].join('\n');
-    const output = execFileSync(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-Command', script],
-      { encoding: 'utf8', timeout: 5000, windowsHide: true, maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] },
-    );
-    const raw = output.trim();
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    const list = Array.isArray(parsed) ? parsed : [parsed];
-    const entries: RegistryBrowserEntry[] = [];
-    for (const item of list) {
-      if (typeof item !== 'object' || item === null) continue;
-      const record = item as Record<string, unknown>;
-      if (typeof record.command !== 'string') continue;
-      entries.push({
-        key: typeof record.key === 'string' ? record.key : '',
-        command: record.command,
-      });
-    }
-    return entries;
-  } catch {
-    return [];
-  }
-}
-
-/** 从 "C:\path\chrome.exe" --foo 或 C:\path\chrome.exe --foo 中提取 exe */
-function parseCommandExecutable(command: string): string | null {
-  const quoted = /"([^"]+\.exe)"/i.exec(command);
-  if (quoted) return quoted[1];
-  const bare = /([A-Za-z]:\\[^\r\n]*?\.exe)/i.exec(command);
-  if (bare) return bare[1].trim();
-  return null;
-}
-
-function prettyBrowserName(key: string, imageName: string): string {
-  const trimmed = key.trim().replace(/\.exe$/i, '');
-  if (trimmed && !/^[0-9a-f]{20,}$/i.test(trimmed)) return trimmed;
-  return imageName.replace(/\.exe$/i, '');
-}
-
-function browserFromRegistry(entry: RegistryBrowserEntry): InstalledBrowserInfo | null {
-  const executable = parseCommandExecutable(entry.command);
-  if (!executable || !existsSync(executable)) return null;
-  const imageName = basename(executable).toLowerCase();
-  if (!isChromiumBrowser(imageName, executable)) return null;
-  const installRoot = dirname(dirname(executable));
-  const guessedDataDir = join(installRoot, 'User Data');
-  const flatProfile = imageName.startsWith('opera');
-  return {
-    id: `extra:${imageName}`,
-    name: prettyBrowserName(entry.key, imageName),
-    executable,
-    imageName,
-    extensionsUrl: imageName.startsWith('vivaldi')
-      ? 'vivaldi://extensions'
-      : flatProfile
-        ? 'opera://extensions'
-        : 'chrome://extensions',
-    userDataDir: existsSync(guessedDataDir) ? guessedDataDir : null,
-    ...(flatProfile ? { flatProfile: true } : {}),
-  };
-}
 
 /**
- * 探测本机所有 Chromium 系浏览器（Windows；用于自动安装扩展）。
- * 已知安装路径 + StartMenuInternet 注册表，结果缓存 60 秒。
+ * 探测本机所有 Chromium 系浏览器（当前仅 Windows；非 Windows 由 posix 策略目标处理）。
+ * 只使用已知安装路径，不启动 PowerShell/注册表子进程，避免安全软件误报。
+ * 结果缓存 60 秒。
  */
 export function detectInstalledBrowsers(env: Environment, force = false): InstalledBrowserInfo[] {
   if (!env.isWindows) return [];
@@ -557,10 +462,6 @@ export function detectInstalledBrowsers(env: Environment, force = false): Instal
     });
   }
 
-  for (const entry of scanRegistryBrowsers()) {
-    const browser = browserFromRegistry(entry);
-    if (browser) add(browser);
-  }
 
   browserDetectionCache = { at: Date.now(), browsers: installed };
   return installed;

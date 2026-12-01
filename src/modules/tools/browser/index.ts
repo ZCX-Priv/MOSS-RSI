@@ -265,16 +265,22 @@ function formatStatus(status: BrowserStatus): string {
   if (status.currentTab) lines.push(t('browserTool.currentTab', { tab: status.currentTab }));
   lines.push('');
   lines.push(formatInstaller(status.installer));
+  const registryState = !status.registry.supported
+    ? t('browserTool.registryUnsupported')
+    : !status.registry.writable
+      ? t('browserTool.registryReadOnly')
+      : status.registry.applied
+        ? t('browserTool.registryApplied')
+        : t('browserTool.registryNotApplied');
   lines.push(
     t('browserTool.registryLine', {
-      state: status.registry.supported
-        ? status.registry.applied
-          ? t('browserTool.registryApplied')
-          : t('browserTool.registryNotApplied')
-        : t('browserTool.registryUnsupported'),
+      state: registryState,
       id: status.registry.extensionId ?? '-',
     }),
   );
+  if (status.registry.supported && !status.registry.writable) {
+    lines.push(t('browserTool.registryNotWritableHint'));
+  }
   return lines.join('\n');
 }
 

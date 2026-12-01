@@ -108,9 +108,8 @@ export { MemorySettingsSection } from './settings/MemorySettingsSection';
 export { RemoteSettingsSection } from './settings/RemoteSettingsSection';
 // IM 连接设置分区（App.tsx 从本模块导入）
 export { ImSettingsSection } from './settings/ImSettingsSection';
-// 浏览器设置分区（App.tsx 从本模块导入）：容器 + 三模式子页
+// 浏览器设置分区（App.tsx 从本模块导入）：胶囊导航容器 + 三模式子页
 export { BrowserSettingsSection } from './settings/BrowserSettingsSection';
-export { BrowserModeRedirect } from './settings/BrowserSettingsSection';
 export { BrowserBuiltinSection } from './settings/BrowserBuiltinSection';
 export { BrowserExtensionSection } from './settings/BrowserExtensionSection';
 export { BrowserCdpSection } from './settings/BrowserCdpSection';
