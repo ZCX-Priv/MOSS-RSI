@@ -26,11 +26,14 @@ import {
   estimateMessageTokens,
   estimateTextBytes,
   estimateMessageBytes,
+  estimateImageTokens,
 } from '../budgeter/estimator';
 import { sanitizeMessages, alignWindowBoundaries } from '../healer/pair-sanitize';
 import { ENV_CONTEXT_MSG_NAME } from './env-context';
+import { CONTEXT_BLOCK_MSG_NAME, isCarrierMessage } from '../blocks/store';
+import { isRef } from '../context-refs';
 
-/** 摘要消息 name 标识（与 compressor 一致） */
+/** 摘要消息 name 标识（旧格式兼容；新实现使用 context-block） */
 export const COMPACTION_SUMMARY_MSG_NAME = 'compaction-summary';
 /** 轮数触顶提示消息 name（agent engine 写入 session；纯 UI 展示，永不发给 LLM） */
 export const MAX_TURNS_NOTICE_MSG_NAME = 'max-turns-notice';
@@ -202,14 +205,21 @@ export interface BuiltView {
   imageMessagesToMark: ContextMessage[];
 }
 
-/** 是否为恒保留的锚定消息（env-context / 压缩摘要 / 规则 / L1 记忆） */
+/** 是否为恒保留的锚定消息（env-context / 压缩摘要 carrier / 规则 / L1 记忆） */
 function isAnchorMessage(m: ContextMessage): boolean {
   return (
     m.name === ENV_CONTEXT_MSG_NAME ||
-    m.name === COMPACTION_SUMMARY_MSG_NAME ||
+    isCarrierMessage(m) ||
     m.name === ACTIVE_RULES_MSG_NAME ||
     m.name === MEMORY_L1_MSG_NAME
   );
+}
+
+/** 视图 ref 前缀（模型可见、不写回 session；空正文的 tool_calls 消息不加） */
+function withRefPrefix(m: ContextMessage): ContextMessage {
+  if (!isRef(m.ref)) return m;
+  if (m.content.trim() === '') return m;
+  return { ...m, content: `[${m.ref}] ${m.content}` };
 }
 
 /**
@@ -228,10 +238,11 @@ export function buildRequestView(
   // 估算口径与实际保留内容一致（视图里只剩要发送的 thinking）
   const includeThinking = keepAllThinking;
 
-  // ===== 1. 可见消息（未软删、未压缩；触顶提示/系统错误消息纯 UI 不发 LLM） =====
+  // ===== 1. 可见消息（未软删、未折叠、未压缩；触顶提示/系统错误消息纯 UI 不发 LLM） =====
   const visible = session.messages.filter(
     m =>
       !m.deletedAt &&
+      !m.foldedAt &&
       !m.compacted &&
       m.name !== MAX_TURNS_NOTICE_MSG_NAME &&
       m.name !== SYSTEM_ERROR_MSG_NAME &&
@@ -263,6 +274,9 @@ export function buildRequestView(
     if (!keepAllThinking && (next.thinking || next.thinkingSignature)) {
       next = { ...next, thinking: undefined, thinkingSignature: undefined };
     }
+
+    // 2d. 稳定 ref 前缀（模型可见、仅视图；空正文的 tool_calls 消息不加）
+    next = withRefPrefix(next);
 
     originalOf.set(next, raw);
     return next;
@@ -300,13 +314,26 @@ export function buildRequestView(
     const anchors = prepared.filter(isAnchorMessage);
     const anchorTokens = anchors.reduce((s, m) => s + estimateMessageTokens(m, includeThinking), 0);
     const rest = prepared.filter(m => !isAnchorMessage(m));
+    // 最后一条真实用户消息及其之后的消息恒保留（裁剪不能把用户指令裁掉）
+    let lastUserInRest = -1;
+    for (let i = rest.length - 1; i >= 0; i--) {
+      if (rest[i].role === 'user' && !rest[i].name) {
+        lastUserInRest = i;
+        break;
+      }
+    }
 
     // (A) token 尾部保留：从后往前累积，超 token 预算即停（至少保留 1 条普通消息）
+    // 单条消息按 perMessageBudget 封顶计入（后续 A2 会真正截断 content），
+    // 否则尾部一条超大工具结果会让循环直接 break，把全部历史一次性丢光。
+    const perMessageBudget = Math.max(2000, Math.floor((opts.budgetTokens ?? 0) / 8));
     const keptRest: ContextMessage[] = [];
     let usedTokens = tokenBudget - anchorTokens;
     for (let i = rest.length - 1; i >= 0; i--) {
-      const t = estimateMessageTokens(rest[i], includeThinking);
-      if (usedTokens - t < 0 && keptRest.length >= 1) break;
+      const rawT = estimateMessageTokens(rest[i], includeThinking);
+      const t = Math.min(rawT, perMessageBudget);
+      const mustKeep = lastUserInRest >= 0 && i >= lastUserInRest;
+      if (!mustKeep && usedTokens - t < 0 && keptRest.length >= 1) break;
       keptRest.unshift(rest[i]);
       usedTokens -= t;
     }
@@ -318,6 +345,25 @@ export function buildRequestView(
     if (tailDropped > 0) {
       // 开头孤立 tool 清理 + 配对对齐
       windowed = alignWindowBoundaries(windowed, windowed);
+    }
+
+    // (A2) 单条超大消息头尾截断：防止一条巨量工具结果独占整个预算
+    // （会话原文不变；模型可用 context search/decompress 或 read 回看）
+    if (opts.budgetTokens !== undefined && opts.budgetTokens > 0) {
+      const perMessageBudget = Math.max(2000, Math.floor(opts.budgetTokens / 8));
+      windowed = windowed.map(m => {
+        if (isAnchorMessage(m)) return m;
+        if (m.role !== 'tool' && m.role !== 'assistant') return m;
+        const t = estimateMessageTokens(m, includeThinking);
+        if (t <= perMessageBudget || m.content.length === 0) return m;
+        const keepChars = Math.max(400, Math.floor(m.content.length * (perMessageBudget / t)));
+        const head = Math.max(200, Math.floor(keepChars * 0.6));
+        const tail = Math.max(100, Math.floor(keepChars * 0.2));
+        return {
+          ...m,
+          content: `${m.content.slice(0, head)}\n\n…（单条内容过大，视图内中段省略；原文仍在会话中，可用 context search/decompress 或 read 查看）…\n\n${m.content.slice(m.content.length - tail)}`,
+        };
+      });
     }
 
     // (B) 图片淘汰：字节超预算或图片总量超限时，按「已看过优先、旧者优先」淘汰；
@@ -355,6 +401,7 @@ export function buildRequestView(
           return {
             role: m.role,
             content: `${m.content}${imageSentPlaceholder(paths)}`,
+            ...(m.ref ? { ref: m.ref } : {}),
             ...(m.toolCalls ? { toolCalls: m.toolCalls } : {}),
             ...(m.toolCallId ? { toolCallId: m.toolCallId } : {}),
             ...(m.name ? { name: m.name } : {}),
@@ -373,11 +420,23 @@ export function buildRequestView(
       if (currentBytes > byteBudget) {
         const anchorsW = windowed.filter(isAnchorMessage);
         const restW = windowed.filter(m => !isAnchorMessage(m));
+        let lastUserInRestW = -1;
+        for (let i = restW.length - 1; i >= 0; i--) {
+          if (restW[i].role === 'user' && !restW[i].name) {
+            lastUserInRestW = i;
+            break;
+          }
+        }
         const keptW: ContextMessage[] = [];
+        // 单条按 perMessageBytes 封顶计入：避免一条超大工具结果把全部历史挤掉；
+        // 真实字节超限由 llm router 的发送前字节护栏做头尾截断兜底。
+        const perMessageBytes = Math.max(16 * 1024, Math.floor(byteBudget / 8));
         let usedBytes = byteBudget - anchorsW.reduce((s, m) => s + messageBytes(m, optimized, includeThinking), 0);
         for (let i = restW.length - 1; i >= 0; i--) {
-          const b = messageBytes(restW[i], optimized, includeThinking);
-          if (usedBytes - b < 0 && keptW.length >= 1) break;
+          const rawB = messageBytes(restW[i], optimized, includeThinking);
+          const b = Math.min(rawB, perMessageBytes);
+          const mustKeep = lastUserInRestW >= 0 && i >= lastUserInRestW;
+          if (!mustKeep && usedBytes - b < 0 && keptW.length >= 1) break;
           keptW.unshift(restW[i]);
           usedBytes -= b;
         }
@@ -450,10 +509,11 @@ export function buildRequestView(
   let historyTokens = 0;
   let rulesTokens = 0;
   let memoryTokens = 0;
+  let imageCount = 0;
   for (const m of full) {
     const t = estimateMessageTokens(m, includeThinking);
     if (m.name === ENV_CONTEXT_MSG_NAME) envTokens += t;
-    else if (m.name === COMPACTION_SUMMARY_MSG_NAME) summaryTokens += t;
+    else if (isCarrierMessage(m)) summaryTokens += t;
     else if (m.name === ACTIVE_RULES_MSG_NAME) rulesTokens += t;
     else if (
       m.name === MEMORY_L1_MSG_NAME ||
@@ -463,7 +523,10 @@ export function buildRequestView(
       memoryTokens += t;
     }
     else historyTokens += t;
+    // 已淘汰（占位符）的图片不计 token；未淘汰的按张数保守计价
+    if (!evictedImagePaths.has(m)) imageCount += messageImagePaths(m).length;
   }
+  const imagesTokens = estimateImageTokens(imageCount);
 
   // ===== 7. 请求体字节估算（文本 UTF-8 + 图片 base64；system 前缀计入） =====
   const bodyBytes =
@@ -478,7 +541,8 @@ export function buildRequestView(
       history: historyTokens,
       rules: rulesTokens,
       memory: memoryTokens,
-      total: systemTokens + envTokens + summaryTokens + historyTokens + rulesTokens + memoryTokens,
+      images: imagesTokens,
+      total: systemTokens + envTokens + summaryTokens + historyTokens + rulesTokens + memoryTokens + imagesTokens,
     },
     tailDropped,
     evictedImages,
@@ -497,7 +561,7 @@ export function buildRequestView(
 export function collectSessionImagePaths(session: ContextSessionLike): string[] {
   const out = new Set<string>();
   for (const m of session.messages) {
-    if (m.deletedAt || m.compacted) continue;
+    if (m.deletedAt || m.foldedAt || m.compacted) continue;
     for (const p of messageImagePaths(m)) out.add(p);
   }
   return [...out];

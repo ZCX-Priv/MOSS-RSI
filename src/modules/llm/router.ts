@@ -41,7 +41,15 @@ export class LLMRouterImpl implements LLMRouter {
   }
 
   async complete(req: UnifiedRequest, signal?: AbortSignal): Promise<UnifiedResponse> {
-    const cfg = this.resolveModel(req.model);
+    return this.completeWithConfig(this.resolveModel(req.model), req, signal);
+  }
+
+  /** 使用显式模型配置发送非流式请求（模型尚未写入 api.json 时使用） */
+  async completeWithConfig(
+    cfg: ModelConfig,
+    req: UnifiedRequest,
+    signal?: AbortSignal,
+  ): Promise<UnifiedResponse> {
     const provider = getProvider(cfg.format);
     const warm = this.resolveCacheWarmup();
     const cacheKey = buildCacheKey(req, cfg.model, cfg.endpoint);
@@ -89,7 +97,15 @@ export class LLMRouterImpl implements LLMRouter {
   }
 
   async *stream(req: UnifiedRequest, signal?: AbortSignal): AsyncIterable<StreamDelta> {
-    const cfg = this.resolveModel(req.model);
+    yield* this.streamWithConfig(this.resolveModel(req.model), req, signal);
+  }
+
+  /** 使用显式模型配置发送流式请求（模型尚未写入 api.json 时使用） */
+  async *streamWithConfig(
+    cfg: ModelConfig,
+    req: UnifiedRequest,
+    signal?: AbortSignal,
+  ): AsyncIterable<StreamDelta> {
     const provider = getProvider(cfg.format);
     const warm = this.resolveCacheWarmup();
     const cacheKey = buildCacheKey(req, cfg.model, cfg.endpoint);

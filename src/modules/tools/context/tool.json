@@ -1,7 +1,7 @@
 {
   "name": "context",
-  "description": "上下文工具（action 分派）。action=compact：AI 自主压缩当前对话的上下文（把较早的消息折叠为结构化摘要，缓解上下文占用；运行中也可用）。action=search：检索历史上下文（BM25 智能检索）——scope=current 检索本对话当前上下文，scope=all 跨全部会话检索；可查证此前读过/讨论过的内容。注意：压缩会物理移除被折叠消息，摘要中未记录的内容无法再检索到。",
-  "description_en": "Context tool (dispatched by action). action=compact: the AI proactively compacts the current conversation context (folds earlier messages into a structured summary to relieve context pressure; usable while running). action=search: retrieves historical context (BM25 smart search) — scope=current searches this conversation's current context, scope=all searches across all sessions; useful to recover previously read/discussed content. Note: compaction physically removes folded messages; content not captured in the summary is no longer searchable.",
+  "description": "上下文工具（action 分派）。action=compress：把一段已消费完的连续历史折叠成你亲自写的简报（范围用稳定 refs 指定；原文保留，可检索/可解压）。action=decompress：取回某个压缩块覆盖的原文（默认写临时文件返回路径，用 read 分页查看；inline=true 直返但受 token 限制）。action=search：检索会话历史（含已折叠原文，BM25；scope=current 本会话，scope=all 跨全部会话）。action=status：查看上下文用量、压缩块与可折叠候选区间。action=compact：交给引擎自动摘要压缩（旧行为，运行中可用）。",
+  "description_en": "Context tool (dispatched by action). action=compress: fold a consumed contiguous history range into a summary you write yourself (range specified by stable refs; originals are kept and searchable/decompressible). action=decompress: recover the originals covered by a context block (writes a temp file by default; inline=true returns text within token limits). action=search: BM25 search over conversation history including folded originals (scope=current or all). action=status: context usage, blocks and foldable candidate ranges. action=compact: engine-generated summary compaction (legacy, usable while running).",
   "icon": "layers",
   "annotations": {
     "readOnlyHint": false,
@@ -12,14 +12,44 @@
     "properties": {
       "action": {
         "type": "string",
-        "enum": ["compact", "search"],
+        "enum": ["compress", "decompress", "search", "status", "compact"],
         "description": "上下文操作",
         "description_en": "Context operation"
       },
-      "focus": {
+      "range": {
         "type": "string",
-        "description": "compact：压缩时的附加焦点（优先保留的内容，可选）",
-        "description_en": "compact: additional focus to preserve when compacting (optional)"
+        "description": "compress：折叠范围（如 m00012-m00040；必须是连续的已消费历史，不能包含最近消息/最后一条用户指令/锚定消息）",
+        "description_en": "compress: fold range like m00012-m00040 (contiguous consumed history; protected zones rejected)"
+      },
+      "startRef": {
+        "type": "string",
+        "description": "compress：范围起始 ref（与 endRef 配合，替代 range）",
+        "description_en": "compress: start ref (with endRef)"
+      },
+      "endRef": {
+        "type": "string",
+        "description": "compress：范围结束 ref",
+        "description_en": "compress: end ref"
+      },
+      "summary": {
+        "type": "string",
+        "description": "compress：你亲自写的任务简报（必须保留用户原话/约束、路径/命令/ID、决策与理由、错误原文、未完成事项；不要写散文）",
+        "description_en": "compress: summary you write (keep user constraints, paths/commands/IDs, decisions, exact errors, next steps)"
+      },
+      "blockId": {
+        "type": "string",
+        "description": "decompress：块 id（如 b1）",
+        "description_en": "decompress: block id (e.g. b1)"
+      },
+      "ref": {
+        "type": "string",
+        "description": "decompress：块内任意消息 ref（与 blockId 二选一）",
+        "description_en": "decompress: any ref inside the block (alternative to blockId)"
+      },
+      "inline": {
+        "type": "boolean",
+        "description": "decompress：true 时直接返回原文（受 token 限制）；默认写临时文件返回路径",
+        "description_en": "decompress: return text inline (token-limited) instead of writing a file"
       },
       "query": {
         "type": "string",
@@ -29,18 +59,18 @@
       "scope": {
         "type": "string",
         "enum": ["current", "all"],
-        "description": "search：检索范围。current=本对话当前上下文（默认）；all=跨全部会话",
-        "description_en": "search: scope. current=this conversation's current context (default); all=all sessions"
+        "description": "search：检索范围。current=本会话（含已折叠原文，默认）；all=跨全部会话",
+        "description_en": "search: current conversation (default) or all sessions"
       },
       "includeCompacted": {
         "type": "boolean",
-        "description": "search：兼容字段（当前压缩物理移除原文，已折叠内容不可检索；保留字段避免旧调用报错）",
-        "description_en": "search: compatibility field (compaction physically removes originals; folded content is not searchable)"
+        "description": "search：是否包含已折叠（不再发送但保留在会话中）的原文（默认 true）",
+        "description_en": "search: include folded originals (default true)"
       },
       "includeTool": {
         "type": "boolean",
         "description": "search：是否包含工具结果消息（默认 false，噪声较大）",
-        "description_en": "search: include tool-result messages (default false, noisier)"
+        "description_en": "search: include tool-result messages (default false)"
       },
       "topK": {
         "type": "integer",
@@ -48,6 +78,11 @@
         "maximum": 50,
         "description": "search：返回条数上限（默认 10，最大 50）",
         "description_en": "search: max results (default 10, max 50)"
+      },
+      "focus": {
+        "type": "string",
+        "description": "compact：压缩时的附加焦点（优先保留的内容，可选）",
+        "description_en": "compact: additional focus to preserve (optional)"
       }
     },
     "required": ["action"],
@@ -85,10 +120,10 @@
       },
       "defaultIncludeCompacted": {
         "type": "boolean",
-        "label": "默认包含已压缩历史",
-        "label_en": "Include compacted history by default",
-        "description": "未显式传 includeCompacted 时是否检索已压缩的原始上下文",
-        "description_en": "Whether to search compacted original context when includeCompacted is omitted"
+        "label": "默认包含已折叠历史",
+        "label_en": "Include folded history by default",
+        "description": "未显式传 includeCompacted 时是否检索已折叠的原始上下文",
+        "description_en": "Whether to search folded original context when includeCompacted is omitted"
       }
     }
   }

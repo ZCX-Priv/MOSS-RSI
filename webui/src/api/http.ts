@@ -99,6 +99,9 @@ import type {
   MigrationImportResult,
   BackupInspection,
   ConversationNode,
+  ModelArchive,
+  ModelArchiveSummary,
+  AutoModelState,
 } from '../types/api';
 import i18n from '../i18n';
 
@@ -252,6 +255,7 @@ export const api = {
       messages: unknown[];
       page?: HistoryPageMeta;
       permissionMode?: 'ask' | 'auto' | 'skip';
+      autoModel?: AutoModelState;
       lastRunStats?: RunStats;
     }>('GET', `/api/session/${id}${q ? `?${q}` : ''}`);
     return {
@@ -259,6 +263,7 @@ export const api = {
       messages: adaptAgentMessages(resp.messages),
       ...(resp.page ? { page: resp.page } : {}),
       ...(resp.permissionMode ? { permissionMode: resp.permissionMode } : {}),
+      ...(resp.autoModel ? { autoModel: resp.autoModel } : {}),
       ...(resp.lastRunStats ? { lastRunStats: resp.lastRunStats } : {}),
     };
   },
@@ -372,6 +377,21 @@ export const api = {
     request<{ models: Array<{ id: string; name: string; model: string }> }>(
       'GET',
       '/api/context/summary-models',
+    ),
+  /** 取回压缩块原文（默认写临时文件；返回路径 + 预览） */
+  decompressBlock: (id: string, blockId: string) =>
+    request<{
+      ok: boolean;
+      reason?: string;
+      blockId?: string;
+      refs?: string[];
+      tokens?: number;
+      path?: string;
+      preview?: string;
+    }>(
+      'POST',
+      `/api/context/${encodeURIComponent(id)}/blocks/${encodeURIComponent(blockId)}/decompress`,
+      {},
     ),
 
   // ==========================================================================
@@ -635,10 +655,14 @@ export const api = {
       },
     ),
   getTask: async (id: string) => {
-    const resp = await request<{ task: TaskItem; messages: unknown[]; todos: TodoItem[]; contextFiles: ContextFile[] }>(
-      'GET',
-      `/api/tasks/${id}`,
-    );
+    const resp = await request<{
+      task: TaskItem;
+      messages: unknown[];
+      todos: TodoItem[];
+      contextFiles: ContextFile[];
+      permissionMode?: 'ask' | 'auto' | 'skip';
+      autoModel?: AutoModelState;
+    }>('GET', `/api/tasks/${id}`);
     return { ...resp, messages: adaptAgentMessages(resp.messages) };
   },
   updateTask: (id: string, patch: Partial<Pick<TaskItem, 'title' | 'groupId'>>) =>
@@ -672,6 +696,29 @@ export const api = {
     }>('GET', '/api/providers'),
   setCurrentModel: (modelId: string) =>
     request<{ current: string }>('PUT', '/api/providers/current', { modelId }),
+  /** 切换会话级自动选模模式（选择器内"自动"Switch） */
+  setSessionModelMode: (sessionId: string, mode: 'auto' | 'manual') =>
+    request<{ autoModel: AutoModelState }>(
+      'PUT',
+      `/api/sessions/${encodeURIComponent(sessionId)}/model-mode`,
+      { mode },
+    ),
+  /** 模型档案摘要列表 */
+  listModelArchives: () =>
+    request<{ archives: ModelArchiveSummary[] }>('GET', '/api/model-archives'),
+  /** 读取单个模型档案 */
+  getModelArchive: (modelId: string) =>
+    request<{ archive: ModelArchive }>(
+      'GET',
+      `/api/model-archives/${encodeURIComponent(modelId)}`,
+    ),
+  /** 保存模型档案（第二页手工编辑/AI 生成结果） */
+  saveModelArchive: (modelId: string, archive: Partial<ModelArchive>) =>
+    request<{ archive: ModelArchive }>(
+      'PUT',
+      `/api/model-archives/${encodeURIComponent(modelId)}`,
+      archive,
+    ),
   createProvider: (data: {
     name: string;
     format?: ProviderItem['format'];
@@ -703,7 +750,7 @@ export const api = {
       thinkingLevels?: ThinkingLevelItem[];
     }>,
   ) =>
-    request<{ provider: ProviderItem; added: number }>(
+    request<{ provider: ProviderItem; added: number; addedModels?: ProviderModelItem[] }>(
       'POST',
       `/api/providers/${providerId}/models`,
       { models },

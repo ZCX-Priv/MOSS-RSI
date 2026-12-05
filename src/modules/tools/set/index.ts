@@ -14,6 +14,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ConfigService, Environment } from '../../../core/types';
 import { ServiceNames } from '../../../core/types';
+import { flattenModels } from '../../../core/provider-utils';
 import type { ToolContext, ToolResult } from '../types';
 import type { CommandRegistry } from '../use_command/registry';
 import { COMMAND_NAME_RE, parseCommandFile } from '../use_command/registry';
@@ -24,8 +25,9 @@ import type { HookEvent, HookScope, ScopedHookRecord } from '../../hooks/types';
 import { HOOK_EVENTS } from '../../hooks/types';
 import type { AgentEngine } from '../../contracts';
 import type { PermissionMode } from '../../safety/types';
+import type { ArchivePatch, ModelArchiveService } from '../../model-archive/types';
 
-type SetKind = 'rule' | 'hook' | 'command' | 'mode';
+type SetKind = 'rule' | 'hook' | 'command' | 'mode' | 'model';
 type SetAction = 'list' | 'create' | 'update' | 'delete' | 'set';
 
 const PERMISSION_MODES: ReadonlySet<PermissionMode> = new Set<PermissionMode>(['ask', 'auto', 'skip']);
@@ -50,6 +52,13 @@ interface SetParams {
   icon?: string;
   argumentHint?: string;
   mode?: string;
+  /** model 档案：模型实例 id / API 模型名 */
+  modelId?: string;
+  model?: string;
+  /** model 档案补丁（单个） */
+  archive?: unknown;
+  /** model 档案补丁（批量） */
+  archives?: unknown;
 }
 
 /** 工具内部错误：execute 统一转为 isError 结果 */
@@ -82,7 +91,13 @@ function listLimitOf(ctx: ToolContext): number {
 }
 
 function parseKind(value: unknown): SetKind {
-  if (value === 'rule' || value === 'hook' || value === 'command' || value === 'mode') {
+  if (
+    value === 'rule' ||
+    value === 'hook' ||
+    value === 'command' ||
+    value === 'mode' ||
+    value === 'model'
+  ) {
     return value;
   }
   throw new SetError(t('tools.setKindInvalid'));
@@ -534,6 +549,117 @@ function setSessionMode(p: SetParams, ctx: ToolContext): ToolResult {
 }
 
 // ============================================================================
+// model（自动选模档案）
+// ============================================================================
+
+function resolveModelArchive(ctx: ToolContext): ModelArchiveService {
+  const service = ctx.services.tryResolve<ModelArchiveService>(ServiceNames.MODEL_ARCHIVE);
+  if (!service) throw new SetError(t('tools.setModelServiceUnavailable'));
+  return service;
+}
+
+/** 宽松解析单个档案补丁（纯 Markdown：markdown / note；非法字段忽略） */
+function toArchivePatch(
+  raw: unknown,
+  fallback: { modelId?: string; model?: string },
+): ArchivePatch | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  const patch: ArchivePatch = {};
+  if (fallback.modelId) patch.modelId = fallback.modelId;
+  if (fallback.model) patch.model = fallback.model;
+  if (typeof r.modelId === 'string' && r.modelId.trim()) patch.modelId = r.modelId.trim();
+  if (typeof r.model === 'string' && r.model.trim()) patch.model = r.model.trim();
+  if (typeof r.markdown === 'string' && r.markdown.trim()) patch.markdown = r.markdown;
+  if (typeof r.note === 'string' && r.note.trim()) patch.note = r.note;
+  return patch;
+}
+
+function listModelArchives(p: SetParams, ctx: ToolContext): ToolResult {
+  const service = resolveModelArchive(ctx);
+  const config = ctx.services.tryResolve<ConfigService>(ServiceNames.CONFIG_SERVICE);
+  if (!config) throw new SetError(t('tools.setConfigUnavailable'));
+  const models = flattenModels(config.getApiConfig());
+  const archives = new Map(service.list().map((a) => [a.modelId, a]));
+  const filter = (p.modelId || p.model || p.name || '').trim();
+  const rows = models
+    .filter(
+      (m) =>
+        !filter ||
+        m.id === filter ||
+        m.model === filter ||
+        m.name === filter,
+    )
+    .map((m) => {
+      const archive = archives.get(m.id);
+      const built = !!archive && archive.markdown.trim().length > 0;
+      return `- [${built ? 'built' : 'unbuilt'}] ${m.name} (id=${m.id}, api=${m.model})`;
+    });
+  if (rows.length === 0) return textResult(t('tools.setListEmpty', { kind: 'model' }));
+  const limit = listLimitOf(ctx);
+  const limited = rows.slice(0, limit);
+  return textResult(
+    `${t('tools.setListHeader', { kind: 'model', count: limited.length })}\n${limited.join('\n')}${rows.length > limited.length ? `\n…（共 ${rows.length} 个，已截断）` : ''}`,
+    { count: limited.length, total: rows.length },
+  );
+}
+
+function updateModelArchives(p: SetParams, ctx: ToolContext): ToolResult {
+  const service = resolveModelArchive(ctx);
+  const fallback = {
+    ...(typeof p.modelId === 'string' && p.modelId.trim() ? { modelId: p.modelId.trim() } : {}),
+    ...(typeof p.model === 'string' && p.model.trim() ? { model: p.model.trim() } : {}),
+  };
+  const patches: ArchivePatch[] = [];
+  if (Array.isArray(p.archives)) {
+    for (const item of p.archives) {
+      const patch = toArchivePatch(item, fallback);
+      if (patch) patches.push(patch);
+    }
+  } else if (p.archive !== undefined) {
+    const patch = toArchivePatch(p.archive, fallback);
+    if (patch) patches.push(patch);
+  }
+  if (patches.length === 0) throw new SetError(t('tools.setModelPatchRequired'));
+  const result = service.applyPatches(patches);
+  const lines = [
+    t('tools.setModelUpdated', { updated: result.updated.length }),
+    ...(result.updated.length > 0 ? [`updated: ${result.updated.join(', ')}`] : []),
+    ...(result.missing.length > 0 ? [`missing: ${result.missing.join(', ')}`] : []),
+  ];
+  return textResult(lines.join('\n'), {
+    kind: 'model',
+    action: 'update',
+    updated: result.updated,
+    missing: result.missing,
+  });
+}
+
+function deleteModelArchive(p: SetParams, ctx: ToolContext): ToolResult {
+  const service = resolveModelArchive(ctx);
+  let modelId = typeof p.modelId === 'string' ? p.modelId.trim() : '';
+  if (!modelId && typeof p.model === 'string' && p.model.trim()) {
+    const config = ctx.services.tryResolve<ConfigService>(ServiceNames.CONFIG_SERVICE);
+    if (!config) throw new SetError(t('tools.setConfigUnavailable'));
+    const target = p.model.trim();
+    const hits = flattenModels(config.getApiConfig()).filter((m) => m.model === target);
+    if (hits.length !== 1) {
+      throw new SetError(t('tools.setModelNotFound', { name: target }));
+    }
+    modelId = hits[0].id;
+  }
+  if (!modelId) throw new SetError(t('tools.setNameRequired'));
+  const existed = service.get(modelId) !== null;
+  service.remove(modelId);
+  return textResult(t('tools.setDeleted', { kind: 'model', name: modelId }), {
+    kind: 'model',
+    action: 'delete',
+    modelId,
+    existed,
+  });
+}
+
+// ============================================================================
 // 分派
 // ============================================================================
 
@@ -544,6 +670,20 @@ async function dispatch(p: SetParams, ctx: ToolContext, env: Environment): Promi
   if (kind === 'mode') {
     if (action !== 'set') throw new SetError(t('tools.setModeActionOnly'));
     return setSessionMode(p, ctx);
+  }
+
+  if (kind === 'model') {
+    switch (action) {
+      case 'list':
+        return listModelArchives(p, ctx);
+      case 'create':
+      case 'update':
+        return updateModelArchives(p, ctx);
+      case 'delete':
+        return deleteModelArchive(p, ctx);
+      default:
+        throw new SetError(t('tools.setActionInvalid'));
+    }
   }
 
   if (action === 'set') {

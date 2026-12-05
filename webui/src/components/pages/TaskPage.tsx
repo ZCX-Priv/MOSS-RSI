@@ -496,6 +496,8 @@ export function TaskPage({ onOpenOverlay }: TaskPageProps) {
   /** token 名单：队列预览 / 标题剥离用（与气泡渲染同口径） */
   const lookups = useMentionLookups();
   const isGenerating = useStore((s) => s.generatingBySession[taskId] ?? false);
+  /** run 阶段：自动选模中时尾部占位显示「选择模型中」，完成后切回「响应中」 */
+  const runPhase = useStore((s) => s.runPhaseBySession[taskId]);
   const isSending = useStore((s) => s.sendingBySession[taskId] ?? false);
   const isStopping = useStore((s) => s.stoppingBySession[taskId] ?? false);
   /** 会话恢复 / 尾部同步：与「空闲」是互斥展示态（不能同时显示两个矛盾状态） */
@@ -822,6 +824,8 @@ export function TaskPage({ onOpenOverlay }: TaskPageProps) {
       (tail.thinking ?? '').trim().length > 0 ||
       (tail.toolCalls?.length ?? 0) > 0);
   const showTailThinking = isGenerating && !tailHasVisibleOutput;
+  const thinkingText =
+    runPhase === 'selecting-model' ? t('task.selectingModel') : t('task.thinking');
 
   // ===== 右侧面板 Tab 切换状态机 =====
   // 默认"系统"；仅当 LLM 真实读取文件（WS context-updated，read/grep/glob）时自动切到"文件"；
@@ -1745,7 +1749,7 @@ export function TaskPage({ onOpenOverlay }: TaskPageProps) {
                   {showTailThinking ? (
                     <div className="flex items-center gap-2 pb-2 text-muted-foreground">
                       <Loader2 className="size-4 animate-spin" />
-                      <span className="text-sm">{t('task.thinking')}</span>
+                      <span className="text-sm">{thinkingText}</span>
                     </div>
                   ) : (
                     <div className="h-2" />
@@ -1764,7 +1768,7 @@ export function TaskPage({ onOpenOverlay }: TaskPageProps) {
               {isGenerating && (
                 <div className="flex items-center gap-2 text-muted-foreground">
                   <Loader2 className="size-4 animate-spin" />
-                  <span className="text-sm">{t('task.thinking')}</span>
+                  <span className="text-sm">{thinkingText}</span>
                 </div>
               )}
             </div>
@@ -2590,7 +2594,9 @@ function ContextStackedBar({ stats }: { stats: ContextStats }) {
     );
   }
   if (compaction?.enabled) {
-    const threshold = window * compaction.compactRatio;
+    // 阈值口径：可用输入预算（window − max_tokens − 余量），不是窗口本身
+    const usable = stats.usableInputTokens ?? window;
+    const threshold = usable * compaction.compactRatio;
     const left = threshold - total;
     titleLines.push(
       left >= 0
@@ -2599,6 +2605,14 @@ function ContextStackedBar({ stats }: { stats: ContextStats }) {
             left: formatTokens(left),
           })
         : t('context.hoverCompactReached', { threshold: formatTokens(threshold) }),
+    );
+  }
+  if ((stats.blocks?.length ?? 0) > 0 || (stats.foldedMessages ?? 0) > 0) {
+    titleLines.push(
+      t('context.hoverBlocks', {
+        blocks: stats.blocks?.length ?? 0,
+        folded: stats.foldedMessages ?? 0,
+      }),
     );
   }
   const barTitle = titleLines.join('\n');
@@ -2902,9 +2916,9 @@ const MessageBubble = memo(function MessageBubble({ sessionId, message, orderBas
       </div>
     );
   }
-  // 上下文压缩卡片：独立于普通气泡的居中卡片（前后 token 对比 + 摘要可展开）
+  // 上下文压缩卡片：独立于普通气泡的居中卡片（前后 token 对比 + 摘要可展开 + 原文可恢复）
   if (message.compaction) {
-    return <CompactionCard compaction={message.compaction} />;
+    return <CompactionCard compaction={message.compaction} sessionId={sessionId} />;
   }
   // 轮数触顶提示卡：居中卡片（上限说明 + 继续执行按钮）
   if (message.maxTurnsNotice) {

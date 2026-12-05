@@ -10,11 +10,15 @@ import type { UnifiedMessage } from '../llm/types';
 // ============================================================================
 
 export interface CompactionConfig {
-  /** 是否启用自动压缩 */
+  /** 是否启用自动压缩（强制阈值/应急阈值下的引擎兜底） */
   enabled: boolean;
-  /** 触发阈值：估算 token ≥ 窗口 × compactRatio 时压缩 */
+  /**
+   * 强制压缩阈值（旧字段，兼容保留）：
+   * 语义已改为「可用输入预算的比例」——used ≥ usableInput × compactRatio 时强制 nudge/自动压缩。
+   * 不再是窗口比例（旧实现窗口 × 0.8 未扣除 max_tokens，是压缩后 400 的直接成因之一）。
+   */
   compactRatio: number;
-  /** 尾部逐字保留比例（占窗口） */
+  /** 尾部逐字保留比例（兼容字段；映射为 recentZoneTokens = min(窗口 × 本值, recentZoneTokens)） */
   tailKeepRatio: number;
   /** 摘要输出上限 token */
   summaryMaxTokens: number;
@@ -45,6 +49,20 @@ export interface CompactionConfig {
   cooldownGrowthMinTokens: number;
   /** 冷却增长窗口比例（与下限取较大者） */
   cooldownGrowthWindowRatio: number;
+  /** 强制压缩阈值（可用输入预算比例；0.75 = 75%） */
+  maxContextRatio: number;
+  /** 应急压缩阈值（可用输入预算比例；0.95 = 95%，超过即引擎强制兜底） */
+  emergencyRatio: number;
+  /** 增长门控软 nudge：自上次提醒/压缩以来新增可压缩 token ≥ 本值时提醒模型自主压缩 */
+  growthNudgeTokens: number;
+  /** 最近工作区逐字保留 token（默认 50000；与 tailKeepRatio 取较小值） */
+  recentZoneTokens: number;
+  /** 单次摘要请求的最大输入 token（超出按消息边界分片，避免摘要请求自身超窗 400） */
+  maxSummaryInputTokens: number;
+  /** 是否注入模型自主压缩 nudge（关闭后仅强制/应急阈值生效） */
+  nudgeEnabled: boolean;
+  /** 单条工具结果进入上下文的字节上限（超出落盘 + 头尾占位；0 = 不限制） */
+  toolResultMaxBytes: number;
 }
 
 /** 图片发送前优化配置（TinyPNG 式压缩；减少请求体字节同时保留细节） */
@@ -231,6 +249,13 @@ export const DEFAULT_COMPACTION_CONFIG: CompactionConfig = {
   cooldownMs: 60000,
   cooldownGrowthMinTokens: 8000,
   cooldownGrowthWindowRatio: 0.02,
+  maxContextRatio: 0.75,
+  emergencyRatio: 0.95,
+  growthNudgeTokens: 50000,
+  recentZoneTokens: 50000,
+  maxSummaryInputTokens: 200000,
+  nudgeEnabled: true,
+  toolResultMaxBytes: 200 * 1024,
 };
 
 export const DEFAULT_IMAGE_OPTIMIZATION_CONFIG: ImageOptimizationConfig = {
@@ -338,6 +363,8 @@ export const DEFAULT_CONTEXT_CONFIG: ContextEngineConfig = {
 export interface ContextMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content: string;
+  /** 稳定消息引用（m00001…；永不变、永不复用；模型可见、随消息持久化） */
+  ref?: string;
   /** 用户消息附带的附件绝对路径（role=user；view-builder 据此读盘编码图片） */
   attachments?: string[];
   /** 工具结果附带的图片绝对路径（role=tool；view-builder 据此读盘编码图片） */
@@ -368,8 +395,34 @@ export interface ContextMessage {
   timestamp?: string;
   /** 软删除标记（消息撤回）：发送视图过滤 */
   deletedAt?: string;
-  /** 压缩标记：已被压缩摘要替代。发送视图排除 */
+  /**
+   * 压缩标记（旧数据兼容）：已被压缩摘要替代。发送视图排除。
+   * 新实现使用 foldedAt/foldedBy，原文保留在 session 中，仅从发送视图排除。
+   */
   compacted?: boolean;
+  /** 折叠标记：该消息已被折叠进上下文块（发送视图排除；原文保留，可检索/解压） */
+  foldedAt?: string;
+  /** 所属上下文块 id（b1、b2…；与 foldedAt 同时写入） */
+  foldedBy?: string;
+}
+
+/** 上下文块（一次折叠产物；一级块链，不做多代分层） */
+export interface ContextBlock {
+  /** 块 id（b1、b2…；单调递增、永不复用） */
+  id: string;
+  /** 覆盖的消息 ref（升序） */
+  refs: string[];
+  /** 摘要全文（不含 <context-block> 标签） */
+  summary: string;
+  /** 摘要 token 估算 */
+  summaryTokens: number;
+  /** 被折叠区 token 估算（折叠前） */
+  sourceTokens: number;
+  /** 触发方式：模型主动 / 引擎自动 / 用户手动 */
+  trigger: 'model' | 'auto' | 'manual';
+  createdAt: string;
+  /** carrier 消息自身的 ref（视图定位/前端卡片定位） */
+  carrierRef?: string;
 }
 
 /** 环境上下文锚定信息（会话创建时生成，append-only 保证前缀稳定） */
@@ -401,6 +454,36 @@ export interface CompactionRecord {
   summaryModel: string;
   /** 摘要生成耗时 ms */
   durationMs: number;
+  /** 本次压缩产生的上下文块 id（新实现；旧记录无此字段） */
+  blockId?: string;
+  /** 本次压缩覆盖的消息 ref 范围（新实现；旧记录无此字段） */
+  refs?: string[];
+}
+
+/** 会话级真实 usage 锚点（上下文占用真源：上一轮 provider 返回的精确 promptTokens） */
+export interface ContextUsageAnchor {
+  /** 上一轮真实输入 token（provider 上报） */
+  promptTokens: number;
+  /** 上一轮发送视图的估算 token（含 tools schema 预留；用于校准比例） */
+  viewEstimate: number;
+  /** 最近一次记录的模型（换模型后旧锚点失效） */
+  model: string;
+  /** 记录时间 ISO 8601 */
+  at: string;
+}
+
+/** 软 nudge 水位（增长门控；避免每轮重复注入） */
+export interface ContextNudgeState {
+  /** 上次注入时间戳 ms */
+  lastAt: number;
+  /** 上次注入时的新增消息 ref 水位（最新 ref） */
+  lastGrowthRef: string;
+  /** 上次注入时所在的占用档位（floor(used/usableInput/bandStep)） */
+  lastBand: number;
+  /** 上次注入时的估算占用 token */
+  lastTokens: number;
+  /** 上次注入类型（前端指示器） */
+  lastKind?: 'soft' | 'force' | 'emergency' | 'none';
 }
 
 /** 引擎可见的会话结构（agent Session 的结构子集；鸭子类型注入避免循环依赖） */
@@ -409,6 +492,14 @@ export interface ContextSessionLike {
   messages: ContextMessage[];
   envContext?: EnvContextInfo;
   compactions?: CompactionRecord[];
+  /** 上下文块（折叠产物；随 session 落盘） */
+  contextBlocks?: ContextBlock[];
+  /** ref 单调序号（永不复用；随 session 落盘） */
+  contextRefSeq?: number;
+  /** 真实 usage 锚点（最近一次成功请求；随 session 落盘，重启恢复） */
+  contextUsageAnchor?: ContextUsageAnchor;
+  /** 软 nudge 水位（增长门控；随 session 落盘） */
+  contextNudgeState?: ContextNudgeState;
   /** 会话级持久化遥测（真实 usage + 命中样本；随 session 落盘，重启恢复） */
   contextTelemetry?: SessionContextTelemetry;
   /** 规则引擎注入状态（paths 规则去重水位；随 session 落盘） */
@@ -534,6 +625,8 @@ export interface ContextBreakdown {
   rules: number;
   /** 记忆召回消息（memory-l1 锚定 + memory-recall 临时） */
   memory: number;
+  /** 图片 token 估算（多模态；文本模型为 0） */
+  images: number;
   total: number;
 }
 
@@ -608,8 +701,12 @@ export interface ContextStats {
   model: { id: string; name: string };
   breakdown: ContextBreakdown;
   windowTokens: number;
-  /** 本轮发送估算 token 占窗口百分比 */
+  /** 可用输入预算（window - max_tokens - 余量；所有压缩阈值基于它） */
+  usableInputTokens: number;
+  /** 本轮发送估算 token 占窗口百分比（真实锚定口径优先） */
   usedPercent: number;
+  /** 真实锚定占用（上一轮 promptTokens；无锚点为 null） */
+  usedTokensReal: number | null;
   /** 最近一次请求的真实 usage（LLM 上报；无样本为 null；前端实时指标栏数据源） */
   lastUsage: {
     promptTokens: number;
@@ -618,12 +715,24 @@ export interface ContextStats {
   } | null;
   compaction: {
     enabled: boolean;
+    /** 强制压缩阈值（可用输入预算比例） */
     compactRatio: number;
-    /** 已压缩消息条数 */
+    /** 已压缩消息条数（历史累计） */
     compactedMessages: number;
     /** 活跃摘要 token */
     activeSummaryTokens: number;
     lastCompaction?: CompactionRecord;
+  };
+  /** 上下文块列表（折叠产物） */
+  blocks: ContextBlock[];
+  /** 已折叠（视图排除、原文保留）的消息条数 */
+  foldedMessages: number;
+  /** 软 nudge 状态（前端指示器） */
+  nudge: {
+    /** 上次 nudge 触发方式 */
+    lastKind: 'soft' | 'force' | 'emergency' | 'none';
+    /** 上次 nudge 时间戳 ms（0 = 从未） */
+    lastAt: number;
   };
   cacheHits: CacheHitSample[];
   /** 近样本平均命中率（无样本为 null） */

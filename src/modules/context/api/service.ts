@@ -51,8 +51,16 @@ import {
   type GovernorDeps,
 } from '../governor';
 import { resolveSummaryModel } from '../compressor';
+import { planCompaction } from '../compressor/planner';
 import { ensureContextPrompts } from '../prompt-loader';
 import { isReasoningContentProvider } from '../../llm/providers/openai-chat';
+import { ensureMessageRefs, parseRef, resolveRefRange } from '../context-refs';
+import { estimateMessagesTokens } from '../budgeter/estimator';
+import type { ContextBlock } from '../types';
+import { findBlockById, findBlockByRef, blockRefsRange, carrierBlockId } from '../blocks/store';
+import { searchContextMessages } from '../search';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 /** 本地自然日 key（YYYY-MM-DD；概览按日遥测的桶键） */
 function localDayKey(date: Date): string {
@@ -83,6 +91,12 @@ interface SessionTelemetry {
   lastSentChars: number;
   /** 上次发送视图对应的模型（校准必须按模型分键，否则切换模型后比率污染） */
   lastSentModel: string;
+  /** 上次发送视图的估算 token（未校准口径；校准比率的分母） */
+  lastViewEstimate: number;
+  /** 上次请求的 tools schema 估算 token（校准分母的固定开销） */
+  lastToolsReserve: number;
+  /** 上次请求的 max_tokens（可用输入预算 = window - 本值 - 余量） */
+  lastMaxOutputTokens: number;
 }
 
 export interface ContextEngineServiceDeps {
@@ -98,6 +112,10 @@ export interface PrepareRequestOptions {
   modelDisplayName: string;
   /** 上下文窗口 token；缺省从模型配置 contextWindow 解析 */
   windowTokens?: number;
+  /** 本轮请求 max_tokens（输出预算；计算可用输入预算必须扣除） */
+  maxOutputTokens?: number;
+  /** tools schema 的 token 估算（由 agent 传入；校准分母包含它） */
+  toolsTokensEstimate?: number;
   /** 动态系统提示附加段（PTC SDK；由 agent 引擎按当前工具集生成） */
   promptExtras?: PromptExtraSection[] | null;
 }
@@ -234,6 +252,10 @@ export class ContextEngineServiceImpl {
       model: opts.model,
       modelDisplayName: opts.modelDisplayName,
       windowTokens,
+      ...(opts.maxOutputTokens !== undefined ? { maxOutputTokens: opts.maxOutputTokens } : {}),
+      ...(opts.toolsTokensEstimate !== undefined
+        ? { toolsTokensEstimate: opts.toolsTokensEstimate }
+        : {}),
       promptExtras: opts.promptExtras ?? null,
       includeThinking,
     });
@@ -276,6 +298,10 @@ export class ContextEngineServiceImpl {
     t.lastSystemSections = sections;
     t.lastSentChars = sentChars;
     t.lastSentModel = opts.model;
+    // 校准分母：视图估算（未校准口径）+ tools schema 固定开销
+    t.lastViewEstimate = prepared.breakdown.total;
+    t.lastToolsReserve = Math.max(0, opts.toolsTokensEstimate ?? 0);
+    t.lastMaxOutputTokens = Math.max(0, opts.maxOutputTokens ?? 0);
 
     return prepared;
   }
@@ -456,6 +482,51 @@ export class ContextEngineServiceImpl {
     }
   }
 
+  /**
+   * 模型主动折叠指定范围（context 工具 action=compress）：
+   * 模型自写摘要（零额外 LLM 调用）；跳过 busy 检查，以重入锁防并发。
+   */
+  async compressRange(
+    sessionId: string,
+    input: { startRef: string; endRef: string; summary: string },
+  ): Promise<ManualCompactResult> {
+    const session = this.sessionStore?.get(sessionId);
+    if (!session) return { ok: false, reason: 'session not found' };
+    if (this.compactingSessions.has(sessionId)) {
+      return { ok: false, reason: 'compaction already in progress' };
+    }
+    ensureMessageRefs(session);
+    const model = session.contextTelemetry?.lastModel ?? this.resolveMainModel();
+    const windowTokens = this.resolveWindowTokens(model);
+    const deps = this.buildGovernorDeps(model);
+    this.compactingSessions.add(sessionId);
+    try {
+      const outcome = await governorManualCompact(deps, {
+        session,
+        cwd: session.lastCwd ?? this.lastCwd ?? process.cwd(),
+        model,
+        modelDisplayName: model,
+        windowTokens,
+        range: { startRef: input.startRef, endRef: input.endRef },
+        summary: input.summary,
+      });
+      this.noteCompactionOutcome(sessionId, outcome);
+      if (outcome.record) {
+        this.writeCompactionGuard(sessionId, {
+          at: Date.now(),
+          tokens: outcome.record.afterTokens,
+          windowTokens,
+        });
+        return { ok: true, compaction: outcome.record };
+      }
+      return { ok: false, reason: outcome.reason ?? 'compaction not applicable' };
+    } catch (err) {
+      return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    } finally {
+      this.compactingSessions.delete(sessionId);
+    }
+  }
+
   /** 手动压缩预览（确认对话框数据源） */
   previewCompact(sessionId: string): CompactPreview | null {
     const session = this.sessionStore?.get(sessionId);
@@ -474,6 +545,198 @@ export class ContextEngineServiceImpl {
   }
 
   // ========================================================================
+  // 上下文块：取回原文 / 检索 / 状态 / 应急压缩
+  // ========================================================================
+
+  /**
+   * 取回上下文块覆盖的原文。
+   * 默认写入临时文件并返回路径 + 预览（避免把大段原文直接塞回上下文再次超窗）；
+   * inline=true 且内容不超过 maxInlineTokens 时直接返回全文。
+   */
+  decompressBlock(
+    sessionId: string,
+    blockIdOrRef: string,
+    opts: { inline?: boolean; maxInlineTokens?: number } = {},
+  ): {
+    ok: boolean;
+    reason?: string;
+    blockId?: string;
+    refs?: string[];
+    tokens?: number;
+    content?: string;
+    path?: string;
+    preview?: string;
+  } {
+    const session = this.sessionStore?.get(sessionId);
+    if (!session) return { ok: false, reason: 'session not found' };
+    ensureMessageRefs(session);
+    const block =
+      findBlockById(session, blockIdOrRef) ??
+      findBlockByRef(session, blockIdOrRef) ??
+      (() => {
+        const refNum = parseRef(blockIdOrRef);
+        if (refNum === null) return undefined;
+        return (session.contextBlocks ?? []).find(b => b.refs.includes(blockIdOrRef));
+      })();
+    if (!block) return { ok: false, reason: `block not found: ${blockIdOrRef}` };
+
+    const refSet = new Set(block.refs);
+    const messages = session.messages.filter(m => m.ref && refSet.has(m.ref));
+    if (messages.length === 0) {
+      return { ok: false, reason: `block ${block.id} has no original messages (already compacted by old version?)` };
+    }
+    const tokens = estimateMessagesTokens(messages);
+    const maxInline = Math.max(500, opts.maxInlineTokens ?? 8000);
+    const header = `# Context Block ${block.id} (${blockRefsRange(block)})\n\n触发：${block.trigger} · 创建：${block.createdAt}\n\n`;
+    const body = messages
+      .map(m => `## [${m.ref}] ${m.role}${m.name ? ` (${m.name})` : ''}${m.timestamp ? ` ${m.timestamp}` : ''}\n\n${m.content}`)
+      .join('\n\n---\n\n');
+    const text = `${header}${body}`;
+
+    if (opts.inline === true) {
+      if (tokens > maxInline) {
+        return {
+          ok: false,
+          reason: `block too large for inline (${tokens} tokens > ${maxInline}); call again without inline to write a file`,
+          blockId: block.id,
+          refs: block.refs,
+          tokens,
+        };
+      }
+      return { ok: true, blockId: block.id, refs: block.refs, tokens, content: text };
+    }
+
+    const dir = join(this.env.dataDir, 'agent', 'tmp', 'context', sessionId);
+    const path = join(dir, `${block.id}.md`);
+    try {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path, text, 'utf8');
+    } catch (err) {
+      return {
+        ok: false,
+        reason: `write decompressed file failed: ${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
+    return {
+      ok: true,
+      blockId: block.id,
+      refs: block.refs,
+      tokens,
+      path,
+      preview: text.slice(0, 2000),
+    };
+  }
+
+  /** 会话内检索（含已折叠原文；返回稳定 ref） */
+  searchContext(
+    sessionId: string,
+    query: string,
+    opts: { topK?: number; includeTool?: boolean; includeFolded?: boolean } = {},
+  ): { ok: boolean; reason?: string; hits: ReturnType<typeof searchContextMessages> } {
+    const session = this.sessionStore?.get(sessionId);
+    if (!session) return { ok: false, reason: 'session not found', hits: [] };
+    ensureMessageRefs(session);
+    return { ok: true, hits: searchContextMessages(session, query, opts) };
+  }
+
+  /** 上下文状态（工具 action=status / 前端面板）：用量、块、候选区间、nudge */
+  getContextStatus(sessionId: string): {
+    sessionId: string;
+    usedTokens: number;
+    usedTokensReal: number | null;
+    usableInputTokens: number;
+    windowTokens: number;
+    percentOfUsable: number;
+    blocks: ContextBlock[];
+    foldedMessages: number;
+    candidates: Array<{ startRef?: string; endRef?: string; tokens: number; count: number }>;
+    nudge: { lastKind: string; lastAt: number };
+  } | null {
+    const session = this.sessionStore?.get(sessionId);
+    if (!session) return null;
+    ensureMessageRefs(session);
+    const t = this.ensureTelemetry(sessionId);
+    const config = this.getConfig();
+    const model = session.contextTelemetry?.lastModel ?? this.resolveMainModel();
+    const windowTokens = t.lastWindowTokens || this.resolveWindowTokens(model);
+    const maxOutput = Math.max(0, t.lastMaxOutputTokens);
+    const usableInputTokens = Math.max(1, windowTokens - maxOutput - 2048);
+    const anchor = session.contextUsageAnchor;
+    const usedTokens = anchor?.promptTokens ?? session.contextTelemetry?.lastUsage?.promptTokens ?? t.lastBreakdown?.total ?? 0;
+    const active = session.messages.filter(m => !m.deletedAt && !m.foldedAt && !m.compacted);
+    const plan = planCompaction(active, {
+      recentZoneTokens: Math.min(
+        config.compaction.recentZoneTokens,
+        Math.max(1, Math.floor(usableInputTokens * config.compaction.tailKeepRatio)),
+      ),
+      minFoldTokens: 1,
+      minCompactMessages: 2,
+      recentMessages: 5,
+    });
+    return {
+      sessionId,
+      usedTokens,
+      usedTokensReal: anchor?.promptTokens ?? null,
+      usableInputTokens,
+      windowTokens,
+      percentOfUsable: usableInputTokens > 0 ? Math.round((usedTokens / usableInputTokens) * 100) : 0,
+      blocks: [...(session.contextBlocks ?? [])],
+      foldedMessages: session.messages.filter(m => m.foldedAt && !m.deletedAt).length,
+      candidates: plan.ok
+        ? plan.candidates.map(c => ({
+            ...(c.startRef ? { startRef: c.startRef } : {}),
+            ...(c.endRef ? { endRef: c.endRef } : {}),
+            tokens: c.tokens,
+            count: c.count,
+          }))
+        : [],
+      nudge: {
+        lastKind: session.contextNudgeState?.lastKind ?? 'none',
+        lastAt: session.contextNudgeState?.lastAt ?? 0,
+      },
+    };
+  }
+
+  /**
+   * 400 兜底：强制压缩一次（跳过 busy 检查；与 compactNow 同一重入锁）。
+   * agent 捕获 context_length 类 400 后调用；失败时由下一轮视图预算裁剪兜底。
+   */
+  async forceEmergencyCompact(sessionId: string): Promise<{ ok: boolean; reason?: string }> {
+    const session = this.sessionStore?.get(sessionId);
+    if (!session) return { ok: false, reason: 'session not found' };
+    if (this.compactingSessions.has(sessionId)) {
+      return { ok: false, reason: 'compaction already in progress' };
+    }
+    const model = session.contextTelemetry?.lastModel ?? this.resolveMainModel();
+    const windowTokens = this.resolveWindowTokens(model);
+    const deps = this.buildGovernorDeps(model);
+    this.compactingSessions.add(sessionId);
+    try {
+      const outcome = await governorManualCompact(deps, {
+        session,
+        cwd: session.lastCwd ?? this.lastCwd ?? process.cwd(),
+        model,
+        modelDisplayName: model,
+        windowTokens,
+      });
+      this.noteCompactionOutcome(sessionId, outcome);
+      if (outcome.record) {
+        this.writeCompactionGuard(sessionId, {
+          at: Date.now(),
+          tokens: outcome.record.afterTokens,
+          windowTokens,
+        });
+        return { ok: true };
+      }
+      return { ok: false, reason: outcome.reason ?? 'compaction not applicable' };
+    } catch (err) {
+      return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    } finally {
+      this.compactingSessions.delete(sessionId);
+    }
+  }
+
+  // ========================================================================
   // 统计与遥测
   // ========================================================================
 
@@ -489,39 +752,52 @@ export class ContextEngineServiceImpl {
     }
     const breakdown =
       t.lastBreakdown ??
-      ({ system: 0, env: 0, summary: 0, history: 0, rules: 0, memory: 0, total: 0 } as ContextBreakdown);
+      ({ system: 0, env: 0, summary: 0, history: 0, rules: 0, memory: 0, images: 0, total: 0 } as ContextBreakdown);
     const windowTokens = t.lastWindowTokens || this.resolveWindowTokens(this.resolveMainModel());
-    // 物理折叠后 session.messages 里不再有 compacted 标记，历史累计以 compactions 为准
+    // 历史累计以 compactions 为准（折叠不删除消息，compactedCount 是折叠条数）
     const compactedMessages = (session.compactions ?? []).reduce((sum, c) => sum + c.compactedCount, 0);
-    const activeSummary = session.messages.find(
-      m => m.name === 'compaction-summary' && !m.compacted && !m.deletedAt,
-    );
-    const summaryTokens = activeSummary ? Math.ceil(activeSummary.content.length * 0.4) : 0;
+    const blocks = session.contextBlocks ?? [];
+    const summaryTokens = blocks.reduce((sum, b) => sum + b.summaryTokens, 0);
     // 真实 usage 与命中样本：session.contextTelemetry 单一真源（持久化，重启恢复）
     const cacheHits = session.contextTelemetry?.cacheHits ?? [];
     const avgHitRate =
       cacheHits.length > 0
         ? cacheHits.reduce((s, x) => s + x.hitRate, 0) / cacheHits.length
         : null;
-    // 统一口径：占用优先用真实 promptTokens（与前端 StatsBar"输入"同源同值）
-    const usedTokens = session.contextTelemetry?.lastUsage?.promptTokens ?? breakdown.total;
+    // 占用口径：真实 usage 锚点优先（与引擎阈值/StatsBar 同源）
+    const anchor = session.contextUsageAnchor;
+    const usedTokens = anchor?.promptTokens ?? session.contextTelemetry?.lastUsage?.promptTokens ?? breakdown.total;
+    const usedTokensReal = anchor?.promptTokens ?? session.contextTelemetry?.lastUsage?.promptTokens ?? null;
+    // 可用输入预算 = window - max_tokens - 余量（引擎阈值口径）
+    const maxOutput = Math.max(0, t.lastMaxOutputTokens);
+    const usableInputTokens = Math.max(1, windowTokens - maxOutput - 2048);
     const modelId = session.contextTelemetry?.lastModel ?? this.resolveMainModel();
+    const foldedMessages = session.messages.filter(m => m.foldedAt && !m.deletedAt).length;
+    const nudgeState = session.contextNudgeState;
 
     return {
       sessionId,
       model: { id: modelId, name: this.lookupModelName(modelId) },
       breakdown,
       windowTokens,
+      usableInputTokens,
       usedPercent: windowTokens > 0 ? Math.round((usedTokens / windowTokens) * 100) : 0,
+      usedTokensReal,
       lastUsage: session.contextTelemetry?.lastUsage ?? null,
       compaction: {
         enabled: config.compaction.enabled,
-        compactRatio: config.compaction.compactRatio,
+        compactRatio: config.compaction.maxContextRatio,
         compactedMessages,
         activeSummaryTokens: summaryTokens,
         ...(session.compactions && session.compactions.length > 0
           ? { lastCompaction: session.compactions[session.compactions.length - 1] }
           : {}),
+      },
+      blocks: [...blocks],
+      foldedMessages,
+      nudge: {
+        lastKind: nudgeState?.lastKind ?? 'none',
+        lastAt: nudgeState?.lastAt ?? 0,
       },
       cacheHits: [...cacheHits],
       avgHitRate,
@@ -593,6 +869,13 @@ export class ContextEngineServiceImpl {
         usageDaily: daily,
         lastModel: t.lastSentModel || session.contextTelemetry?.lastModel,
       };
+      // 真实 usage 锚点：下一轮压缩阈值/面板显示的统一真源
+      session.contextUsageAnchor = {
+        promptTokens,
+        viewEstimate: Math.max(1, t.lastViewEstimate + t.lastToolsReserve),
+        model: t.lastSentModel || this.resolveMainModel(),
+        at: new Date().toISOString(),
+      };
       try {
         this.sessionStore?.persist(session);
       } catch (err) {
@@ -602,8 +885,12 @@ export class ContextEngineServiceImpl {
         });
       }
     }
-    // tokPerChar 校准（按模型分键；chars 口径：最近一次发送内容）
-    this.calibrator.calibrate(t.lastSentModel || this.resolveMainModel(), promptTokens, t.lastSentChars);
+    // 视图估算 → 真实 token 校准（按模型分键；分母 = 视图估算 + tools 预留）
+    this.calibrator.calibrate(
+      t.lastSentModel || this.resolveMainModel(),
+      promptTokens,
+      t.lastViewEstimate + t.lastToolsReserve,
+    );
 
     // WS 推送实时命中（完整统计：与 onCompaction / stats API 同一数据源 getStats，
     // 避免部分形状 payload 覆盖前端 store 导致渲染崩溃——白屏缺陷根治点）
@@ -649,22 +936,8 @@ export class ContextEngineServiceImpl {
         this.writeCompactionGuard(sessionId, guard);
       },
       getCompactionFailure: (sessionId: string) => this.compactionFailures.get(sessionId),
-      estimateTokensForMessages: (messages) => {
-        if (!this.calibrator.isCalibrated(calibrationKey)) return null;
-        let chars = 0;
-        for (const m of messages) {
-          chars += m.content.length;
-          // 视图按 provider 语义保留了 thinking（Anthropic / DeepSeek）时必须计入，
-          // 否则校准比例与上下文占用会被系统性低估。
-          if (m.thinking) chars += m.thinking.length;
-          if (m.name) chars += m.name.length;
-          if (m.toolCallId) chars += m.toolCallId.length;
-          for (const tc of m.toolCalls ?? []) {
-            chars += tc.id.length + tc.function.name.length + tc.function.arguments.length;
-          }
-        }
-        return this.calibrator.estimateTokens(calibrationKey, chars);
-      },
+      scaleEstimate: (estimateTokens: number) =>
+        this.calibrator.scale(calibrationKey, estimateTokens),
       persistSession: session => this.sessionStore?.persist(session),
       emitWs: (sessionId, message) => this.emitWs(sessionId, message),
       onCompactionFailure: (sessionId, reason) => {
@@ -715,6 +988,9 @@ export class ContextEngineServiceImpl {
         lastSystemSections: [],
         lastSentChars: 0,
         lastSentModel: '',
+        lastViewEstimate: 0,
+        lastToolsReserve: 0,
+        lastMaxOutputTokens: 0,
       };
       this.telemetry.set(sessionId, t);
     }

@@ -448,6 +448,48 @@ export interface UsageOverview {
   sessions: UsageSessionRow[];
 }
 
+/** 模型档案（纯 Markdown，无 front-matter；GET/PUT /api/model-archives/:modelId） */
+export interface ModelArchive {
+  version: 2;
+  modelId: string;
+  providerId: string;
+  apiModel: string;
+  modelName: string;
+  /** 完整 Markdown 正文；第二页唯一编辑源 */
+  markdown: string;
+  generatedAt: string;
+  updatedAt: string;
+  source: 'ai' | 'manual' | 'agent';
+}
+
+/** 档案摘要（GET /api/model-archives） */
+export interface ModelArchiveSummary {
+  modelId: string;
+  modelName: string;
+  apiModel: string;
+  providerId: string;
+  /** 是否已建档（markdown 非空） */
+  built: boolean;
+  updatedAt: string;
+  source: ModelArchive['source'];
+}
+
+/** 会话级自动选模状态 */
+export interface AutoModelState {
+  enabled: boolean;
+  modelId?: string;
+  modelName?: string;
+  /** 自动选择的推理挡位 effort */
+  reasoningEffort?: string;
+  /** 挡位显示名（来自模型 thinkingLevels） */
+  reasoningLabel?: string;
+  reason?: string;
+  fallback?: boolean;
+}
+
+/** 运行阶段：selecting-model = 自动选模中；responding = 正常响应中 */
+export type RunPhase = 'selecting-model' | 'responding';
+
 /** GET /api/session/:id/state（刷新/重连恢复「不丢状态」的契约） */
 export interface SessionState {
   sessionId: string;
@@ -469,6 +511,10 @@ export interface SessionState {
     ruleSuggestion?: string;
   }>;
   permissionMode?: 'ask' | 'auto' | 'skip';
+  /** 会话级自动选模状态（选择器 Switch / 已选模型恢复） */
+  autoModel?: AutoModelState;
+  /** 运行阶段（运行中才有值；刷新恢复「选择模型中」占位） */
+  phase?: RunPhase;
   lastRunStats?: RunStats;
   /** 最近一次 run 的失败（新 run 开始清空；刷新/重连恢复错误态） */
   lastError?: { message: string; at: string };
@@ -480,6 +526,8 @@ export interface SessionSubscribedPayload {
   /** 后端权威错误态（最近一次 run 是否失败） */
   error?: boolean;
   runId?: string;
+  /** 运行阶段（运行中才有值） */
+  phase?: RunPhase;
   totalMessages?: number;
   newestIndex?: number;
   liveDraft?: LiveDraftPayload | null;
@@ -541,6 +589,13 @@ export interface AppConfig {
       /** 子代理思维链翻译（主开关开启后生效） */
       subagent: boolean;
       /** 翻译模型 id；'' = 继承主模型 */
+      model: string;
+      /** 推理挡位（off/none 关闭思考） */
+      reasoningEffort: string;
+    };
+    /** 自动选择模型：规则粗筛 + AI 精选所用的 AI 模型（旧配置缺失时按默认值处理） */
+    modelSelector?: {
+      /** 选模 AI 模型 id；'' = 继承主模型 */
       model: string;
       /** 推理挡位（off/none 关闭思考） */
       reasoningEffort: string;
@@ -662,12 +717,27 @@ export type ThinkingEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'x
 /** config.context.compaction 段 */
 export interface CompactionConfig {
   enabled: boolean;
+  /** 强制压缩阈值（可用输入预算比例；旧字段名保留） */
   compactRatio: number;
   tailKeepRatio: number;
   summaryMaxTokens: number;
   minFoldTokens: number;
   /** 'inherit' = 主模型；否则为模型 id */
   summaryModel: string;
+  /** 强制压缩阈值（可用输入预算比例；默认 0.75；旧配置缺失时后端补默认） */
+  maxContextRatio?: number;
+  /** 应急压缩阈值（默认 0.95） */
+  emergencyRatio?: number;
+  /** 软 nudge 增长门控（默认 50000 tokens） */
+  growthNudgeTokens?: number;
+  /** 最近工作区逐字保留 token（默认 50000） */
+  recentZoneTokens?: number;
+  /** 单次摘要请求最大输入 token（默认 200000） */
+  maxSummaryInputTokens?: number;
+  /** 是否注入模型自主压缩 nudge */
+  nudgeEnabled?: boolean;
+  /** 单条工具结果字节上限（默认 200KB） */
+  toolResultMaxBytes?: number;
 }
 
 /** config.context.healer 段 */
@@ -1080,6 +1150,18 @@ export interface ImProvisioningSnapshot {
   alreadyConnected?: boolean;
 }
 
+/** 上下文块（折叠产物；GET /api/context/:id/stats 的 blocks 元素） */
+export interface ContextBlock {
+  id: string;
+  refs: string[];
+  summary: string;
+  summaryTokens: number;
+  sourceTokens: number;
+  trigger: 'model' | 'auto' | 'manual';
+  createdAt: string;
+  carrierRef?: string;
+}
+
 /** 压缩历史记录（session.compactions 元素 / GET /api/context/:id/compactions） */
 export interface CompactionRecord {
   id: string;
@@ -1088,12 +1170,16 @@ export interface CompactionRecord {
   beforeTokens: number;
   afterTokens: number;
   compactedCount: number;
-  /** 物理折叠的消息条数（新实现 = compactedCount；旧记录仅标记未折叠时缺省） */
+  /** 折叠的消息条数（新实现 = compactedCount；旧记录缺省） */
   foldedMessageCount?: number;
   summary: string;
   boundaryTimestamp?: string;
   summaryModel: string;
   durationMs: number;
+  /** 本次压缩产生的上下文块 id（新实现） */
+  blockId?: string;
+  /** 本次压缩覆盖的消息 ref 范围（新实现） */
+  refs?: string[];
 }
 
 /** token 构成分解 */
@@ -1133,7 +1219,11 @@ export interface ContextStats {
   model: { id: string; name: string };
   breakdown: ContextBreakdown;
   windowTokens: number;
+  /** 可用输入预算（window - max_tokens - 余量；压缩阈值基于它） */
+  usableInputTokens?: number;
   usedPercent: number;
+  /** 真实锚定占用（上一轮 promptTokens；无锚点为 null） */
+  usedTokensReal?: number | null;
   /** 最近一次请求的真实 usage（LLM 上报；无样本为 null；实时指标栏数据源） */
   lastUsage: {
     promptTokens: number;
@@ -1147,6 +1237,12 @@ export interface ContextStats {
     activeSummaryTokens: number;
     lastCompaction?: CompactionRecord;
   };
+  /** 上下文块（折叠产物） */
+  blocks?: ContextBlock[];
+  /** 已折叠（视图排除、原文保留）的消息条数 */
+  foldedMessages?: number;
+  /** 软 nudge 状态（前端指示器） */
+  nudge?: { lastKind: 'soft' | 'force' | 'emergency' | 'none'; lastAt: number };
   cacheHits: CacheHitSample[];
   avgHitRate: number | null;
   systemSections: SystemSection[];

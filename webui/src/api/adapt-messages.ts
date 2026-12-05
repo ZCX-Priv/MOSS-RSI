@@ -84,6 +84,8 @@ export function adaptAgentMessages(raw: unknown[]): TaskMessage[] {
     //   project-context = 旧版文件索引项目概要锚定，移除索引后仍需过滤旧会话残留）
     if (
       m.name === 'compaction-summary' ||
+      // 上下文块 carrier（新摘要载体）：由压缩卡片展示，原文仍按普通消息显示
+      m.name === 'context-block' ||
       m.name === 'env-context' ||
       m.name === 'day-rollover' ||
       m.name === 'active-rules' ||
@@ -91,6 +93,9 @@ export function adaptAgentMessages(raw: unknown[]): TaskMessage[] {
       m.name === 'memory-recall' ||
       m.name === 'memory-context' ||
       m.name === 'project-context' ||
+      // 上下文 nudge（ephemeral，不落库；防御旧数据）
+      m.name === 'context-nudge' ||
+      m.name === 'context-pressure' ||
       // 多智能体总线注入的 [智能体消息]：模型可见，但不作为用户气泡展示（面板有完整通信记录）
       m.name === 'agent-message'
     ) {

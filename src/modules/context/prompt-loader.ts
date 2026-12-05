@@ -73,6 +73,8 @@ export function ensureContextPrompts(env: Environment): void {
     'compact/compaction.md',
     'heal/tool-error.md',
     'context/pressure.md',
+    'context/doctrine.md',
+    'context/nudge.md',
   ];
   for (const rel of relatives) {
     const dest = join(env.dataDir, 'agent', PROMPT_SUBDIR, rel);

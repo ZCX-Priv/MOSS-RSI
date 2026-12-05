@@ -60,6 +60,7 @@ import type {
   AgentBusMember,
   AgentBusMessage,
   AgentBoardNote,
+  AutoModelState,
 } from '../types/api';
 
 function genId(): string {
@@ -77,7 +78,7 @@ const AGENT_STREAM_EVENT_TYPES = new Set([
   'assistant-text', 'assistant-thinking', 'assistant-thinking-translation',
   'assistant-thinking-translation-start', 'assistant-thinking-translation-end',
   'tool-call-start', 'tool-call-delta', 'tool-call-executing', 'tool-call-end',
-  'run-code-progress',
+  'run-code-progress', 'run-phase',
   'ask', 'stats-updated',
 ]);
 
@@ -400,6 +401,14 @@ export function applyWsMessage(msg: WSMessage, opts?: { silent?: boolean }): voi
     // ======================================================================
     // Agent 事件流（payload 为完整 AgentEvent）
     // ======================================================================
+    case 'run-phase': {
+      if (!sessionId) return;
+      const phase = (msg.payload as { phase?: unknown }).phase;
+      if (phase === 'selecting-model' || phase === 'responding') {
+        useStore.getState().setRunPhase(sessionId, phase);
+      }
+      break;
+    }
     case 'user-message': {
       // 先冲刷上一轮残余流式文本，保证用户消息按时间顺序出现
       flushPending();
@@ -971,6 +980,9 @@ export function applyWsMessage(msg: WSMessage, opts?: { silent?: boolean }): voi
       // running=false → 由编排层判断是否需要尾部补齐后再收尾（避免误判「已完成」）
       if (payload.running === true) {
         useStore.getState().setGenerating(sessionId, true);
+        if (payload.phase === 'selecting-model' || payload.phase === 'responding') {
+          useStore.getState().setRunPhase(sessionId, payload.phase);
+        }
         // 权威 runId 对齐：本地 activeRun 若是旧 run，必须切到后端当前 runId，
         // 否则该 run 的流式分片会被 runId 过滤全部丢弃（「响应中」永挂、刷新才恢复的根因）。
         adoptAuthoritativeRunId(sessionId, payload.runId);
@@ -1283,6 +1295,8 @@ export function applyWsMessage(msg: WSMessage, opts?: { silent?: boolean }): voi
         error?: boolean;
         /** set 工具切换会话权限模式后的实时徽章同步（后端新增；旧后端缺省） */
         permissionMode?: 'ask' | 'auto' | 'skip';
+        /** 会话自动选模状态（开关 / 已锁定模型 / 理由） */
+        autoModel?: AutoModelState;
         /** 该广播所描述的那一轮 run 身份（后端新增；旧后端缺省） */
         runId?: string;
       };
@@ -1365,6 +1379,12 @@ export function applyWsMessage(msg: WSMessage, opts?: { silent?: boolean }): voi
       ) {
         st.setPermissionMode(payload.permissionMode, sid);
       }
+      if (sid && payload.autoModel) st.setAutoModel(sid, payload.autoModel);
+      break;
+    }
+    case 'auto-model.fallback': {
+      const payload = (msg.payload ?? {}) as { reason?: string };
+      toast.info(i18n.t('modelSelector.autoFallback', { reason: payload.reason ?? '' }));
       break;
     }
     case 'task.deleted': {

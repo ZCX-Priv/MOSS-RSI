@@ -4,24 +4,54 @@
 
 import { memo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown, ChevronRight, Package } from 'lucide-react';
+import { ChevronDown, ChevronRight, FileSearch, Package } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { formatDuration } from '@/lib/format-duration';
 import { Button } from '@/components/ui/button';
+import { api } from '../../api/http';
 import type { CompactionRecord } from '../../types/api';
 
 export const CompactionCard = memo(function CompactionCard({
   compaction,
+  sessionId,
 }: {
   compaction: CompactionRecord;
+  sessionId?: string;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const [restorePath, setRestorePath] = useState<string | null>(null);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
 
   const beforeTokens = compaction.beforeTokens ?? 0;
   const afterTokens = compaction.afterTokens ?? 0;
   const saved = Math.max(0, beforeTokens - afterTokens);
   const savedPercent = beforeTokens > 0 ? Math.round((saved / beforeTokens) * 100) : 0;
+  const refsText =
+    compaction.refs && compaction.refs.length > 0
+      ? compaction.refs.length === 1
+        ? compaction.refs[0]
+        : `${compaction.refs[0]}-${compaction.refs[compaction.refs.length - 1]}`
+      : null;
+
+  const handleRestore = async () => {
+    if (!sessionId || !compaction.blockId || restoring) return;
+    setRestoring(true);
+    setRestoreError(null);
+    try {
+      const result = await api.decompressBlock(sessionId, compaction.blockId);
+      if (!result.ok) {
+        setRestoreError(result.reason ?? 'decompress failed');
+      } else if (result.path) {
+        setRestorePath(result.path);
+      }
+    } catch (err) {
+      setRestoreError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRestoring(false);
+    }
+  };
 
   return (
     <div className="flex justify-center py-1">
@@ -75,7 +105,36 @@ export const CompactionCard = memo(function CompactionCard({
               <span>
                 {t('context.summaryModel')}: {compaction.summaryModel}
               </span>
+              {compaction.blockId ? (
+                <span>
+                  {t('context.blockId')}: {compaction.blockId}
+                  {refsText ? `（${refsText}）` : ''}
+                </span>
+              ) : null}
             </div>
+            {compaction.blockId && sessionId ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-6 gap-1 px-2 text-[11px]"
+                  onClick={() => void handleRestore()}
+                  disabled={restoring}
+                >
+                  <FileSearch className="size-3" />
+                  {restoring ? t('context.decompressing') : t('context.decompress')}
+                </Button>
+                {restorePath ? (
+                  <span className="break-all text-[11px] text-success">
+                    {t('context.decompressDone')}: {restorePath}
+                  </span>
+                ) : null}
+                {restoreError ? (
+                  <span className="break-all text-[11px] text-warning">{restoreError}</span>
+                ) : null}
+              </div>
+            ) : null}
             <div className="max-h-64 overflow-y-auto rounded-md bg-background/60 p-2 leading-relaxed">
               <div className="whitespace-pre-wrap break-words">{compaction.summary}</div>
             </div>

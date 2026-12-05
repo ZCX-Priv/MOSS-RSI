@@ -25,6 +25,7 @@ import {
   createSessionNodesHandler,
   createSessionToolResultHandler,
   createTranslateThinkingHandler,
+  createSetSessionModelModeHandler,
 } from './routes/session';
 import {
   createListMcpServersHandler,
@@ -109,6 +110,12 @@ import {
   createUpdateProviderServiceHandler,
   createDeleteProviderServiceHandler,
 } from './routes/providers';
+import {
+  createListModelArchivesHandler,
+  createGetModelArchiveHandler,
+  createSaveModelArchiveHandler,
+  createDeleteModelArchiveHandler,
+} from './routes/model-archives';
 import { createListTodosHandler, createReplaceTodosHandler } from './routes/todos';
 import {
   createLogFilesHandler,
@@ -179,6 +186,8 @@ import {
   createCompactPreviewHandler,
   createManualCompactHandler,
   createSummaryModelsHandler,
+  createContextStatusHandler,
+  createDecompressBlockHandler,
 } from './routes/context';
 import {
   createListRulesHandler,
@@ -415,6 +424,8 @@ class ServerModule implements Module {
     this.router.addRoute({ method: 'GET', pattern: '/api/session/:id', handler: createSessionHistoryHandler(services), auth: true });
     // 会话状态快照（运行态 + 流式草稿 + 待答/待确认）：刷新/重连后「不丢状态」的唯一入口
     this.router.addRoute({ method: 'GET', pattern: '/api/session/:id/state', handler: createSessionStateHandler(services), auth: true });
+    // 会话级自动选模模式（选择器内"自动"Switch）
+    this.router.addRoute({ method: 'PUT', pattern: '/api/sessions/:id/model-mode', handler: createSetSessionModelModeHandler(services), auth: true });
     // 对话节点列表（全部用户提问，不受分页影响；右侧节点导航用）
     this.router.addRoute({ method: 'GET', pattern: '/api/session/:id/nodes', handler: createSessionNodesHandler(services), auth: true });
     // 工具结果按需加载（分页历史只返回轻量投影，展开卡片时才取完整正文/metadata）
@@ -495,13 +506,18 @@ class ServerModule implements Module {
     this.router.addRoute({ method: 'PUT', pattern: '/api/providers/reorder', handler: createReorderProvidersHandler(config), auth: true });
     this.router.addRoute({ method: 'POST', pattern: '/api/providers', handler: createCreateProviderHandler(config), auth: true });
     this.router.addRoute({ method: 'PATCH', pattern: '/api/providers/:id', handler: createUpdateProviderHandler(config), auth: true });
-    this.router.addRoute({ method: 'DELETE', pattern: '/api/providers/:id', handler: createDeleteProviderHandler(config), auth: true });
+    this.router.addRoute({ method: 'DELETE', pattern: '/api/providers/:id', handler: createDeleteProviderHandler(config, services), auth: true });
     this.router.addRoute({ method: 'POST', pattern: '/api/providers/:id/models', handler: createAddProviderModelsHandler(config), auth: true });
     this.router.addRoute({ method: 'POST', pattern: '/api/providers/:id/models/fetch', handler: createFetchProviderModelsHandler(config, this.ctx.logger), auth: true });
     this.router.addRoute({ method: 'POST', pattern: '/api/providers/:id/balance', handler: createProviderBalanceHandler(config, this.ctx.logger), auth: true });
     this.router.addRoute({ method: 'POST', pattern: '/api/providers/:id/models/:modelId/test', handler: createTestProviderModelHandler(services), auth: true });
     this.router.addRoute({ method: 'PATCH', pattern: '/api/providers/:id/models/:modelId', handler: createUpdateProviderModelHandler(config), auth: true });
-    this.router.addRoute({ method: 'DELETE', pattern: '/api/providers/:id/models/:modelId', handler: createDeleteProviderModelHandler(config), auth: true });
+    this.router.addRoute({ method: 'DELETE', pattern: '/api/providers/:id/models/:modelId', handler: createDeleteProviderModelHandler(config, services), auth: true });
+    // 模型档案（自动选模）：查询 / 手工保存 / 删除
+    this.router.addRoute({ method: 'GET', pattern: '/api/model-archives', handler: createListModelArchivesHandler(services), auth: true });
+    this.router.addRoute({ method: 'GET', pattern: '/api/model-archives/:modelId', handler: createGetModelArchiveHandler(services), auth: true });
+    this.router.addRoute({ method: 'PUT', pattern: '/api/model-archives/:modelId', handler: createSaveModelArchiveHandler(services, config), auth: true });
+    this.router.addRoute({ method: 'DELETE', pattern: '/api/model-archives/:modelId', handler: createDeleteModelArchiveHandler(services), auth: true });
     // services（服务商附加服务，当前仅文件存储）
     this.router.addRoute({ method: 'POST', pattern: '/api/providers/:id/services', handler: createAddProviderServiceHandler(config), auth: true });
     this.router.addRoute({ method: 'PATCH', pattern: '/api/providers/:id/services/:serviceId', handler: createUpdateProviderServiceHandler(config), auth: true });
@@ -624,6 +640,8 @@ class ServerModule implements Module {
     this.router.addRoute({ method: 'GET', pattern: '/api/context/:sessionId/compactions', handler: createContextCompactionsHandler(services), auth: true });
     this.router.addRoute({ method: 'GET', pattern: '/api/context/:sessionId/compact-preview', handler: createCompactPreviewHandler(services), auth: true });
     this.router.addRoute({ method: 'POST', pattern: '/api/context/:sessionId/compact', handler: createManualCompactHandler(services), auth: true });
+    this.router.addRoute({ method: 'GET', pattern: '/api/context/:sessionId/context-status', handler: createContextStatusHandler(services), auth: true });
+    this.router.addRoute({ method: 'POST', pattern: '/api/context/:sessionId/blocks/:blockId/decompress', handler: createDecompressBlockHandler(services), auth: true });
 
     // rules（规则引擎：双作用域 CRUD）
     this.router.addRoute({ method: 'GET', pattern: '/api/rules', handler: createListRulesHandler(services), auth: true });

@@ -162,7 +162,8 @@ export default {
 
     const builtinTools = registry
       .listSchemas()
-      .filter((t) => !isPtcForbiddenTool(t.name));
+      .filter((t) => !isPtcForbiddenTool(t.name))
+      .filter((t) => !ctx.toolAllowlist || ctx.toolAllowlist.includes(t.name));
     let mcpTools: Array<{
       name: string;
       description: string;
@@ -170,12 +171,15 @@ export default {
       annotations: Record<string, unknown> | undefined;
     }> = [];
     try {
-      mcpTools = (mcpManager?.listTools() ?? []).map((t) => ({
-        name: `mcp__${t.server}__${t.name}`,
-        description: `[MCP:${t.server}] ${t.description ?? t.name}`,
-        inputSchema: t.inputSchema,
-        annotations: t.annotations as Record<string, unknown> | undefined,
-      }));
+      // 受限白名单场景（模型建档等）：不暴露任何 MCP 工具
+      mcpTools = ctx.toolAllowlist
+        ? []
+        : (mcpManager?.listTools() ?? []).map((t) => ({
+            name: `mcp__${t.server}__${t.name}`,
+            description: `[MCP:${t.server}] ${t.description ?? t.name}`,
+            inputSchema: t.inputSchema,
+            annotations: t.annotations as Record<string, unknown> | undefined,
+          }));
     } catch (error) {
       ctx.logger.warn('run_code: list MCP tools failed', {
         error: error instanceof Error ? error.message : String(error),

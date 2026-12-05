@@ -48,7 +48,7 @@ function processQueueIfPending(sessionId: string): void {
       message: next.content,
       clientMessageId,
       attachments: next.attachments,
-      model: st.currentModel || undefined,
+      model: st.autoModelBySession[sessionId]?.enabled === true ? 'auto' : st.currentModel || undefined,
       workspaceId: st.currentWorkspaceId || undefined,
       cwd: st.workingDirectory || undefined,
       runId,

@@ -224,6 +224,13 @@ export interface AppConfig {
       /** 推理挡位（off/none 关闭思考） */
       reasoningEffort: string;
     };
+    /** 自动选择模型：选模 AI 直接选择模型 + 推理挡位所用的 AI 模型 */
+    modelSelector: {
+      /** 选模 AI 模型 id；'' = 继承主模型 */
+      model: string;
+      /** 推理挡位（off/none 关闭思考） */
+      reasoningEffort: string;
+    };
   };
   /**
    * 运行期电源策略。
@@ -484,6 +491,8 @@ export interface ModelConfig {
   topP?: number;
   /** Top K 0-100；0 表示不发送 */
   topK?: number;
+  /** 模型级思考强度等级库（缺省使用默认库） */
+  thinkingLevels?: ThinkingLevelConfig[];
 }
 
 export interface ConfigService {
@@ -606,4 +615,6 @@ export const ServiceNames = {
   BROWSER: 'browser.service',
   /** 数据迁移服务（由 migration 模块注册：外部 Agent 会话导入 / MOSS 备份导出与恢复） */
   MIGRATION: 'migration.service',
+  /** 模型档案服务（由 model-archive 模块注册：建档 / 自动选模 / 档案读写） */
+  MODEL_ARCHIVE: 'model.archive',
 } as const;

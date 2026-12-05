@@ -7,4 +7,6 @@ export {
   createCompactPreviewHandler,
   createManualCompactHandler,
   createSummaryModelsHandler,
+  createContextStatusHandler,
+  createDecompressBlockHandler,
 } from '../../context/api/routes';

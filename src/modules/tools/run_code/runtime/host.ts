@@ -101,8 +101,8 @@ interface ChildProcessLike {
 
 /** 单条日志上限（超出截断并标注） */
 const MAX_LOG_ENTRY_BYTES = 16 * 1024;
-/** 单次程序日志总预算：防止死循环 console.log 把宿主内存撑爆 */
-const MAX_LOG_TOTAL_BYTES = 4 * 1024 * 1024;
+/** 单次程序日志总预算：与上下文工具结果上限（200KB）同量级；超大输出应写文件而非刷日志 */
+const MAX_LOG_TOTAL_BYTES = 512 * 1024;
 /** 嵌套调用记录条数上限 */
 const MAX_CALL_RECORDS = 100;
 /** 单条调用记录存 UI/历史的正文与 metadata 上限（程序本身仍拿到完整结果） */

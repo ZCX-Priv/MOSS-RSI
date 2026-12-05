@@ -206,6 +206,7 @@ type AgentEngineWithTasks = AgentEngine & {
   ) => boolean;
   getHistory?: (id: string) => unknown[];
   getPermissionMode?: (id: string) => 'ask' | 'auto' | 'skip' | undefined;
+  getAutoModelState?: (id: string) => unknown;
   deleteSession?: (id: string) => void;
 };
 
@@ -344,6 +345,8 @@ export function createGetTaskHandler(services: ServiceRegistry, env: Environment
 
     // 会话级权限模式（前端刷新后恢复 PermissionModeSelector 徽章）
     const permissionMode = engine.getPermissionMode?.(id) ?? undefined;
+    // 会话级自动选模状态（前端刷新后恢复选择器 Switch / 已选模型）
+    const autoModel = engine.getAutoModelState?.(id) ?? undefined;
 
     return {
       status: 200,
@@ -353,6 +356,7 @@ export function createGetTaskHandler(services: ServiceRegistry, env: Environment
         todos,
         contextFiles,
         ...(permissionMode ? { permissionMode } : {}),
+        ...(autoModel ? { autoModel } : {}),
       },
     };
   };

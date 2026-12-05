@@ -8,6 +8,7 @@ import { ServiceNames } from '../../core/types';
 import type { WSMessage, WSMessageHandler, WSConnection } from './types';
 import type { AgentEngine, AgentEvent, GuidanceMessage, TerminalService, InterpreterKind } from '../contracts';
 import type { AutomationService } from '../automation';
+import type { ModelArchiveService } from '../model-archive/types';
 import { ErrorCode } from '../../core/error-codes';
 import { SYSTEM_SCOPE } from '../filesys/roots';
 import { VoiceSessionHost } from './voice-session-host';
@@ -30,6 +31,8 @@ interface ConnectionState {
   bytesSent: number;
   /** 连续背压/丢帧计数（超过阈值主动断开，避免后端无限缓冲） */
   backpressureStreak: number;
+  /** 该连接发起的模型建档请求（连接断开时一并取消，避免无人接收仍消耗 token） */
+  archiveRequests: Set<string>;
 }
 
 /**
@@ -246,6 +249,8 @@ export class WsHandler {
   private readonly voiceHost: VoiceSessionHost;
   /** AI 诊断运行中的请求：requestId → AbortController（前端关闭弹窗可取消） */
   private readonly insightRuns = new Map<string, AbortController>();
+  /** 模型建档生成中的请求：requestId → AbortController */
+  private readonly archiveRuns = new Map<string, AbortController>();
 
   constructor(services: ServiceRegistry, logger: Logger, env: Environment) {
     this.services = services;
@@ -269,14 +274,23 @@ export class WsHandler {
       bytesWindowStart: Date.now(),
       bytesSent: 0,
       backpressureStreak: 0,
+      archiveRequests: new Set(),
     });
     // 预置语音启动前缓冲：voice.start 被延迟时音频帧也不会丢
     this.voiceHost.prepare(conn.id);
     this.logger.debug(t('server.wsConnected', { id: conn.id }));
   }
 
-  /** 移除连接：只清订阅，不中止任务（任务与连接解耦，断连后继续跑，重连可恢复） */
+  /** 移除连接：只清订阅，不中止任务（任务与连接解耦，断连后继续跑，重连可恢复）；建档任务随连接取消 */
   unregisterConnection(id: string): void {
+    const state = this.states.get(id);
+    if (state) {
+      for (const requestId of state.archiveRequests) {
+        this.archiveRuns.get(requestId)?.abort();
+        this.archiveRuns.delete(requestId);
+      }
+      state.archiveRequests.clear();
+    }
     this.voiceHost.dispose(id);
     this.states.delete(id);
     this.logger.debug(t('server.wsDisconnected', { id }));
@@ -365,6 +379,10 @@ export class WsHandler {
         return this.handleInsightDiagnose(state, msg);
       case 'insight.diagnose.cancel':
         return this.handleInsightDiagnoseCancel(msg);
+      case 'model.archive.generate':
+        return this.handleModelArchiveGenerate(state, msg);
+      case 'model.archive.cancel':
+        return this.handleModelArchiveCancel(msg);
       default:
         return;
     }
@@ -951,6 +969,105 @@ export class WsHandler {
   }
 
   /**
+   * 模型建档生成：调用建档智能体，过程事件与结果只回发给发起连接。
+   * 前端用 requestId 隔离多个并发建档。
+   */
+  private async handleModelArchiveGenerate(state: ConnectionState, msg: WSMessage): Promise<void> {
+    const payload = (msg.payload ?? {}) as {
+      requestId?: unknown;
+      providerId?: unknown;
+      apiModel?: unknown;
+      modelName?: unknown;
+      modelId?: unknown;
+      userNote?: unknown;
+      contextWindowTokens?: unknown;
+      maxOutputTokens?: unknown;
+    };
+    const requestId = typeof payload.requestId === 'string' ? payload.requestId.trim() : '';
+    const providerId = typeof payload.providerId === 'string' ? payload.providerId.trim() : '';
+    const apiModel = typeof payload.apiModel === 'string' ? payload.apiModel.trim() : '';
+    const send = (message: unknown): void => {
+      try {
+        state.conn.send(message);
+      } catch {
+        // 连接已断开：静默
+      }
+    };
+    if (!requestId || !providerId || !apiModel) {
+      send({
+        type: 'model.archive.error',
+        payload: { requestId, error: 'providerId / apiModel / requestId 不能为空' },
+      });
+      return;
+    }
+    if (this.archiveRuns.has(requestId)) return;
+    const service = this.services.tryResolve<ModelArchiveService>(ServiceNames.MODEL_ARCHIVE);
+    if (!service) {
+      send({
+        type: 'model.archive.error',
+        payload: { requestId, error: '模型档案服务不可用' },
+      });
+      return;
+    }
+
+    const controller = new AbortController();
+    this.archiveRuns.set(requestId, controller);
+    state.archiveRequests.add(requestId);
+    try {
+      const archive = await service.generate(
+        {
+          providerId,
+          apiModel,
+          ...(typeof payload.modelName === 'string' && payload.modelName.trim()
+            ? { modelName: payload.modelName.trim() }
+            : {}),
+          ...(typeof payload.modelId === 'string' && payload.modelId.trim()
+            ? { modelId: payload.modelId.trim() }
+            : {}),
+          ...(typeof payload.userNote === 'string' && payload.userNote.trim()
+            ? { userNote: payload.userNote.trim() }
+            : {}),
+          ...(typeof payload.contextWindowTokens === 'number' &&
+          Number.isFinite(payload.contextWindowTokens)
+            ? { contextWindowTokens: payload.contextWindowTokens }
+            : {}),
+          ...(typeof payload.maxOutputTokens === 'number' &&
+          Number.isFinite(payload.maxOutputTokens)
+            ? { maxOutputTokens: payload.maxOutputTokens }
+            : {}),
+        },
+        (event) => send({ type: 'model.archive.event', payload: { requestId, event } }),
+        controller.signal,
+      );
+      send({ type: 'model.archive.done', payload: { requestId, archive } });
+    } catch (err) {
+      send({
+        type: 'model.archive.error',
+        payload: {
+          requestId,
+          error: err instanceof Error ? err.message : String(err),
+        },
+      });
+    } finally {
+      state.archiveRequests.delete(requestId);
+      if (this.archiveRuns.get(requestId) === controller) {
+        this.archiveRuns.delete(requestId);
+      }
+    }
+  }
+
+  /** 取消模型建档（前端关闭设置弹窗/点停止） */
+  private handleModelArchiveCancel(msg: WSMessage): void {
+    const requestId = ((msg.payload ?? {}) as { requestId?: string }).requestId;
+    if (!requestId) return;
+    const controller = this.archiveRuns.get(requestId);
+    if (controller) {
+      controller.abort();
+      this.archiveRuns.delete(requestId);
+    }
+  }
+
+  /**
    * 会话状态快照：订阅 / task.switch 的回复载荷（与 GET /api/session/:id/state 同构）。
    * - running：权威运行态（含外部注册的 run：automation / MCP）
    * - runId：当前 run（前端事件隔离对齐）
@@ -963,6 +1080,7 @@ export class WsHandler {
         getHistoryPage?: (id: string, opts?: { limit?: number }) => { total: number; newestIndex: number } | undefined;
         getLiveDraft?: (id: string) => unknown;
         getSessionLastError?: (id: string) => { message: string; at: string } | undefined;
+        getRunPhase?: (id: string) => 'selecting-model' | 'responding' | undefined;
       }
     >(ServiceNames.AGENT_ENGINE);
     let total = 0;
@@ -984,10 +1102,13 @@ export class WsHandler {
     const running = this.activeRuns.has(sessionId);
     // 运行中一律视为无错误：新 run 已开始，engine 清 lastError 可能有毫秒级窗口
     const error = running ? false : Boolean(agent?.getSessionLastError?.(sessionId));
+    // 阶段仅运行中有意义（选择模型中 / 响应中）；供刷新/重连恢复占位文案
+    const phase = running ? agent?.getRunPhase?.(sessionId) : undefined;
     return {
       running,
       error,
       ...(runId ? { runId } : {}),
+      ...(phase ? { phase } : {}),
       totalMessages: total,
       newestIndex,
       ...(liveDraft ? { liveDraft } : {}),

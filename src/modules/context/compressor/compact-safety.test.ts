@@ -88,7 +88,7 @@ describe('compactSession 安全性', () => {
     expect(calls).toBe(1);
   });
 
-  it('瞬时错误重试 1 次后成功', async () => {
+  it('瞬时错误重试 1 次后成功（折叠不删除原文，插入 carrier）', async () => {
     const session = makeSession(10);
     let calls = 0;
     const llm = makeLlm(async () => {
@@ -101,7 +101,12 @@ describe('compactSession 安全性', () => {
 
     expect(outcome.record).not.toBeNull();
     expect(calls).toBe(2);
-    expect(session.messages.length).toBe(3); // 1 条摘要 + 2 条尾部
+    // 原文保留（10 条）+ 1 条 carrier 摘要消息
+    expect(session.messages.length).toBe(11);
+    expect(session.messages.some(m => m.name === 'context-block')).toBe(true);
+    expect(outcome.foldedCount).toBeGreaterThan(0);
+    expect(session.messages.filter(m => m.foldedAt).length).toBe(outcome.foldedCount ?? 0);
+    expect(session.contextBlocks).toHaveLength(1);
   });
 
   it('4xx 不重试', async () => {
@@ -120,7 +125,7 @@ describe('compactSession 安全性', () => {
     expect(session.messages).toEqual(before);
   });
 
-  it('摘要期间消息被外部改动（锚点丢失）：放弃且不插入摘要', async () => {
+  it('摘要期间消息被外部删除：稳定 refs 仍可定位剩余消息，折叠成功', async () => {
     const session = makeSession(10);
     const llm = makeLlm(async () => {
       // 可压缩区是前 8 条，最后一条是索引 7；模拟摘要期间被删除
@@ -130,9 +135,9 @@ describe('compactSession 安全性', () => {
 
     const outcome = await compactSession(session, baseInput(session, llm, config()));
 
-    expect(outcome.record).toBeNull();
-    expect(outcome.reason).toContain('anchor');
-    expect(session.messages.some(m => m.name === 'compaction-summary')).toBe(false);
-    expect(session.compactions ?? []).toHaveLength(0);
+    // refs 是稳定地址：删除一条消息不会导致范围整体失效（旧实现靠对象身份锚点会放弃）
+    expect(outcome.record).not.toBeNull();
+    expect(session.messages.some(m => m.name === 'context-block')).toBe(true);
+    expect(session.contextBlocks).toHaveLength(1);
   });
 });

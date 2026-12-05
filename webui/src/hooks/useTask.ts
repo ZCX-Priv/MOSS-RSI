@@ -74,6 +74,7 @@ export function useTask() {
   const touchTask = useStore((s) => s.touchTask);
   const removePendingAsk = useStore((s) => s.removePendingAsk);
   const removePendingConfirm = useStore((s) => s.removePendingConfirm);
+  const markPendingAuto = useStore((s) => s.markPendingAuto);
 
   const sendMessage = useCallback(
     async (
@@ -208,6 +209,19 @@ export function useTask() {
         const runId = genRunId();
         pendingRunId.set(sessionId, runId);
 
+        // 自动模式：已有会话读会话状态；新建会话（createdNew）读空白页草稿开关。
+        // 必须在 setActiveSession 之前落下「自动意图待确认」：新会话在首次选模结果广播前
+        // 没有会话级 autoModel，选择器会先回退显示默认/上次手动选择的模型名。
+        const sessionAutoState = state.autoModelBySession[sessionId];
+        const autoMode = sessionAutoState
+          ? sessionAutoState.enabled === true
+          : createdNew
+            ? state.draftAutoModel
+            : false;
+        if (autoMode && sessionAutoState?.enabled !== true) {
+          markPendingAuto(sessionId);
+        }
+
         setActiveSession(sessionId);
         if (taskId) setActiveTaskId(taskId);
 
@@ -285,7 +299,7 @@ export function useTask() {
             clientMessageId,
             // 附件绝对路径（后端结构化字段持久化 + 前端渲染卡片）
             attachments,
-            model: state.currentModel || undefined,
+            model: autoMode ? 'auto' : state.currentModel || undefined,
             workspaceId: state.currentWorkspaceId || undefined,
             cwd: state.workingDirectory || undefined,
             runId,
@@ -300,7 +314,7 @@ export function useTask() {
         setSending(sessionId, false);
       }
     },
-    [addMessage, setActiveSession, setActiveTaskId, beginRun, setSending, touchTask],
+    [addMessage, setActiveSession, setActiveTaskId, beginRun, setSending, touchTask, markPendingAuto],
   );
 
   const abort = useCallback(

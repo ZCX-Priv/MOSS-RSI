@@ -3,7 +3,7 @@
 
 import { t } from '../../core/i18n';
 import { flattenModels } from '../../core/provider-utils';
-import { statSync, watch, mkdirSync, existsSync, type FSWatcher } from 'node:fs';
+import { statSync, watch, mkdirSync, existsSync, writeFileSync, type FSWatcher } from 'node:fs';
 import { isAbsolute, join, resolve as resolvePath } from 'node:path';
 import { totalmem } from 'node:os';
 import { Semaphore } from '../../utils/semaphore';
@@ -15,7 +15,7 @@ import { LiveDraftStore, type LiveDraft } from './live-draft';
 import { ThinkingTranslator } from './thinking-translator';
 import { computeHistorySlice, describeSlice } from './history-page';
 import { searchHistoryDocs, type HistorySearchDoc } from './history-search';
-import type { UnifiedRequest, UnifiedMessage } from '../llm/types';
+import type { UnifiedRequest, UnifiedMessage, ThinkingConfig } from '../llm/types';
 import type {
   AgentMessage,
   AgentEngine,
@@ -28,6 +28,7 @@ import type {
   ContextEngine,
   HistorySearchInput,
   HistorySearchResult,
+  RunPhase,
   RunStats,
   TruncatePreview,
   TruncateResult,
@@ -35,6 +36,8 @@ import type {
   WorkspaceRegistryLike,
 } from '../contracts';
 import type { AgentBus } from '../agent-bus/types';
+import type { AutoModelState, ModelArchiveService } from '../model-archive/types';
+import { availableLevels, defaultEffort } from '../model-archive/selector';
 import type { LLMRouter, ToolRegistry, MCPManager, FileHistoryService, FilesysService } from '../contracts';
 import type { SafetyService } from '../contracts';
 import type { PermissionMode, RiskClass, SafetyDecision } from '../safety/types';
@@ -62,9 +65,21 @@ import type { HooksEngineServiceImpl } from '../hooks/service';
 import type { MemoryEngineServiceImpl } from '../memory/service';
 import { generateSessionTitle } from './title';
 import { summarizeToolResult, type ToolResultMode } from './tool-result-summary';
+import { buildClampedToolResult, DEFAULT_TOOL_RESULT_MAX_BYTES } from '../context/tool-results';
+import { estimateTextTokens } from '../context/budgeter/estimator';
 
 /** 规则引擎关注的文件访问类工具（recordFileAccess 触发源） */
 const FILE_ACCESS_TOOLS = new Set(['read', 'write', 'edit', 'glob', 'grep']);
+
+/**
+ * 是否为「上下文超窗」类 400（provider 错误文案各异）。
+ * 命中后 agent 让上下文引擎强制压缩并重试一次，避免把必然可恢复的错误直接抛给用户。
+ */
+function isContextLengthError(message: string): boolean {
+  return /maximum context length|context_length|context length|too many tokens|prompt is too long|exceeds the maximum|context window/i.test(
+    message,
+  );
+}
 
 /** 从工具参数提取文件路径（规则 paths 匹配输入） */
 function extractToolPaths(toolName: string, args: unknown): string[] {
@@ -319,6 +334,9 @@ export class AgentEngineImpl implements AgentEngine {
    * 权限确认会汇总到主会话中控岛（带来源）由用户应答；该标记主要用于拒绝文案与运行态判断。
    */
   private readonly headlessSessions = new Set<string>();
+
+  /** 当前 run 阶段（自动选模中 / 响应中；供刷新/重连快照恢复占位文案） */
+  private readonly runPhases = new Map<string, RunPhase>();
 
   /** 按需思维链翻译进行中的任务（键：sessionId#messageKey，防重复触发） */
   private readonly thinkingTranslations = new Map<string, Promise<void>>();
@@ -677,6 +695,7 @@ export class AgentEngineImpl implements AgentEngine {
         }
       }
       this.sessions.unpin(input.sessionId);
+      this.runPhases.delete(input.sessionId);
       release();
     }
   }
@@ -710,7 +729,10 @@ export class AgentEngineImpl implements AgentEngine {
         id: m.id,
         model: m.model,
       }));
-      const mainModelId = input.model ?? this.config.getAppConfig().agent.defaultModel;
+      const mainModelId =
+        input.model === 'auto'
+          ? (session.autoModelId ?? this.config.getAppConfig().agent.defaultModel)
+          : (input.model ?? this.config.getAppConfig().agent.defaultModel);
       const mainRequestModel = models.find((m) => m.id === mainModelId)?.model ?? mainModelId;
 
       const title = await generateSessionTitle({
@@ -780,13 +802,17 @@ export class AgentEngineImpl implements AgentEngine {
     const activeWorkspace = workspace?.installed ? workspace : null;
     const restrictedWorkspace =
       activeWorkspace && !activeWorkspace.unrestricted ? activeWorkspace : null;
-    const model = input.model ?? agentProfile?.model ?? cfg.defaultModel;
+    // Agent 固定模型优先于前端的 'auto'（自定义 Agent 不被自动选模覆盖）
+    const requestedModel =
+      input.model === 'auto' && agentProfile?.model
+        ? agentProfile.model
+        : (input.model ?? agentProfile?.model ?? cfg.defaultModel);
 
 
 
     this.logger.info(t('agent.runStart'), {
       sessionId,
-      model,
+      model: requestedModel,
       ...(input.agentId ? { agentId: input.agentId } : {}),
     });
 
@@ -1009,6 +1035,35 @@ export class AgentEngineImpl implements AgentEngine {
     }
 
     // 构建会话（系统提示词由 context 引擎构建/缓存；fallback 见 buildFallbackMessages）
+    const session = this.sessions.getOrCreate(sessionId);
+    // 钉住运行中会话：整个 run 期间 get/getOrCreate 恒返回这个对象，
+    // 绝不被 LRU 淘汰 / watcher invalidate / 磁盘重载替换成第二个 Session。
+    this.sessions.pin(sessionId, session);
+
+    // 自动选模：'auto' 在会话 pin 后解析（选择结果写入会话并持久化，供后续轮次沿用）。
+    // agentProfile 固定模型优先于自动；具体模型则视为手动选择，退出该会话的自动模式。
+    // 自动模式同时解析推理挡位（同一会话后续轮次只重新选择挡位）。
+    let model = requestedModel;
+    let autoThinking: ThinkingConfig | undefined;
+    if (requestedModel === 'auto' && !agentProfile?.model) {
+      // 选模阶段：对话占位显示「选择模型中」，选择完成（含回退）后切回「响应中」。
+      this.runPhases.set(sessionId, 'selecting-model');
+      emit({ type: 'run-phase', sessionId, phase: 'selecting-model' });
+      try {
+        const selected = await this.resolveAutoModel(input, session);
+        model = selected.modelId;
+        autoThinking = {
+          enabled: selected.reasoningEffort !== 'off',
+          effort: selected.reasoningEffort,
+        };
+      } finally {
+        this.runPhases.set(sessionId, 'responding');
+        emit({ type: 'run-phase', sessionId, phase: 'responding' });
+      }
+    } else if (requestedModel !== 'auto') {
+      this.exitAutoModelIfManual(session, requestedModel);
+    }
+
     const apiCfg = this.config.getApiConfig();
     const modelDisplayName = resolveModelDisplayName(apiCfg, model);
     // 请求 max_tokens：模型输出窗口（设置中可配）优先，缺省回退全局 agent.maxTokens 兜底。
@@ -1020,10 +1075,6 @@ export class AgentEngineImpl implements AgentEngine {
       model,
       agentProfile?.maxTokens ?? cfg.maxTokens,
     );
-    const session = this.sessions.getOrCreate(sessionId);
-    // 钉住运行中会话：整个 run 期间 get/getOrCreate 恒返回这个对象，
-    // 绝不被 LRU 淘汰 / watcher invalidate / 磁盘重载替换成第二个 Session。
-    this.sessions.pin(sessionId, session);
     // 新 run 开始：清空上一次错误态（侧边栏/分组错误图标立即消失）
     this.sessions.clearLastError(session);
     // 多智能体总线：主代理/子代理统一注册（子代理由 runner 预注册并传 bus meta，upsert 保号）
@@ -1156,6 +1207,15 @@ export class AgentEngineImpl implements AgentEngine {
       ...wireOptions,
       injectResultMode: appCfg.context?.toolResultSummary?.enabled === true,
     });
+    // tools schema 的 token 估算：上下文引擎校准分母必须包含固定开销，
+    // 否则长会话会系统性高估消息占用并触发过早压缩。
+    const toolsTokensEstimate = (() => {
+      try {
+        return estimateTextTokens(JSON.stringify(tools));
+      } catch {
+        return 0;
+      }
+    })();
 
     // 系统提示 SDK 附加段：工具/配置不变时字节稳定（前缀缓存友好）。
     const promptExtras: PromptExtraSection[] = [];
@@ -1241,6 +1301,8 @@ export class AgentEngineImpl implements AgentEngine {
     const maxTurns = effectiveMaxTurns === 0 ? Infinity : effectiveMaxTurns;
     let finalText = '';
     let finishReason: AgentRunResult['finishReason'] = 'stop';
+    /** 上下文超窗 400 的强制压缩重试水位（每次 run 最多一次） */
+    let overflowRetried = false;
     // 最后一轮自然结束标记：最后一轮恰好无工具调用时是正常完成，不应判为触顶
     let completedNaturally = false;
 
@@ -1310,6 +1372,8 @@ export class AgentEngineImpl implements AgentEngine {
             cwd,
             model,
             modelDisplayName,
+            maxOutputTokens,
+            toolsTokensEstimate,
             ...(promptExtras.length > 0 ? { promptExtras } : {}),
           });
           messages = prepared.messages;
@@ -1343,6 +1407,7 @@ export class AgentEngineImpl implements AgentEngine {
         stream: true,
         max_tokens: maxOutputTokens,
         toolChoice: 'auto',
+        ...(autoThinking ? { thinking: autoThinking } : {}),
         ...(replayThinking ? { replayThinking: true } : {}),
       };
 
@@ -1469,6 +1534,26 @@ export class AgentEngineImpl implements AgentEngine {
         }
         const msg = err instanceof Error ? err.message : String(err);
         this.logger.error(t('agent.llmStreamFailed'), { error: msg, turn });
+        // 上下文超窗 400：先让上下文引擎强制压缩一次，再重试本轮（每次 run 最多一次）。
+        // 这是「压缩后仍然 400」的最后一道保险：即使估算有偏差也不会把错误直接抛给用户。
+        if (contextEngine && !overflowRetried && isContextLengthError(msg)) {
+          overflowRetried = true;
+          try {
+            const emergency = await contextEngine.forceEmergencyCompact(sessionId);
+            this.logger.warn('agent: context overflow; retrying after emergency compaction', {
+              sessionId,
+              turn,
+              emergency,
+            });
+          } catch (compactErr) {
+            this.logger.warn('agent: emergency compaction failed', {
+              sessionId,
+              error: compactErr instanceof Error ? compactErr.message : String(compactErr),
+            });
+          }
+          pushStats();
+          continue;
+        }
         // 稳定错误消息身份：与同轮正常 assistant 消息（`<sid>#<turn>`）区分。
         // 前端 WS 临时错误消息与持久化历史消息据此同 id → mergeHistory 原位 patch，
         // 实时与刷新后都只有一条错误卡片（根治「运行时两条、刷新后一条」）。
@@ -2248,6 +2333,194 @@ export class AgentEngineImpl implements AgentEngine {
     return this.sessions.get(sessionId)?.permissionMode;
   }
 
+  /** 获取会话自动选模状态（供 SessionState / model-mode 路由刷新恢复 Switch） */
+  getAutoModelState(sessionId: string): AutoModelState | null {
+    const session = this.sessions.get(sessionId);
+    return session ? this.buildAutoModelState(session) : null;
+  }
+
+  /** 获取当前 run 阶段（供刷新/重连快照恢复「选择模型中」占位） */
+  getRunPhase(sessionId: string): RunPhase | undefined {
+    return this.runPhases.get(sessionId);
+  }
+
+  /**
+   * 切换会话自动选模开关（选择器内"自动"Switch）。
+   * 开启后清空旧锁定，下一轮 run 重新选择；关闭后使用全局 currentModel。
+   */
+  setSessionAutoModel(sessionId: string, enabled: boolean): AutoModelState | null {
+    const session = this.sessions.get(sessionId);
+    if (!session) return null;
+    this.sessions.setAutoModelEnabled(session, enabled);
+    const state = this.buildAutoModelState(session);
+    this.broadcastAutoModel(sessionId, state);
+    return state;
+  }
+
+  private buildAutoModelState(session: Session): AutoModelState {
+    const models = flattenModels(this.config.getApiConfig());
+    const selected = session.autoModelId
+      ? models.find((m) => m.id === session.autoModelId)
+      : undefined;
+    return {
+      enabled: session.autoModelEnabled === true,
+      ...(session.autoModelId ? { modelId: session.autoModelId } : {}),
+      ...(selected ? { modelName: selected.name } : {}),
+      ...(session.autoReasoningEffort
+        ? { reasoningEffort: session.autoReasoningEffort }
+        : {}),
+      ...(session.autoReasoningLabel ? { reasoningLabel: session.autoReasoningLabel } : {}),
+      ...(session.autoModelReason ? { reason: session.autoModelReason } : {}),
+      ...(session.autoModelFallback ? { fallback: true } : {}),
+    };
+  }
+
+  /** 广播会话自动选模状态（task.updated 携带 autoModel；前端实时更新 Switch/已选模型） */
+  private broadcastAutoModel(sessionId: string, state: AutoModelState): void {
+    try {
+      const task = this.tasks.getTask(sessionId);
+      const server = this.services.tryResolve<{ broadcastWS?: (message: unknown) => void }>(
+        ServiceNames.SERVER_INSTANCE,
+      );
+      server?.broadcastWS?.({
+        type: 'task.updated',
+        payload: { taskId: sessionId, autoModel: state, ...(task ? { task } : {}) },
+      });
+    } catch {
+      // 广播失败不影响状态本身
+    }
+  }
+
+  /** 用户手动选择具体模型时退出该会话的自动模式（自动锁定模型本身不算手动切换） */
+  private exitAutoModelIfManual(session: Session, modelId: string): void {
+    if (session.autoModelEnabled !== true) return;
+    if (session.autoModelId === modelId) return;
+    this.sessions.setAutoModelEnabled(session, false);
+    this.broadcastAutoModel(session.id, this.buildAutoModelState(session));
+  }
+
+  /**
+   * 解析 'auto' 模型与推理挡位：
+   * 1. 会话已锁定且模型仍可用 → 模型不变，调用 AI 只重新选择该模型的挡位；
+   * 2. 未锁定 → 调用 AI 在全部已建档模型中选择「模型 + 挡位」并锁定；
+   * 3. 档案服务不可用/AI 失败 → 回退默认模型/第一个可用模型 + 默认挡位。
+   */
+  private async resolveAutoModel(
+    input: AgentRunInput,
+    session: Session,
+  ): Promise<{ modelId: string; reasoningEffort: string }> {
+    // 自动模式意图先落会话：选模结果广播前，刷新/重连/快照也能读到「自动」，
+    // 不会回退为默认或上次手动选择的模型名。仅在尚未启用时写入，
+    // 避免清掉已锁定模型的后续轮次挡位选择。
+    if (session.autoModelEnabled !== true) {
+      this.sessions.setAutoModelEnabled(session, true);
+    }
+    const available = flattenModels(this.config.getApiConfig()).filter(
+      (m) => m.apiKey && m.id && m.model,
+    );
+    const locked = session.autoModelId
+      ? available.find((m) => m.id === session.autoModelId)
+      : undefined;
+    const service = this.services.tryResolve<ModelArchiveService>(ServiceNames.MODEL_ARCHIVE);
+
+    // —— 同一会话后续轮次：模型锁定，只重选该模型的挡位 ——
+    if (locked) {
+      if (!service) {
+        const effort = session.autoReasoningEffort ?? defaultEffort(locked);
+        return { modelId: locked.id, reasoningEffort: effort };
+      }
+      try {
+        const result = await service.selectForTask({
+          taskText: input.userMessage,
+          lockedModelId: locked.id,
+        });
+        // AI 选挡位失败/锁定模型无档案：沿用会话上次挡位（没有才用本次默认挡位）
+        const previousEffort = session.autoReasoningEffort;
+        const keepPrevious = result.failed === true && previousEffort !== undefined;
+        const effort: string = keepPrevious ? previousEffort : result.reasoningEffort;
+        const reasoningLabel = keepPrevious ? session.autoReasoningLabel : result.reasoningLabel;
+        this.sessions.setAutoModelSelection(session, {
+          modelId: locked.id,
+          reasoningEffort: effort,
+          ...(reasoningLabel ? { reasoningLabel } : {}),
+          reason: result.reason,
+          fallback: result.fallback,
+        });
+        this.broadcastAutoModel(session.id, this.buildAutoModelState(session));
+        return { modelId: locked.id, reasoningEffort: effort };
+      } catch {
+        const effort = session.autoReasoningEffort ?? defaultEffort(locked);
+        return { modelId: locked.id, reasoningEffort: effort };
+      }
+    }
+
+    // —— 首次自动选择：模型 + 挡位 ——
+    if (!service) {
+      const app = this.config.getAppConfig();
+      const fallback =
+        available.find((m) => m.id === app.agent.defaultModel) ?? available[0];
+      if (!fallback) {
+        throw new Error('没有可用模型：请先在设置中添加服务商/模型并填写 API Key');
+      }
+      const effort = defaultEffort(fallback);
+      this.sessions.setAutoModelSelection(session, {
+        modelId: fallback.id,
+        reasoningEffort: effort,
+        ...(availableLevels(fallback).find((l) => l.effort === effort)?.label
+          ? { reasoningLabel: availableLevels(fallback).find((l) => l.effort === effort)?.label }
+          : {}),
+        reason: '模型档案服务不可用，使用默认模型',
+        fallback: true,
+      });
+      this.broadcastAutoModel(session.id, this.buildAutoModelState(session));
+      return { modelId: fallback.id, reasoningEffort: effort };
+    }
+
+    try {
+      const result = await service.selectForTask({ taskText: input.userMessage });
+      this.sessions.setAutoModelSelection(session, {
+        modelId: result.modelId,
+        reasoningEffort: result.reasoningEffort,
+        ...(result.reasoningLabel ? { reasoningLabel: result.reasoningLabel } : {}),
+        reason: result.reason,
+        fallback: result.fallback,
+      });
+      this.broadcastAutoModel(session.id, this.buildAutoModelState(session));
+      if (result.fallback) {
+        try {
+          const server = this.services.tryResolve<{
+            sendToSession?: (sessionId: string, message: unknown) => void;
+          }>(ServiceNames.SERVER_INSTANCE);
+          server?.sendToSession?.(session.id, {
+            type: 'auto-model.fallback',
+            sessionId: session.id,
+            payload: { reason: result.reason },
+          });
+        } catch {
+          // 提示失败不影响选择结果
+        }
+      }
+      return { modelId: result.modelId, reasoningEffort: result.reasoningEffort };
+    } catch (err) {
+      const app = this.config.getAppConfig();
+      const fallback =
+        available.find((m) => m.id === app.agent.defaultModel) ?? available[0];
+      if (!fallback) throw err;
+      const effort = defaultEffort(fallback);
+      this.sessions.setAutoModelSelection(session, {
+        modelId: fallback.id,
+        reasoningEffort: effort,
+        ...(availableLevels(fallback).find((l) => l.effort === effort)?.label
+          ? { reasoningLabel: availableLevels(fallback).find((l) => l.effort === effort)?.label }
+          : {}),
+        reason: '自动选模失败，使用默认模型',
+        fallback: true,
+      });
+      this.broadcastAutoModel(session.id, this.buildAutoModelState(session));
+      return { modelId: fallback.id, reasoningEffort: effort };
+    }
+  }
+
   /**
    * 切换会话权限模式（set 工具 kind=mode 调用）。
    * 权限决策在每次工具调用前读取 session 的实时模式，因此同一 run 内立即生效；
@@ -2674,7 +2947,9 @@ export class AgentEngineImpl implements AgentEngine {
       for (let i = 0; i < msgs.length; i++) {
         const m = msgs[i];
         if (m.deletedAt) continue;
-        if (m.compacted && !includeCompacted) continue;
+        // 旧 compacted 标记与新 folded 标记同义：原文保留但不再发送
+        const folded = m.compacted === true || Boolean(m.foldedAt);
+        if (folded && !includeCompacted) continue;
         if (m.role === 'system') continue;
         if (m.role === 'tool' && !includeTool) continue;
         if (!m.content) continue;
@@ -2683,7 +2958,7 @@ export class AgentEngineImpl implements AgentEngine {
           index: i,
           role: m.role,
           text: m.content,
-          compacted: m.compacted === true,
+          compacted: folded,
           ...(m.timestamp ? { timestamp: m.timestamp } : {}),
         });
       }
@@ -3187,9 +3462,54 @@ export class AgentEngineImpl implements AgentEngine {
       });
     }
 
+    // 工具结果硬上限（上下文设置）：超过 200KB 先落盘，再以头尾占位进入上下文。
+    // 本次 400 事故的直接元凶就是一条 167 万字符的 run_code 结果原样进入会话；
+    // journal(originalContent) 仍保留完整原文，模型可用 read 读取落盘路径。
+    const toolResultMaxBytes = (() => {
+      const v = this.config.getAppConfig().context?.compaction?.toolResultMaxBytes;
+      return typeof v === 'number' && Number.isFinite(v) && v > 0
+        ? Math.min(v, 2 * 1024 * 1024)
+        : DEFAULT_TOOL_RESULT_MAX_BYTES;
+    })();
+    const fullResultText = resultText + healLogText;
+    let contextResultText = fullResultText;
+    let clampedMeta: { originalChars: number; originalBytes: number; path?: string } | undefined;
+    if (Buffer.byteLength(fullResultText, 'utf8') > toolResultMaxBytes) {
+      let fullPath: string | undefined;
+      try {
+        const dir = join(this.env.dataDir, 'agent', 'tmp', 'tool-results', sessionId);
+        mkdirSync(dir, { recursive: true });
+        fullPath = join(dir, `${toolCallId.replace(/[^a-zA-Z0-9_-]/g, '_')}.txt`);
+        writeFileSync(fullPath, fullResultText, 'utf8');
+      } catch (err) {
+        this.logger.warn('agent: persist oversized tool result failed', {
+          sessionId,
+          toolCallId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        fullPath = undefined;
+      }
+      const clamped = buildClampedToolResult(fullResultText, toolResultMaxBytes, fullPath);
+      contextResultText = clamped.text;
+      clampedMeta = {
+        originalChars: clamped.originalChars,
+        originalBytes: clamped.originalBytes,
+        ...(fullPath ? { path: fullPath } : {}),
+      };
+      this.logger.warn('agent: tool result clamped for context', {
+        sessionId,
+        toolName: healedName,
+        originalChars: clamped.originalChars,
+        originalBytes: clamped.originalBytes,
+        maxBytes: toolResultMaxBytes,
+        path: fullPath,
+      });
+    }
+
     // 工具结果摘要（上下文设置开启时）：完整结果先交给摘要模型压缩，再把摘要写入会话。
     // WS 事件仍推送原始 result（WebUI 展示完整结果）；摘要失败/超时回退原文。
-    let storedResultText = resultText;
+    // 摘要输入使用已 clamp 的文本，避免把数 MB 输出发给摘要模型。
+    let storedResultText = contextResultText;
     let summaryMeta: { originalChars: number; summarized: boolean } | undefined;
     const summaryConfig = this.config.getAppConfig().context?.toolResultSummary;
     const effectiveMode: ToolResultMode =
@@ -3212,7 +3532,7 @@ export class AgentEngineImpl implements AgentEngine {
             mainRequestModel,
             toolName: healedName,
             args,
-            text: resultText,
+            text: contextResultText,
             isError: result.isError,
             resultMode: effectiveMode,
             signal,
@@ -3234,17 +3554,19 @@ export class AgentEngineImpl implements AgentEngine {
     this.sessions.addToolMessage(
       session,
       toolCallId,
-      storedResultText + healLogText,
+      // 摘要模式：摘要 + heal 日志；原文模式：contextResultText 已含 heal 日志
+      summaryMeta ? storedResultText + healLogText : storedResultText,
       healedName,
       {
         isError: result.isError,
         metadata: {
           ...(result.metadata ?? {}),
           ...(summaryMeta ? { toolResultSummary: summaryMeta } : {}),
+          ...(clampedMeta ? { toolResultClamped: clampedMeta } : {}),
         },
         ...(imagePaths.length > 0 ? { images: imagePaths } : {}),
-        // journal 存原始完整结果：开启摘要时也不让崩溃恢复拿到被压缩的版本
-        originalContent: resultText + healLogText,
+        // journal 存原始完整结果：开启摘要/clamp 时也不让崩溃恢复拿到被压缩的版本
+        originalContent: fullResultText,
       },
     );
 

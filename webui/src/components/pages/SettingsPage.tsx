@@ -1348,6 +1348,88 @@ export function ContextEngineSettings() {
               <span className="text-xs text-muted-foreground">MiB</span>
             </div>
           </ContextSettingRow>
+          <ContextSettingRow
+            title={t('settings.context.maxContextRatio')}
+            desc={t('settings.context.maxContextRatioDesc')}
+          >
+            <div className="flex items-center gap-2">
+              <input
+                type="range"
+                min={0.3}
+                max={0.95}
+                step={0.05}
+                value={context.compaction.maxContextRatio ?? 0.75}
+                onChange={(e) => patchCompaction({ maxContextRatio: Number(e.target.value) })}
+                className="w-32"
+                disabled={!context.compaction.enabled}
+              />
+              <span className="w-10 text-right text-xs tabular-nums text-muted-foreground">
+                {Math.round((context.compaction.maxContextRatio ?? 0.75) * 100)}%
+              </span>
+            </div>
+          </ContextSettingRow>
+          <ContextSettingRow
+            title={t('settings.context.emergencyRatio')}
+            desc={t('settings.context.emergencyRatioDesc')}
+          >
+            <div className="flex items-center gap-2">
+              <input
+                type="range"
+                min={0.5}
+                max={1}
+                step={0.05}
+                value={context.compaction.emergencyRatio ?? 0.95}
+                onChange={(e) => patchCompaction({ emergencyRatio: Number(e.target.value) })}
+                className="w-32"
+                disabled={!context.compaction.enabled}
+              />
+              <span className="w-10 text-right text-xs tabular-nums text-muted-foreground">
+                {Math.round((context.compaction.emergencyRatio ?? 0.95) * 100)}%
+              </span>
+            </div>
+          </ContextSettingRow>
+          <ContextSettingRow
+            title={t('settings.context.growthNudgeTokens')}
+            desc={t('settings.context.growthNudgeTokensDesc')}
+          >
+            <Input
+              type="number"
+              min={1000}
+              max={500000}
+              step={1000}
+              value={context.compaction.growthNudgeTokens ?? 50000}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (Number.isFinite(v) && v >= 1000 && v <= 500000) {
+                  patchCompaction({ growthNudgeTokens: Math.round(v) });
+                }
+              }}
+              className="w-28"
+              disabled={!context.compaction.enabled}
+            />
+          </ContextSettingRow>
+          <ContextSettingRow
+            title={t('settings.context.toolResultMaxBytes')}
+            desc={t('settings.context.toolResultMaxBytesDesc')}
+          >
+            <div className="flex items-center gap-2">
+              <Input
+                type="number"
+                min={16}
+                max={2048}
+                step={16}
+                value={Math.round((context.compaction.toolResultMaxBytes ?? 200 * 1024) / 1024)}
+                onChange={(e) => {
+                  const kb = Number(e.target.value);
+                  if (Number.isFinite(kb) && kb >= 16 && kb <= 2048) {
+                    patchCompaction({ toolResultMaxBytes: Math.round(kb * 1024) });
+                  }
+                }}
+                className="w-24"
+              />
+              <span className="text-xs text-muted-foreground">KiB</span>
+            </div>
+          </ContextSettingRow>
         </div>
       </div>
 
@@ -1777,11 +1859,27 @@ export function GeneralSettings() {
   const thinkingTranslationEffortInLevels = thinkingTranslationLevels.some(
     (level) => level.effort === thinkingTranslation.reasoningEffort,
   );
+  // 自动选择模型：选模 AI 的模型与推理挡位（旧配置缺失时按默认值）
+  const modelSelector = appConfig?.general?.modelSelector ?? {
+    model: '',
+    reasoningEffort: 'off',
+  };
+  const modelSelectorModel =
+    models.find((m) => m.id === modelSelector.model) ??
+    models.find((m) => m.id === appConfig?.agent.defaultModel);
+  const modelSelectorLevels =
+    modelSelectorModel?.thinkingLevels && modelSelectorModel.thinkingLevels.length > 0
+      ? modelSelectorModel.thinkingLevels
+      : DEFAULT_LEVELS;
+  const modelSelectorEffortInLevels = modelSelectorLevels.some(
+    (level) => level.effort === modelSelector.reasoningEffort,
+  );
   const patchAutoTitle = (patch: Partial<typeof autoTitle>) => {
     void updateAppConfig({
       general: {
         autoTitle: { ...autoTitle, ...patch },
         thinkingTranslation,
+        modelSelector,
       },
     }).catch(() => {
       // toast 已在 useConfig 内处理
@@ -1792,6 +1890,18 @@ export function GeneralSettings() {
       general: {
         autoTitle,
         thinkingTranslation: { ...thinkingTranslation, ...patch },
+        modelSelector,
+      },
+    }).catch(() => {
+      // toast 已在 useConfig 内处理
+    });
+  };
+  const patchModelSelector = (patch: Partial<typeof modelSelector>) => {
+    void updateAppConfig({
+      general: {
+        autoTitle,
+        thinkingTranslation,
+        modelSelector: { ...modelSelector, ...patch },
       },
     }).catch(() => {
       // toast 已在 useConfig 内处理
@@ -2184,6 +2294,78 @@ export function GeneralSettings() {
               </div>
             </>
           )}
+        </div>
+      </div>
+
+      {/* 自动选择模型：会话内开启"自动"后，由规则粗筛 + 选模 AI 精选模型 */}
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-1">
+          <div className="text-sm font-medium text-foreground">
+            {t('settings.general.autoModelSelector')}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {t('settings.general.autoModelSelectorDesc')}
+          </p>
+        </div>
+        <div className="flex flex-col divide-y divide-border">
+          <div className="flex items-center justify-between gap-4 py-3">
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <div className="text-sm text-foreground">
+                {t('settings.general.autoModelSelectorModel')}
+              </div>
+              <div className="text-xs text-muted-foreground">
+                {t('settings.general.autoModelSelectorModelDesc')}
+              </div>
+            </div>
+            <Select
+              value={modelSelector.model || 'inherit'}
+              onValueChange={(v) => patchModelSelector({ model: v === 'inherit' ? '' : v })}
+            >
+              <SelectTrigger className="h-8 w-52 shrink-0">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent position="popper" align="start">
+                <SelectItem value="inherit">
+                  {t('settings.general.autoModelSelectorModelInherit')}
+                </SelectItem>
+                {models.map((m) => (
+                  <SelectItem key={m.id} value={m.id}>
+                    {m.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="flex items-center justify-between gap-4 py-3">
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <div className="text-sm text-foreground">
+                {t('settings.general.autoModelSelectorEffort')}
+              </div>
+              <div className="text-xs text-muted-foreground">
+                {t('settings.general.autoModelSelectorEffortDesc')}
+              </div>
+            </div>
+            <Select
+              value={modelSelector.reasoningEffort}
+              onValueChange={(v) => patchModelSelector({ reasoningEffort: v })}
+            >
+              <SelectTrigger className="h-8 w-32 shrink-0">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent position="popper" align="start">
+                {!modelSelectorEffortInLevels && modelSelector.reasoningEffort && (
+                  <SelectItem value={modelSelector.reasoningEffort}>
+                    {`当前：${modelSelector.reasoningEffort}`}
+                  </SelectItem>
+                )}
+                {modelSelectorLevels.map((level) => (
+                  <SelectItem key={level.id} value={level.effort}>
+                    {level.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
         </div>
       </div>
 

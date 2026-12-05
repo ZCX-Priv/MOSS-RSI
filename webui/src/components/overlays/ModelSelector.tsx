@@ -25,18 +25,26 @@ import {
 } from '@/components/ui/popover';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
 import {
   Sheet,
   SheetContent,
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { DEFAULT_LEVELS } from '../../lib/model-utils';
 import { getProviderIcon } from '../../lib/provider-icons';
 import { Slider } from '@/components/ui/slider';
 import { useProviders } from '../../hooks/useProviders';
 import { useIsMobile } from '../../hooks/use-mobile';
+import { api } from '../../api/http';
+import { toast } from 'sonner';
 import type { ProviderItem, ProviderModelItem, ThinkingLevelItem } from '../../types/api';
 
 /** 渲染上下文：模型 + 所属服务商 id（调参写回用） */
@@ -283,13 +291,122 @@ export function ModelSelector() {
   const hasAnyModel = providers.some((p) => p.models.length > 0);
   // 模型列表只展示「有模型的服务商」；语音服务商 models 恒空，自然被过滤
   const modelProviders = providers.filter((p) => p.models.length > 0);
-  const currentModelName = providers
+  // 当前模型项与思考挡位（触发按钮悬停详情用；挡位优先取模型等级库）
+  const currentModelItem = providers
     .flatMap((p) => p.models)
-    .find((m) => m.id === currentModel)?.name;
-  // 触发按钮文案：无任何可用模型时显示"暂无模型"
-  const triggerLabel = hasAnyModel
-    ? (currentModelName || t('modelSelector.auto'))
-    : t('modelSelector.noModels');
+    .find((m) => m.id === currentModel);
+  const currentLevels =
+    currentModelItem?.thinkingLevels && currentModelItem.thinkingLevels.length > 0
+      ? currentModelItem.thinkingLevels
+      : DEFAULT_LEVELS;
+  const currentEffort = currentModelItem?.thinking.enabled
+    ? (currentModelItem.thinking.effort?.trim() || 'medium')
+    : 'off';
+  const currentModelLevel = currentModelItem
+    ? (currentLevels.find((l) => l.effort === currentEffort)?.label ??
+      currentModelItem.thinking.label ??
+      currentEffort)
+    : '';
+  // 会话级自动选模：有会话读会话状态，空白新会话读草稿开关
+  const activeSessionId = useStore((s) => s.activeSessionId);
+  const autoState = useStore((s) =>
+    activeSessionId ? s.autoModelBySession[activeSessionId] : undefined,
+  );
+  const draftAutoModel = useStore((s) => s.draftAutoModel);
+  /** 已发送自动请求但服务端选模尚未确认：新会话首帧仍显示「自动」，避免闪回手动模型名 */
+  const pendingAuto = useStore((s) =>
+    activeSessionId ? s.pendingAutoBySession[activeSessionId] === true : false,
+  );
+  const setAutoModel = useStore((s) => s.setAutoModel);
+  const setDraftAutoModel = useStore((s) => s.setDraftAutoModel);
+  const clearPendingAuto = useStore((s) => s.clearPendingAuto);
+  const sessionAuto = activeSessionId
+    ? autoState?.enabled === true || pendingAuto
+    : draftAutoModel;
+  // 触发按钮文案：自动模式只显示「自动」；手动模式显示「模型名称 · 挡位」；无模型时提示
+  const currentModelLabel = currentModelItem
+    ? [currentModelItem.name, currentModelLevel].filter(Boolean).join(' · ')
+    : '';
+  const triggerLabel = sessionAuto
+    ? t('modelSelector.auto')
+    : hasAnyModel
+      ? (currentModelLabel || t('modelSelector.title'))
+      : t('modelSelector.noModels');
+  // 悬停详情：手动=当前模型；自动=已自动选中的模型（未选中时不显示浮层）
+  const tooltipModelName = sessionAuto ? autoState?.modelName : currentModelItem?.name;
+  const tooltipLevel = sessionAuto
+    ? (autoState?.reasoningLabel ?? autoState?.reasoningEffort)
+    : currentModelLevel;
+  const showTriggerTooltip = Boolean(tooltipModelName);
+  // 模型列表是否可见：列表隐藏时，其相关分割线一并隐藏
+  const showModelList = !sessionAuto && modelProviders.length > 0;
+  // 自动开关行副标题：自动=自动选中模型；手动=不显示副标题
+  const autoRowSubtitle = sessionAuto
+    ? autoState?.modelName
+      ? `${t('modelSelector.currentModelLine', {
+          name: [autoState.modelName, autoState.reasoningLabel].filter(Boolean).join(' · '),
+        })}${autoState.fallback ? ` ${t('modelSelector.autoFallbackTag')}` : ''}`
+      : t('modelSelector.autoPending')
+    : '';
+
+  /** 切换会话自动模式（有会话走接口持久化；空白页只存草稿） */
+  const handleToggleAuto = async (enabled: boolean): Promise<void> => {
+    if (!activeSessionId) {
+      setDraftAutoModel(enabled);
+      return;
+    }
+    try {
+      const { autoModel } = await api.setSessionModelMode(activeSessionId, enabled ? 'auto' : 'manual');
+      setAutoModel(activeSessionId, autoModel);
+      // 用户显式关闭自动：本地待确认意图一并清除，避免 pending 掩盖本次操作
+      if (!enabled) clearPendingAuto(activeSessionId);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  /** 手动选择具体模型：同时退出该会话的自动模式 */
+  const handleSelectModel = async (modelId: string): Promise<void> => {
+    try {
+      await setCurrent(modelId);
+    } catch {
+      // 选择失败（模型不存在/网络）：保持原状态，错误已由 hook toast
+      return;
+    }
+    if (!sessionAuto) return;
+    if (!activeSessionId) {
+      setDraftAutoModel(false);
+      return;
+    }
+    try {
+      const { autoModel } = await api.setSessionModelMode(activeSessionId, 'manual');
+      setAutoModel(activeSessionId, autoModel);
+      clearPendingAuto(activeSessionId);
+    } catch {
+      // 退出自动失败：保持原状态，由下次刷新快照对齐
+    }
+  };
+
+  /** 自动 Switch 行（桌面菜单与移动端抽屉共用） */
+  const autoSwitchRow = (
+    <div className="flex items-center justify-between gap-2 px-2 py-2">
+      <div className="flex min-w-0 flex-col">
+        <span className="text-sm text-foreground">{t('modelSelector.auto')}</span>
+        {autoRowSubtitle ? (
+          <span className="truncate text-[11px] text-muted-foreground">
+            {autoRowSubtitle}
+          </span>
+        ) : null}
+      </div>
+      <Switch
+        checked={sessionAuto}
+        onCheckedChange={(v) => void handleToggleAuto(v)}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+        aria-label={t('modelSelector.auto')}
+      />
+    </div>
+  );
 
   // 桌面端子菜单控制
   const [mainOpen, setMainOpen] = useState(false);
@@ -343,7 +460,12 @@ export function ModelSelector() {
           onClick={() => setSheetOpen(true)}
         >
           <span className="min-w-0 flex-1 truncate">{triggerLabel}</span>
-          <ChevronDown className="size-3 shrink-0 opacity-70" />
+          <ChevronDown
+            className={cn(
+              'size-3 shrink-0 opacity-70 transition-transform',
+              sheetOpen && 'rotate-180',
+            )}
+          />
         </Button>
         <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
           <SheetContent side="bottom" className="max-h-[80vh] overflow-y-auto p-4">
@@ -351,12 +473,13 @@ export function ModelSelector() {
               <SheetTitle>{t('modelSelector.title')}</SheetTitle>
             </SheetHeader>
             <div className="flex flex-col gap-1 px-1 pb-2 pt-2">
-              {!hasAnyModel && (
+              {!sessionAuto && !hasAnyModel && (
                 <div className="px-2 py-4 text-xs text-muted-foreground">
                   {t('modelSelector.noModels')}
                 </div>
               )}
-              {modelProviders.map((provider) => (
+              {!sessionAuto &&
+                modelProviders.map((provider) => (
                 <div key={provider.id} className="flex flex-col">
                   {/* 服务商分组标题（含品牌图标） */}
                   <GroupLabel provider={provider} />
@@ -373,7 +496,7 @@ export function ModelSelector() {
                           <button
                             className="min-w-0 flex-1 truncate text-left text-sm"
                             onClick={() => {
-                              void setCurrent(model.id);
+                              void handleSelectModel(model.id);
                               setSheetOpen(false);
                             }}
                           >
@@ -400,6 +523,8 @@ export function ModelSelector() {
                   })}
                 </div>
               ))}
+              {showModelList && <DropdownMenuSeparator />}
+              {autoSwitchRow}
               <DropdownMenuSeparator />
               <button
                 className="flex items-center gap-1.5 px-2 py-1.5 text-sm text-muted-foreground"
@@ -420,6 +545,17 @@ export function ModelSelector() {
   }
 
   // ======================== 桌面端：DropdownMenu ========================
+  const desktopTrigger = (
+    <Button variant="ghost" size="sm" className="min-w-0 shrink gap-1.5 rounded-[min(var(--radius-md),12px)]">
+      <span className="min-w-0 flex-1 truncate">{triggerLabel}</span>
+      <ChevronDown
+        className={cn(
+          'size-3 shrink-0 opacity-70 transition-transform',
+          mainOpen && 'rotate-180',
+        )}
+      />
+    </Button>
+  );
   return (
     <DropdownMenu
       modal={false}
@@ -429,12 +565,23 @@ export function ModelSelector() {
         if (!o) setOpenSubId(undefined);
       }}
     >
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm" className="min-w-0 shrink gap-1.5 rounded-[min(var(--radius-md),12px)]">
-          <span className="min-w-0 flex-1 truncate">{triggerLabel}</span>
-          <ChevronDown className="size-3 shrink-0 opacity-70" />
-        </Button>
-      </DropdownMenuTrigger>
+      {showTriggerTooltip ? (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <DropdownMenuTrigger asChild>{desktopTrigger}</DropdownMenuTrigger>
+          </TooltipTrigger>
+          <TooltipContent side="top" className="flex-col items-start gap-0.5">
+            <span className="font-medium">{tooltipModelName}</span>
+            {tooltipLevel ? (
+              <span className="opacity-80">
+                {t('modelSelector.thinkingLevel')}: {tooltipLevel}
+              </span>
+            ) : null}
+          </TooltipContent>
+        </Tooltip>
+      ) : (
+        <DropdownMenuTrigger asChild>{desktopTrigger}</DropdownMenuTrigger>
+      )}
       <DropdownMenuContent
         ref={contentRef}
         side="top"
@@ -453,12 +600,13 @@ export function ModelSelector() {
         }}
         className="w-64 max-h-[min(20rem,var(--radix-dropdown-menu-content-available-height))] overflow-y-auto p-1"
       >
-        {!hasAnyModel && (
+        {!sessionAuto && !hasAnyModel && (
           <div className="px-2 py-4 text-xs text-muted-foreground">
             {t('modelSelector.noModels')}
           </div>
         )}
-        {modelProviders.map((provider) => (
+        {!sessionAuto &&
+          modelProviders.map((provider) => (
           <div key={provider.id}>
             {/* 服务商分组标题（品牌图标 + 名称） */}
             <GroupLabel provider={provider} className="px-2 py-1.5" />
@@ -473,7 +621,7 @@ export function ModelSelector() {
                       e.preventDefault();
                       setOpenSubId((p) => (p === model.id ? undefined : model.id));
                     } else {
-                      void setCurrent(model.id);
+                      void handleSelectModel(model.id);
                     }
                   }}
                   className={cn('justify-between', isSelected && 'bg-muted text-foreground')}
@@ -539,6 +687,8 @@ export function ModelSelector() {
             })}
           </div>
         ))}
+        {showModelList && <DropdownMenuSeparator />}
+        {autoSwitchRow}
         <DropdownMenuSeparator />
         <DropdownMenuItem
           className="gap-1.5 text-muted-foreground"

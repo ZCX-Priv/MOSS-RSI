@@ -1,6 +1,8 @@
 // src/modules/context/budgeter/estimator.ts
-// token 估算：跨语言自适应（英文趋势 ~4 字节/token，CJK ~1 rune/token），
+// token 估算：按字符类别自适应（CJK ~0.6 token/rune，ASCII ~0.3 token/char，其他 ~0.5），
 // 消息级估算含 chat framing 与 tool_call 结构开销。
+// 旧实现「CJK 1 token/rune + bytes/4 英文」在代码/JSON/中文混合场景偏差可达 2~3 倍，
+// 是「30% 却触发 80% 压缩」与压缩后超窗 400 的成因之一；此处改为分类计数 + 真实 usage 校准兜底。
 
 import type { ContextMessage } from '../types';
 
@@ -8,23 +10,58 @@ import type { ContextMessage } from '../types';
 const MSG_FRAMING_TOKENS = 4;
 /** 单个 tool_call 的结构开销（id/type 包裹） */
 const TOOLCALL_FRAMING_TOKENS = 8;
+/** 纯 ASCII 文本的 token 比率（代码/英文经验值 ~3.3 chars/token） */
+const ASCII_TOKENS_PER_CHAR = 0.3;
+/** CJK 文本的 token 比率（DeepSeek/主流 tokenizer 中文 ~0.6 token/字） */
+const CJK_TOKENS_PER_RUNE = 0.6;
+/** 其他符号（标点/emoji/空白）的 token 比率 */
+const OTHER_TOKENS_PER_RUNE = 0.5;
+/** 单张图片的保守 token 估算（多模态模型；文本模型不产生图片 token） */
+const IMAGE_TOKENS = 1200;
+
+/** 纯 ASCII 快速判定（代码/英文消息走常数时间比率，避免逐字符扫描） */
+const ASCII_ONLY_RE = /^[\x00-\x7F]*$/;
+
+/** 是否 CJK 字符（中日韩统一表意文字、假名、韩文音节） */
+function isCjkCodePoint(cp: number): boolean {
+  return (
+    (cp >= 0x3040 && cp <= 0x30ff) || // 平假名/片假名
+    (cp >= 0x3400 && cp <= 0x4dbf) || // CJK 扩展 A
+    (cp >= 0x4e00 && cp <= 0x9fff) || // CJK 基本区
+    (cp >= 0xf900 && cp <= 0xfaff) || // CJK 兼容表意
+    (cp >= 0xac00 && cp <= 0xd7af) // 韩文音节
+  );
+}
 
 /**
- * 跨语言 token 估算：
- * - 拉丁主导（bytes/rune ≈ 1）：~4 字节/token → ceil(bytes/4)
- * - CJK 主导（bytes/rune > 2，即大量多字节字符）：~1 rune/token → runeCount
- * 按字节/字符比率自适应，避免英文场景系统性高估 4 倍（实际比率经 TokenCalibrator 从真实 usage 校准）。
+ * 跨语言 token 估算（分类计数）：
+ * - 纯 ASCII（代码/英文）：0.3 token/char；
+ * - 含 CJK：CJK 0.6 token/rune + ASCII 0.3 token/char + 其他 0.5 token/rune。
+ * 真实 provider tokenizer 的比例由 TokenCalibrator 用 usage 反馈校准。
  */
 export function estimateTextTokens(text: string): number {
   if (text.length === 0) return 0;
-  const bytes = Buffer.byteLength(text, 'utf8');
-  // rune 计数（正确处理代理对：emoji 等）
-  let runes = 0;
-  for (const _ of text) runes++;
-  if (runes === 0) return 0;
-  const bytesPerRune = bytes / runes;
-  if (bytesPerRune > 2) return runes; // CJK 主导
-  return Math.ceil(bytes / 4); // 拉丁主导
+  if (ASCII_ONLY_RE.test(text)) {
+    return Math.ceil(text.length * ASCII_TOKENS_PER_CHAR);
+  }
+  let cjk = 0;
+  let ascii = 0;
+  let other = 0;
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if (isCjkCodePoint(cp)) cjk++;
+    else if (cp < 0x80) ascii++;
+    else other++;
+  }
+  return Math.ceil(
+    cjk * CJK_TOKENS_PER_RUNE + ascii * ASCII_TOKENS_PER_CHAR + other * OTHER_TOKENS_PER_RUNE,
+  );
+}
+
+/** 图片 token 估算（多模态；按张数保守计价） */
+export function estimateImageTokens(count: number): number {
+  if (!Number.isFinite(count) || count <= 0) return 0;
+  return Math.ceil(count) * IMAGE_TOKENS;
 }
 
 /**

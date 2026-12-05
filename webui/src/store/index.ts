@@ -31,6 +31,8 @@ import type {
   SidebarTab,
   SidebarTabType,
   PermissionMode,
+  AutoModelState,
+  RunPhase,
   RunStats,
   ContextStats,
   HistoryMeta,
@@ -233,6 +235,8 @@ interface UIState {
   historyMetaBySession: Record<string, HistoryMeta | undefined>;
   /** 是否正在生成（按 sessionId 索引；缺省视为 false）。写入只能来自权威信号（见 setRunning 注释） */
   generatingBySession: Record<string, boolean>;
+  /** 运行阶段（selecting-model = 自动选模中，responding = 响应中；缺省按响应中渲染） */
+  runPhaseBySession: Record<string, RunPhase | undefined>;
   /** 分组级运行会话（groupId → sessionId[]）：折叠分组不加载任务时用于组标题运行转圈 */
   runningSessionIdsByGroup: Record<string, string[]>;
   /** 分组级错误会话（groupId → sessionId[]）：折叠分组不加载任务时用于组标题错误图标 */
@@ -413,6 +417,17 @@ interface UIState {
   /** 会话级权限模式覆盖（sessionId → mode；sendMessage 取当前会话值，缺省回退全局） */
   permissionModeBySession: Record<string, PermissionMode | undefined>;
 
+  // --- 自动选模（会话级） ---
+  /** 会话级自动选模状态（sessionId → 状态；选择器 Switch / 已选模型） */
+  autoModelBySession: Record<string, AutoModelState | undefined>;
+  /** 空白新会话草稿的自动开关（尚未创建 session 时使用） */
+  draftAutoModel: boolean;
+  /**
+   * 已发起「自动」请求、但尚未收到服务端 autoModel 确认的会话。
+   * 用于新会话首帧：切到新会话时服务端选模尚未开始/完成，避免选择器闪回默认或上次手动模型。
+   */
+  pendingAutoBySession: Record<string, boolean | undefined>;
+
   // --- 右侧边栏标签页（会话级，IndexedDB 持久化） ---
   /** taskId → 标签集合与活跃标签（各会话独立；'' key = 空白页，无记录时回退默认「开始」） */
   sidebarTabsBySession: Record<string, SessionSidebarTabs | undefined>;
@@ -540,6 +555,8 @@ interface UIActions {
   // 生成态
   /** 写入权威运行态（历史拉取永不写 false；只由状态快照/WS 完成事件/本地发送-中断写） */
   setGenerating: (sessionId: string, v: boolean) => void;
+  /** 写入当前 run 阶段（run-phase 事件 / 状态快照恢复） */
+  setRunPhase: (sessionId: string, phase: RunPhase | undefined) => void;
   /** 标记/清除发送流程进行中（发送按钮转圈） */
   setSending: (sessionId: string, v: boolean) => void;
   /** 标记/清除停止流程进行中（停止按钮转圈；只由后端终态信号清除） */
@@ -777,6 +794,14 @@ interface UIActions {
 
   // 执行权限模式
   setPermissionMode: (v: UIState['permissionMode'], sessionId?: string) => void;
+
+  // 自动选模（会话级）
+  setAutoModel: (sessionId: string, state: AutoModelState) => void;
+  setDraftAutoModel: (enabled: boolean) => void;
+  /** 记录「自动意图待确认」（发送任务时先于切换会话写入） */
+  markPendingAuto: (sessionId: string) => void;
+  /** 清除「自动意图待确认」（服务端确认自动 / 运行结束 / 用户改手动） */
+  clearPendingAuto: (sessionId: string) => void;
 
   // 渲染设置（render 模块）
   setRenderSetting: <K extends keyof RenderSettings>(key: K, value: RenderSettings[K]) => void;
@@ -1183,6 +1208,7 @@ export const useStore = create<Store>((set, get) => ({
   historyMetaBySession: {},
   historyCacheBySession: {},
   generatingBySession: {},
+  runPhaseBySession: {},
   runningSessionIdsByGroup: {},
   errorSessionIdsByGroup: {},
   lastRuntimeEventAtBySession: {},
@@ -1287,6 +1313,9 @@ export const useStore = create<Store>((set, get) => ({
   // --- 执行权限模式 ---
   permissionMode: 'ask',
   permissionModeBySession: {},
+  autoModelBySession: {},
+  draftAutoModel: false,
+  pendingAutoBySession: {},
 
   // --- 渲染设置（render 模块，IndexedDB 持久化） ---
   renderSettings: DEFAULT_RENDER_SETTINGS,
@@ -1327,6 +1356,7 @@ export const useStore = create<Store>((set, get) => ({
       const { [id]: _omitRestoring, ...restRestoring } = state.wsRestoringBySession;
       const { [id]: _omitSyncing, ...restSyncing } = state.syncingBySession;
       const { [id]: _omitGen, ...restGen } = state.generatingBySession;
+      const { [id]: _omitPhase, ...restPhase } = state.runPhaseBySession;
       const { [id]: _omitActiveRun, ...restActiveRuns } = state.activeRunBySession;
       const { [id]: _omitTerminated, ...restTerminated } = state.terminatedRunIdsBySession;
       const { [id]: _omitSending, ...restSending } = state.sendingBySession;
@@ -1335,6 +1365,8 @@ export const useStore = create<Store>((set, get) => ({
       const { [id]: _omitCtx, ...restCtx } = state.contextBySession;
       const { [id]: _omitReadSeq, ...restReadSeq } = state.contextFileReadSeqBySession;
       const { [id]: _omitPerm, ...restPermModes } = state.permissionModeBySession;
+      const { [id]: _omitAuto, ...restAutoModels } = state.autoModelBySession;
+      const { [id]: _omitPendingAuto, ...restPendingAuto } = state.pendingAutoBySession;
       const { [id]: _omitBackup, ...restBackups } = state.truncateBackups;
       const { [id]: _omitStats, ...restStats } = state.runStatsBySession;
       const { [id]: _omitHub, ...restHub } = state.hubActiveModuleBySession;
@@ -1347,6 +1379,7 @@ export const useStore = create<Store>((set, get) => ({
         wsRestoringBySession: restRestoring,
         syncingBySession: restSyncing,
         generatingBySession: restGen,
+        runPhaseBySession: restPhase,
         activeRunBySession: restActiveRuns,
         terminatedRunIdsBySession: restTerminated,
         sendingBySession: restSending,
@@ -1355,6 +1388,8 @@ export const useStore = create<Store>((set, get) => ({
         contextBySession: restCtx,
         contextFileReadSeqBySession: restReadSeq,
         permissionModeBySession: restPermModes,
+        autoModelBySession: restAutoModels,
+        pendingAutoBySession: restPendingAuto,
         truncateBackups: restBackups,
         runStatsBySession: restStats,
         hubActiveModuleBySession: restHub,
@@ -1643,6 +1678,10 @@ export const useStore = create<Store>((set, get) => ({
       // 新流开始自动清除上一轮错误态（发送消息 = 用户已看到错误并重试）
       ...(v ? { errorBySession: { ...state.errorBySession, [sessionId]: false } } : {}),
     })),
+  setRunPhase: (sessionId, phase) =>
+    set((state) => ({
+      runPhaseBySession: { ...state.runPhaseBySession, [sessionId]: phase },
+    })),
   setSending: (sessionId, v) =>
     set((state) => ({
       sendingBySession: { ...state.sendingBySession, [sessionId]: v },
@@ -1733,6 +1772,7 @@ export const useStore = create<Store>((set, get) => ({
             }
           : {}),
         generatingBySession: { ...state.generatingBySession, [sessionId]: true },
+        runPhaseBySession: { ...state.runPhaseBySession, [sessionId]: undefined },
         stoppingBySession: { ...state.stoppingBySession, [sessionId]: false },
         errorBySession: { ...state.errorBySession, [sessionId]: false },
       };
@@ -1784,6 +1824,12 @@ export const useStore = create<Store>((set, get) => ({
           ...state.generatingBySession,
           [sessionId]: opts?.keepGenerating === true,
         };
+        nextState.runPhaseBySession = { ...state.runPhaseBySession, [sessionId]: undefined };
+        // 运行结束仍未收到服务端自动确认：清除本地意图，回落到服务端真实状态
+        if (state.pendingAutoBySession[sessionId]) {
+          const { [sessionId]: _omitPending, ...restPending } = state.pendingAutoBySession;
+          nextState.pendingAutoBySession = restPending;
+        }
       }
       return nextState;
     }),
@@ -2567,6 +2613,34 @@ export const useStore = create<Store>((set, get) => ({
     // 全局默认：持久化 IndexedDB
     void idbSet('moss-permission-mode', permissionMode);
     set({ permissionMode });
+  },
+
+  // --- Actions: 自动选模（会话级） ---
+  setAutoModel: (sessionId, state) => {
+    set((prev) => {
+      const autoModelBySession = { ...prev.autoModelBySession, [sessionId]: state };
+      // 服务端已确认自动模式：本地待确认意图可以退休（后续以服务端状态为准）
+      if (state.enabled === true && prev.pendingAutoBySession[sessionId]) {
+        const { [sessionId]: _omitPending, ...restPending } = prev.pendingAutoBySession;
+        return { autoModelBySession, pendingAutoBySession: restPending };
+      }
+      return { autoModelBySession };
+    });
+  },
+  setDraftAutoModel: (enabled) => {
+    set({ draftAutoModel: enabled });
+  },
+  markPendingAuto: (sessionId) => {
+    set((prev) => ({
+      pendingAutoBySession: { ...prev.pendingAutoBySession, [sessionId]: true },
+    }));
+  },
+  clearPendingAuto: (sessionId) => {
+    set((prev) => {
+      if (!prev.pendingAutoBySession[sessionId]) return {};
+      const { [sessionId]: _omitPending, ...restPending } = prev.pendingAutoBySession;
+      return { pendingAutoBySession: restPending };
+    });
   },
 
   // --- Actions: 渲染设置（render 模块） ---

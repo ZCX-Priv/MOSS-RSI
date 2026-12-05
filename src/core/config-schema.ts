@@ -245,6 +245,13 @@ const contextSchema = z.object({
       cooldownMs: z.number().int().min(0).default(60000),
       cooldownGrowthMinTokens: z.number().int().min(0).default(8000),
       cooldownGrowthWindowRatio: z.number().min(0).max(0.5).default(0.02),
+      maxContextRatio: z.number().min(0.3).max(0.95).default(0.75),
+      emergencyRatio: z.number().min(0.5).max(1).default(0.95),
+      growthNudgeTokens: z.number().int().min(1000).max(500000).default(50000),
+      recentZoneTokens: z.number().int().min(1000).max(500000).default(50000),
+      maxSummaryInputTokens: z.number().int().min(10000).max(1000000).default(200000),
+      nudgeEnabled: z.boolean().default(true),
+      toolResultMaxBytes: z.number().int().min(16 * 1024).max(2 * 1024 * 1024).default(200 * 1024),
     })
     .prefault({}),
   healer: z
@@ -384,6 +391,15 @@ const generalSchema = z.object({
       /** 子代理思维链翻译（主开关开启后生效） */
       subagent: z.boolean().default(true),
       /** 翻译模型 id；'' = 继承主模型 */
+      model: z.string().default(''),
+      /** 推理挡位：off/none 关闭思考，其余 effort 透传 provider */
+      reasoningEffort: z.string().default('off'),
+    })
+    .prefault({}),
+  // 自动选择模型：选模 AI 直接阅读全部已建档候选并选择模型 + 推理挡位
+  modelSelector: z
+    .object({
+      /** 选模 AI 模型 id；'' = 继承主模型 */
       model: z.string().default(''),
       /** 推理挡位：off/none 关闭思考，其余 effort 透传 provider */
       reasoningEffort: z.string().default('off'),

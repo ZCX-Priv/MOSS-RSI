@@ -7,7 +7,7 @@
 // - 余额查询（CircleDollarSign 按钮 → 弹窗，OpenAI 兼容计费格式解析）
 // - 思考强度标签化（服务商级等级库，可增删，至少保留 1 个，删除自动回退）
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -75,12 +75,20 @@ import {
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Switch } from '@/components/ui/switch';
 import { Progress } from '@/components/ui/progress';
+import { Textarea } from '@/components/ui/textarea';
 import { useProviders, type UseProvidersResult } from '../../hooks/useProviders';
 import { useVoiceStatus, useVoiceModels } from '../../hooks/useVoiceInput';
 import { usePlatform } from '../../hooks/usePlatform';
 import { api } from '../../api/http';
+import { wsClient } from '../../api/ws';
 import { useStore } from '../../store';
 import { ConfirmDialog } from '../shared/ConfirmDialog';
+import {
+  ArchiveProcessView,
+  mergeArchiveProcessBlocks,
+  type ArchiveGenEventLike,
+  type ArchiveProcessBlock,
+} from '../shared/ArchiveProcessView';
 import { parseLegacyWindow, DEFAULT_LEVELS, generateLevelId } from '../../lib/model-utils';
 import { getProviderIcon, PROVIDER_ICON_LIST } from '../../lib/provider-icons';
 import type {
@@ -89,6 +97,9 @@ import type {
   ProviderServiceItem,
   RemoteModelItem,
   ThinkingLevelItem,
+  ModelArchive,
+  ModelArchiveSummary,
+  WSMessage,
 } from '../../types/api';
 
 const FORMAT_OPTIONS = [
@@ -176,6 +187,27 @@ export function ProviderSettings() {
   const [editingService, setEditingService] = useState<ProviderServiceItem | null>(null);
   const [query, setQuery] = useState('');
   const [formatFilter, setFormatFilter] = useState<'all' | ProviderItem['format']>('all');
+  /** 模型档案摘要（modelId → 摘要；用于模型行「已建档/能力分」徽章） */
+  const [archiveSummaries, setArchiveSummaries] = useState<
+    Record<string, ModelArchiveSummary | undefined>
+  >({});
+  /** 重新拉取档案摘要（providers 变化 / 关闭模型弹窗后刷新徽章） */
+  const refreshArchiveSummaries = () => {
+    void api
+      .listModelArchives()
+      .then(({ archives }) => {
+        const map: Record<string, ModelArchiveSummary | undefined> = {};
+        for (const archive of archives) map[archive.modelId] = archive;
+        setArchiveSummaries(map);
+      })
+      .catch(() => {
+        // 档案服务不可用：不显示徽章信息
+      });
+  };
+  useEffect(() => {
+    refreshArchiveSummaries();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [providers]);
   // 删除服务商确认弹窗（替代原生 confirm）
   const [deleteConfirmProvider, setDeleteConfirmProvider] = useState<ProviderItem | null>(null);
   const [deletingProvider, setDeletingProvider] = useState(false);
@@ -632,6 +664,7 @@ export function ProviderSettings() {
                   key={provider.id}
                   provider={provider}
                   currentModel={currentModel}
+                  archiveSummaries={archiveSummaries}
                   onSelectModel={(modelId) => void setCurrent(modelId)}
                   onBalance={() => setBalanceProvider(provider)}
                   onEdit={() => openEdit(provider)}
@@ -687,6 +720,7 @@ export function ProviderSettings() {
             if (!o) {
               setModelDialogProvider(null);
               setEditingModel(null);
+              refreshArchiveSummaries();
             }
           }}
           provider={modelDialogProvider}
@@ -699,7 +733,10 @@ export function ProviderSettings() {
         <ProviderModelDialog
           open
           onOpenChange={(o) => {
-            if (!o) setBatchPick(null);
+            if (!o) {
+              setBatchPick(null);
+              refreshArchiveSummaries();
+            }
           }}
           provider={batchPick.provider}
           editingModel={null}
@@ -742,6 +779,8 @@ export function ProviderSettings() {
 interface SortableProviderCardProps {
   provider: ProviderItem;
   currentModel: string;
+  /** 模型档案摘要（modelId → 摘要；用于模型行「已建档/能力分」徽章） */
+  archiveSummaries: Record<string, ModelArchiveSummary | undefined>;
   onSelectModel: (modelId: string) => void;
   onBalance: () => void;
   onEdit: () => void;
@@ -756,6 +795,7 @@ interface SortableProviderCardProps {
 function SortableProviderCard({
   provider,
   currentModel,
+  archiveSummaries,
   onSelectModel,
   onBalance,
   onEdit,
@@ -932,6 +972,24 @@ function SortableProviderCard({
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-medium text-foreground">{model.name}</span>
                       <span className="truncate text-xs text-muted-foreground">{model.model}</span>
+                      {(() => {
+                        const summary = archiveSummaries[model.id];
+                        if (summary?.built) {
+                          return (
+                            <Badge variant="secondary" className="shrink-0 font-normal">
+                              {t('settings.provider.archiveBuilt')}
+                            </Badge>
+                          );
+                        }
+                        return (
+                          <Badge
+                            variant="outline"
+                            className="shrink-0 font-normal text-muted-foreground"
+                          >
+                            {t('settings.provider.archiveNotBuilt')}
+                          </Badge>
+                        );
+                      })()}
                       {isSelected && (
                         <Badge variant="secondary" className="font-normal">
                           {t('common.current')}
@@ -2029,6 +2087,8 @@ interface ModelDraft {
   thinking: ProviderModelItem['thinking'];
   /** 模型级思考强度等级库草稿（undefined = 默认库） */
   thinkingLevels?: ThinkingLevelItem[];
+  /** 第二页：完整 Markdown 档案（含 --- JSON front-matter --- 与正文） */
+  archiveMarkdown?: string;
 }
 
 interface ProviderModelDialogProps {
@@ -2056,10 +2116,20 @@ function ProviderModelDialog({
   const [drafts, setDrafts] = useState<ModelDraft[]>([]);
   const [page, setPage] = useState(0);
   const [submitting, setSubmitting] = useState(false);
+  /** 两页向导：基本信息 → 模型档案 */
+  const [step, setStep] = useState<'basic' | 'archive'>('basic');
+  /** 建档过程：思考/工具折叠块（生成中显示；完成后清空，失败保留） */
+  const [processBlocks, setProcessBlocks] = useState<ArchiveProcessBlock[]>([]);
+  const [generating, setGenerating] = useState(false);
+  const requestIdRef = useRef('');
+  const pageRef = useRef(0);
+  /** 发起建档的模型页索引（生成完成写回该页，避免用户切页后写错模型） */
+  const archivePageRef = useRef(0);
 
   const draft = drafts[page];
   /** 有效等级库（草稿未配置 = 默认库；本地草稿更新保证增删/排序即时显示） */
   const levels = draft?.thinkingLevels ?? DEFAULT_LEVELS;
+  const archiveMarkdown = draft?.archiveMarkdown ?? '';
 
   /** 新建默认草稿：输入 200000 / 输出 128000 / 思考等级 high（label 取等级库定义） */
   const makeDefaultDraft = (name: string, model: string): ModelDraft => {
@@ -2073,6 +2143,7 @@ function ProviderModelDialog({
       topP: 1.0,
       topK: 0,
       thinking: { enabled: true, effort: 'high', label: highLevel?.label ?? 'High' },
+      archiveMarkdown: '',
     };
   };
 
@@ -2080,6 +2151,10 @@ function ProviderModelDialog({
   useEffect(() => {
     if (!open) return;
     setPage(0);
+    pageRef.current = 0;
+    setStep('basic');
+    setProcessBlocks([]);
+    setGenerating(false);
     if (editingModel) {
       setDrafts([
         {
@@ -2094,6 +2169,7 @@ function ProviderModelDialog({
           topK: editingModel.topK ?? 0,
           thinking: editingModel.thinking,
           thinkingLevels: editingModel.thinkingLevels,
+          archiveMarkdown: '',
         },
       ]);
     } else if (batchModels && batchModels.length > 0) {
@@ -2105,9 +2181,149 @@ function ProviderModelDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editingModel, batchModels]);
 
+  // 编辑已有模型：加载已有 Markdown 档案
+  useEffect(() => {
+    if (!open || !editingModel) return;
+    let cancelled = false;
+    void api
+      .getModelArchive(editingModel.id)
+      .then(({ archive }) => {
+        if (cancelled) return;
+        setDrafts((prev) =>
+          prev.map((d, i) => (i === 0 ? { ...d, archiveMarkdown: archive.markdown } : d)),
+        );
+      })
+      .catch(() => {
+        // 未建档：保持空草稿
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, editingModel]);
+
+  // 建档生成事件订阅（弹窗打开期间；按 requestId 隔离）
+  useEffect(() => {
+    if (!open) return;
+    const unsubscribe = wsClient.onMessage((msg: WSMessage) => {
+      const requestId = requestIdRef.current;
+      if (!requestId) return;
+      if (msg.type === 'model.archive.event') {
+        const payload = (msg.payload ?? {}) as {
+          requestId?: string;
+          event?: {
+            type?: string;
+            text?: string;
+            tool?: string;
+            args?: string;
+            isError?: boolean;
+          };
+        };
+        if (payload.requestId !== requestId || !payload.event) return;
+        const ev = payload.event;
+        const event: ArchiveGenEventLike | null =
+          ev.type === 'thinking' && ev.text
+            ? { type: 'thinking', text: ev.text }
+            : ev.type === 'text' && ev.text
+              ? { type: 'text', text: ev.text }
+              : ev.type === 'tool-start' && ev.tool
+                ? { type: 'tool-start', tool: ev.tool, args: ev.args }
+                : ev.type === 'tool-result' && ev.tool
+                  ? {
+                      type: 'tool-result',
+                      tool: ev.tool,
+                      text: ev.text ?? '',
+                      ...(ev.isError ? { isError: true } : {}),
+                    }
+                  : null;
+        if (event) setProcessBlocks((prev) => mergeArchiveProcessBlocks(prev, event));
+        return;
+      }
+      if (msg.type === 'model.archive.done') {
+        const payload = (msg.payload ?? {}) as { requestId?: string; archive?: ModelArchive };
+        if (payload.requestId !== requestId || !payload.archive) return;
+        const markdown = payload.archive.markdown;
+        const targetPage = archivePageRef.current;
+        setDrafts((prev) =>
+          prev.map((d, i) => (i === targetPage ? { ...d, archiveMarkdown: markdown } : d)),
+        );
+        setGenerating(false);
+        // 完成后清空思考/工具过程，只保留 Markdown 档案（用户确认）
+        setProcessBlocks([]);
+        requestIdRef.current = '';
+        toast.success(t('settings.provider.archiveGenerated'));
+        return;
+      }
+      if (msg.type === 'model.archive.error') {
+        const payload = (msg.payload ?? {}) as { requestId?: string; error?: string };
+        if (payload.requestId !== requestId) return;
+        const error = payload.error ?? t('settings.provider.archiveGenerateFailed');
+        setGenerating(false);
+        requestIdRef.current = '';
+        // 失败保留过程，并追加错误文本便于诊断
+        setProcessBlocks((prev) => [...prev, { kind: 'text', text: error }]);
+        toast.error(error);
+      }
+    });
+    return () => {
+      unsubscribe();
+      if (requestIdRef.current) {
+        wsClient.send({
+          type: 'model.archive.cancel',
+          payload: { requestId: requestIdRef.current },
+        });
+        requestIdRef.current = '';
+      }
+    };
+  }, [open, t]);
+
   /** 更新当前页草稿 */
   const updateDraft = (patch: Partial<ModelDraft>) => {
     setDrafts((prev) => prev.map((d, i) => (i === page ? { ...d, ...patch } : d)));
+  };
+
+  /** 启动建档智能体（使用正在配置的模型自己抓取 AA） */
+  const startGenerate = (): void => {
+    if (!draft || generating) return;
+    if (!draft.model.trim()) {
+      toast.error(t('settings.provider.modelFieldsRequired'));
+      return;
+    }
+    const requestId = `archive_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    requestIdRef.current = requestId;
+    archivePageRef.current = page;
+    setProcessBlocks([]);
+    setGenerating(true);
+    const contextWindowTokens = Number(draft.inputTokens);
+    const maxOutputTokens = Number(draft.outputTokens);
+    wsClient.send({
+      type: 'model.archive.generate',
+      payload: {
+        requestId,
+        providerId: provider.id,
+        apiModel: draft.model.trim(),
+        ...(draft.name.trim() ? { modelName: draft.name.trim() } : {}),
+        ...(editingModel ? { modelId: editingModel.id } : {}),
+        ...(Number.isFinite(contextWindowTokens) && contextWindowTokens > 0
+          ? { contextWindowTokens }
+          : {}),
+        ...(Number.isFinite(maxOutputTokens) && maxOutputTokens > 0 ? { maxOutputTokens } : {}),
+      },
+    });
+  };
+
+  const stopGenerate = (): void => {
+    if (requestIdRef.current) {
+      wsClient.send({
+        type: 'model.archive.cancel',
+        payload: { requestId: requestIdRef.current },
+      });
+      requestIdRef.current = '';
+    }
+    setGenerating(false);
+    setProcessBlocks((prev) => [
+      ...prev,
+      { kind: 'text', text: t('settings.provider.archiveStopped') },
+    ]);
   };
 
   /** 等级库变更（增/删/拖拽排序）→ 写入草稿即时显示；编辑模式同步落库（模型级独立存储） */
@@ -2118,6 +2334,27 @@ function ProviderModelDialog({
         // 错误已由 hook toast
       });
     }
+  };
+
+  /** 第一页 → 第二页（校验必填） */
+  const goArchiveStep = (): void => {
+    const target = isBatch ? drafts[page] : draft;
+    if (!target || !target.name.trim() || !target.model.trim()) {
+      toast.error(t('settings.provider.modelFieldsRequired'));
+      return;
+    }
+    setStep('archive');
+  };
+
+  /** 批量：保存当前草稿到内存并进入下一个模型的基本信息页 */
+  const nextModel = (): void => {
+    if (page >= drafts.length - 1) return;
+    setPage((p) => {
+      const next = Math.min(drafts.length - 1, p + 1);
+      pageRef.current = next;
+      return next;
+    });
+    setStep('basic');
   };
 
   const handleSubmit = async () => {
@@ -2143,15 +2380,55 @@ function ProviderModelDialog({
         thinking: d.thinking,
         thinkingLevels: d.thinkingLevels,
       });
+      /** 保存档案（单条失败不阻断其它模型；模型已保存不回滚） */
+      const saveArchiveFor = async (
+        d: ModelDraft,
+        meta: { modelId: string; apiModel: string; modelName: string },
+      ): Promise<void> => {
+        const markdown = d.archiveMarkdown?.trim();
+        if (!markdown) return;
+        try {
+          await api.saveModelArchive(meta.modelId, { markdown });
+        } catch (err) {
+          toast.error(
+            `${t('settings.provider.archiveSaveFailed')} ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      };
+
       if (isEdit && editingModel) {
         const d = drafts[0];
         await updateProviderModel(provider.id, editingModel.id, toPayload(d));
+        await saveArchiveFor(d, {
+          modelId: editingModel.id,
+          apiModel: d.model.trim(),
+          modelName: d.name.trim(),
+        });
         toast.success(t('settings.provider.updateModelSuccess'));
       } else if (isBatch) {
         const result = await addProviderModels(provider.id, drafts.map(toPayload));
+        const added = result.addedModels ?? [];
+        for (const d of drafts) {
+          const meta = added.find((m) => m.model === d.model.trim());
+          if (meta) {
+            await saveArchiveFor(d, {
+              modelId: meta.id,
+              apiModel: meta.model,
+              modelName: meta.name,
+            });
+          }
+        }
         toast.success(t('settings.provider.addSelectedSuccess', { count: result.added }));
       } else {
-        await addProviderModels(provider.id, [toPayload(draft)]);
+        const result = await addProviderModels(provider.id, [toPayload(draft)]);
+        const meta = (result.addedModels ?? []).find((m) => m.model === draft.model.trim());
+        if (meta) {
+          await saveArchiveFor(draft, {
+            modelId: meta.id,
+            apiModel: meta.model,
+            modelName: meta.name,
+          });
+        }
         toast.success(t('settings.provider.addModelSuccess'));
       }
       onOpenChange(false);
@@ -2173,7 +2450,7 @@ function ProviderModelDialog({
           </DialogTitle>
         </DialogHeader>
 
-        {draft && (
+        {draft && step === 'basic' && (
           <DialogBody>
           {/* 模型名称 */}
           <div className="flex flex-col gap-1.5">
@@ -2287,16 +2564,91 @@ function ProviderModelDialog({
         </DialogBody>
         )}
 
+        {draft && step === 'archive' && (
+          <DialogBody>
+            <div className="flex flex-col gap-3">
+              {/* 生成区标题与操作 */}
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-sm font-medium text-foreground">
+                    {t('settings.provider.archiveTitle')}
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    {t('settings.provider.archiveDesc')}
+                  </span>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  {generating && (
+                    <Button variant="outline" size="sm" onClick={stopGenerate}>
+                      <X className="size-3.5" />
+                      {t('settings.provider.archiveStop')}
+                    </Button>
+                  )}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={startGenerate}
+                    disabled={generating || !draft.model.trim()}
+                  >
+                    {generating ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <Brain className="size-3.5" />
+                    )}
+                    {t('settings.provider.archiveGenerate')}
+                  </Button>
+                </div>
+              </div>
+
+              {/* 思考/工具折叠过程：视觉对齐主智能体；完成后清空，失败保留 */}
+              {processBlocks.length > 0 && (
+                <div className="max-h-64 overflow-y-auto rounded-md border border-border bg-muted/20 p-2">
+                  <ArchiveProcessView blocks={processBlocks} />
+                </div>
+              )}
+
+              {/* 唯一的 Markdown 档案编辑器（含 front-matter，生成中只读） */}
+              <div className="flex flex-col gap-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Label htmlFor="pm-archive-md">Markdown</Label>
+                  <span className="text-[11px] text-muted-foreground">
+                    {t('settings.provider.archiveMdHint')}
+                  </span>
+                </div>
+                <Textarea
+                  id="pm-archive-md"
+                  value={archiveMarkdown}
+                  onChange={(e) => updateDraft({ archiveMarkdown: e.target.value })}
+                  readOnly={generating}
+                  placeholder={
+                    generating
+                      ? t('settings.provider.archiveGenerating')
+                      : t('settings.provider.archiveEditorPlaceholder')
+                  }
+                  className="min-h-[420px] resize-y font-mono text-xs leading-relaxed"
+                  spellCheck={false}
+                />
+              </div>
+            </div>
+          </DialogBody>
+        )}
+
         <DialogFooter className="items-center">
-          {/* 批量分页：左侧后退/前进 + 页码 */}
-          {isBatch && drafts.length > 1 && (
+          {/* 批量分页：仅基本信息页显示（档案页通过"跳过建档/保存全部"流转） */}
+          {isBatch && drafts.length > 1 && step === 'basic' && (
             <div className="mr-auto flex items-center gap-1">
               <Button
                 variant="outline"
                 size="icon-sm"
                 aria-label={t('settings.provider.prevModel')}
                 disabled={page === 0 || submitting}
-                onClick={() => setPage((p) => Math.max(0, p - 1))}
+                onClick={() => {
+                  setPage((p) => {
+                    const next = Math.max(0, p - 1);
+                    pageRef.current = next;
+                    return next;
+                  });
+                }}
               >
                 <ChevronLeft className="size-3.5" />
               </Button>
@@ -2308,19 +2660,43 @@ function ProviderModelDialog({
                 size="icon-sm"
                 aria-label={t('settings.provider.nextModel')}
                 disabled={page >= drafts.length - 1 || submitting}
-                onClick={() => setPage((p) => Math.min(drafts.length - 1, p + 1))}
+                onClick={() => {
+                  setPage((p) => {
+                    const next = Math.min(drafts.length - 1, p + 1);
+                    pageRef.current = next;
+                    return next;
+                  });
+                }}
               >
                 <ChevronRight className="size-3.5" />
               </Button>
             </div>
           )}
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={submitting}>
-            {t('settings.provider.cancel')}
-          </Button>
-          <Button onClick={handleSubmit} disabled={submitting}>
-            {submitting && <Loader2 className="size-3.5 animate-spin" />}
-            {t('settings.provider.save')}
-          </Button>
+          {step === 'basic' ? (
+            <>
+              <Button variant="outline" onClick={() => onOpenChange(false)} disabled={submitting}>
+                {t('settings.provider.cancel')}
+              </Button>
+              <Button onClick={goArchiveStep}>
+                {t('settings.provider.archiveNext')}
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button variant="outline" onClick={() => setStep('basic')} disabled={submitting}>
+                {t('settings.provider.archivePrev')}
+              </Button>
+              {isBatch && page < drafts.length - 1 && (
+                <Button variant="outline" onClick={nextModel} disabled={submitting}>
+                  {t('settings.provider.archiveSkip')}
+                </Button>
+              )}
+              <Button onClick={handleSubmit} disabled={submitting || generating}>
+                {submitting && <Loader2 className="size-3.5 animate-spin" />}
+                {isBatch ? t('settings.provider.archiveSaveAll') : t('settings.provider.save')}
+              </Button>
+            </>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

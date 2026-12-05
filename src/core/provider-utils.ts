@@ -4,7 +4,21 @@
 
 // 注意：迁移校验不使用 zod —— core/provider-utils 在启动静态闭包内（llm/context 模块
 // 直接 import flattenModels），zod 会因此进入启动路径。旧版迁移只需结构校验，手写即可。
-import type { ApiConfig, ModelConfig, ProviderConfig, ProviderModelConfig } from './types';
+import type {
+  ApiConfig,
+  ModelConfig,
+  ProviderConfig,
+  ProviderModelConfig,
+  ThinkingLevelConfig,
+} from './types';
+
+/** 默认思考挡位库（模型未配置 thinkingLevels 时生效；与前端 DEFAULT_LEVELS 一致） */
+export const DEFAULT_THINKING_LEVELS: ThinkingLevelConfig[] = [
+  { id: 'off', label: 'Off', effort: 'off' },
+  { id: 'low', label: 'Low', effort: 'low' },
+  { id: 'medium', label: 'Medium', effort: 'medium' },
+  { id: 'high', label: 'High', effort: 'high' },
+];
 
 /** 生成服务商 id：provider_{timestamp}_{random} */
 export function generateProviderId(): string {
@@ -63,6 +77,7 @@ export function flattenModels(cfg: ApiConfig): ModelConfig[] {
         ...(model.temperature !== undefined ? { temperature: model.temperature } : {}),
         ...(model.topP !== undefined ? { topP: model.topP } : {}),
         ...(model.topK !== undefined ? { topK: model.topK } : {}),
+        ...(model.thinkingLevels !== undefined ? { thinkingLevels: model.thinkingLevels } : {}),
       });
     }
   }
@@ -193,6 +208,7 @@ export function migrateLegacyApiConfig(raw: Record<string, unknown> | null): boo
       ...(m.temperature !== undefined ? { temperature: m.temperature } : {}),
       ...(m.topP !== undefined ? { topP: m.topP } : {}),
       ...(m.topK !== undefined ? { topK: m.topK } : {}),
+      ...(m.thinkingLevels !== undefined ? { thinkingLevels: m.thinkingLevels } : {}),
     });
   }
 

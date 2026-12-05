@@ -43,11 +43,14 @@ export type {
   ContextEngineConfig,
   CompactionConfig,
   CompactionRecord,
+  ContextBlock,
   ContextBreakdown,
   ContextMessage,
+  ContextNudgeState,
   ContextPressureConfig,
   ContextSessionLike,
   ContextStats,
+  ContextUsageAnchor,
   HealResult,
   HealLogEntry,
   ImageOptimizationConfig,
@@ -58,3 +61,17 @@ export type {
   ThinkingReplayConfig,
 } from './types';
 export { DEFAULT_CONTEXT_CONFIG } from './types';
+export { buildContextNudgeText, CONTEXT_NUDGE_MSG_NAME } from './governor';
+export type { NudgeCandidateView } from './governor';
+export { decideNudge, nextNudgeState } from './governor/nudge';
+export type { NudgeDecision, NudgeKind } from './governor/nudge';
+export { ensureMessageRefs, formatRef, parseRef, parseRefRange } from './context-refs';
+export {
+  buildCarrierMessage,
+  CONTEXT_BLOCK_MSG_NAME,
+  findBlockById,
+  findBlockByRef,
+  blockRefsRange,
+} from './blocks/store';
+export { buildClampedToolResult, DEFAULT_TOOL_RESULT_MAX_BYTES } from './tool-results';
+export { searchContextMessages } from './search';

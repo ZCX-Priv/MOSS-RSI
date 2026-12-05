@@ -26,7 +26,10 @@ import type { Environment, Logger } from '../../core/types';
 import type {
   CompactionGuard,
   CompactionRecord,
+  ContextBlock,
+  ContextNudgeState,
   ContextPressureState,
+  ContextUsageAnchor,
   EnvContextInfo,
   SessionContextTelemetry,
   SessionMemoryState,
@@ -68,10 +71,31 @@ export interface Session {
   lastCwd?: string;
   /** 会话级权限模式（ask/auto/skip；前端 PermissionModeSelector 切换，随 run 持久化，刷新恢复） */
   permissionMode?: PermissionMode;
+  /** 会话是否处于自动选模模式（选择器内"自动"Switch） */
+  autoModelEnabled?: boolean;
+  /** 自动模式首次选定的模型实例 id（锁定沿用） */
+  autoModelId?: string;
+  /** 自动选择的推理挡位 effort（同一会话后续轮次可在同模型内变化） */
+  autoReasoningEffort?: string;
+  /** 推理挡位显示名（来自模型 thinkingLevels） */
+  autoReasoningLabel?: string;
+  /** 自动选模理由（前端展示） */
+  autoModelReason?: string;
+  autoModelSelectedAt?: string;
+  /** 本次自动选模是否走了回退（默认模型/第一个可用模型） */
+  autoModelFallback?: boolean;
   /** 环境上下文锚定信息（context 引擎：会话首条 env-context 消息的生成时间/日期快照） */
   envContext?: EnvContextInfo;
   /** 压缩历史（context 引擎：每次压缩的记录，含摘要全文；前端压缩卡片数据源） */
   compactions?: CompactionRecord[];
+  /** 上下文块（折叠产物；摘要 + 覆盖 refs；随 session 落盘） */
+  contextBlocks?: ContextBlock[];
+  /** ref 单调序号（永不复用；随 session 落盘） */
+  contextRefSeq?: number;
+  /** 真实 usage 锚点（最近一次成功请求；上下文占用/阈值真源） */
+  contextUsageAnchor?: ContextUsageAnchor;
+  /** 软 nudge 水位（增长门控；随 session 落盘） */
+  contextNudgeState?: ContextNudgeState;
   /** 持久化上下文遥测（context 引擎：真实 usage + 命中样本；重启恢复侧边栏/指标栏数据） */
   contextTelemetry?: SessionContextTelemetry;
   /** 规则引擎注入状态（paths 规则去重水位；随 session 落盘） */
@@ -497,8 +521,34 @@ export class SessionStore {
           totalTokens: parsed.totalTokens ?? 0,
           contextFiles: Array.isArray(parsed.contextFiles) ? parsed.contextFiles : [],
           ...(parsed.permissionMode ? { permissionMode: parsed.permissionMode } : {}),
+          ...(typeof parsed.autoModelEnabled === 'boolean'
+            ? { autoModelEnabled: parsed.autoModelEnabled }
+            : {}),
+          ...(typeof parsed.autoModelId === 'string' && parsed.autoModelId
+            ? { autoModelId: parsed.autoModelId }
+            : {}),
+          ...(typeof parsed.autoReasoningEffort === 'string'
+            ? { autoReasoningEffort: parsed.autoReasoningEffort }
+            : {}),
+          ...(typeof parsed.autoReasoningLabel === 'string'
+            ? { autoReasoningLabel: parsed.autoReasoningLabel }
+            : {}),
+          ...(typeof parsed.autoModelReason === 'string'
+            ? { autoModelReason: parsed.autoModelReason }
+            : {}),
+          ...(typeof parsed.autoModelSelectedAt === 'string'
+            ? { autoModelSelectedAt: parsed.autoModelSelectedAt }
+            : {}),
+          ...(parsed.autoModelFallback === true ? { autoModelFallback: true } : {}),
           ...(parsed.envContext ? { envContext: parsed.envContext } : {}),
           ...(Array.isArray(parsed.compactions) ? { compactions: parsed.compactions } : {}),
+          // 上下文块 / ref 水位 / usage 锚点 / nudge 水位：随 session 恢复，否则压缩后失忆
+          ...(Array.isArray(parsed.contextBlocks) ? { contextBlocks: parsed.contextBlocks } : {}),
+          ...(typeof parsed.contextRefSeq === 'number' && Number.isFinite(parsed.contextRefSeq)
+            ? { contextRefSeq: parsed.contextRefSeq }
+            : {}),
+          ...(parsed.contextUsageAnchor ? { contextUsageAnchor: parsed.contextUsageAnchor } : {}),
+          ...(parsed.contextNudgeState ? { contextNudgeState: parsed.contextNudgeState } : {}),
           ...(parsed.lastRunStats ? { lastRunStats: parsed.lastRunStats } : {}),
           ...(parsed.lastError &&
           typeof parsed.lastError.message === 'string' &&
@@ -877,6 +927,43 @@ export class SessionStore {
   setPermissionMode(session: Session, mode: PermissionMode): void {
     if (session.permissionMode === mode) return;
     session.permissionMode = mode;
+    session.updatedAt = new Date().toISOString();
+    this.markDirty(session);
+  }
+
+  /** 切换会话自动选模开关（开启时清空旧的锁定，等待下一轮重新选择） */
+  setAutoModelEnabled(session: Session, enabled: boolean): void {
+    session.autoModelEnabled = enabled;
+    delete session.autoModelId;
+    delete session.autoReasoningEffort;
+    delete session.autoReasoningLabel;
+    delete session.autoModelReason;
+    delete session.autoModelSelectedAt;
+    delete session.autoModelFallback;
+    session.updatedAt = new Date().toISOString();
+    this.markDirty(session);
+  }
+
+  /** 写入自动选模结果（锁定/沿用模型 + 挡位 + 理由 + 是否回退） */
+  setAutoModelSelection(
+    session: Session,
+    selection: {
+      modelId: string;
+      reasoningEffort: string;
+      reasoningLabel?: string;
+      reason: string;
+      fallback: boolean;
+    },
+  ): void {
+    session.autoModelEnabled = true;
+    session.autoModelId = selection.modelId;
+    session.autoReasoningEffort = selection.reasoningEffort;
+    if (selection.reasoningLabel) session.autoReasoningLabel = selection.reasoningLabel;
+    else delete session.autoReasoningLabel;
+    session.autoModelReason = selection.reason;
+    session.autoModelSelectedAt = new Date().toISOString();
+    if (selection.fallback) session.autoModelFallback = true;
+    else delete session.autoModelFallback;
     session.updatedAt = new Date().toISOString();
     this.markDirty(session);
   }

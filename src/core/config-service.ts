@@ -51,6 +51,7 @@ export function defaultAppConfig(): AppConfig {
         model: '',
         reasoningEffort: 'off',
       },
+      modelSelector: { model: '', reasoningEffort: 'off' },
     },
     power: { preventSleep: false },
     logs: { level: 'info', retentionDays: 14, maxFileMb: 10 },

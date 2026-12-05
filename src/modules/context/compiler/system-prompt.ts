@@ -55,11 +55,38 @@ interface PromptCacheEntry {
   key: string;
   mtimeMs: number;
   rulesFingerprint: string;
+  /** 上下文管理 doctrine 文件指纹（内容变更需重建缓存） */
+  doctrineFingerprint: string;
   segments: SystemSection[];
   joined: string;
 }
 
 let promptCache: PromptCacheEntry | null = null;
+
+/**
+ * 读取上下文管理 doctrine（agent/prompt/context/doctrine.md）。
+ * 用户目录优先，回退包内种子；返回文本与 mtime/size 指纹（缓存失效依据）。
+ */
+function readContextDoctrine(env: Environment): { text: string; fingerprint: string } {
+  const candidates = [
+    join(env.dataDir, 'agent', 'prompt', 'context', 'doctrine.md'),
+    typeof env.packageRoot === 'string' && env.packageRoot !== ''
+      ? join(env.packageRoot, 'agent', 'prompt', 'context', 'doctrine.md')
+      : '',
+  ].filter(p => p !== '');
+  for (const file of candidates) {
+    try {
+      if (!existsSync(file)) continue;
+      const text = readFileNoBom(file).trim();
+      if (text === '') continue;
+      const st = statSync(file);
+      return { text, fingerprint: `${st.mtimeMs}:${st.size}` };
+    } catch {
+      // 继续下一个候选
+    }
+  }
+  return { text: '', fingerprint: '' };
+}
 
 function readFileNoBom(path: string): string {
   const raw = readFileSync(path, 'utf8');
@@ -104,11 +131,13 @@ export function loadSystemPromptSegments(env: Environment, rulesSection?: RulesS
   const cacheKey = userDir;
   const mtime = promptDirMtime(userDir);
   const rulesFingerprint = rulesSection?.fingerprint ?? '';
+  const doctrine = readContextDoctrine(env);
   if (
     promptCache &&
     promptCache.key === cacheKey &&
     promptCache.mtimeMs === mtime &&
-    promptCache.rulesFingerprint === rulesFingerprint
+    promptCache.rulesFingerprint === rulesFingerprint &&
+    promptCache.doctrineFingerprint === doctrine.fingerprint
   ) {
     return promptCache.segments;
   }
@@ -154,7 +183,18 @@ export function loadSystemPromptSegments(env: Environment, rulesSection?: RulesS
     }
   }
 
-  // 3. always 用户规则段（rules 引擎注入；恒在末尾）
+  // 3. 上下文管理 doctrine（refs/压缩/检索规则；静态段，缓存友好）
+  if (doctrine.text) {
+    segments.push({
+      id: 'context-doctrine',
+      title: '上下文管理',
+      tokens: 0,
+      content: doctrine.text,
+      defaultOpen: false,
+    });
+  }
+
+  // 4. always 用户规则段（rules 引擎注入；恒在末尾）
   if (rulesSection?.text) {
     segments.push({
       id: 'user-rules',
@@ -169,6 +209,7 @@ export function loadSystemPromptSegments(env: Environment, rulesSection?: RulesS
     key: cacheKey,
     mtimeMs: mtime,
     rulesFingerprint,
+    doctrineFingerprint: doctrine.fingerprint,
     segments,
     joined: segments.map(s => s.content).join('\n\n---\n\n'),
   };
@@ -190,11 +231,13 @@ export function buildStaticSystemPrompt(
   const userDir = join(env.dataDir, 'agent', 'prompt', 'main');
   const mtime = promptDirMtime(userDir);
   const rulesFingerprint = rulesSection?.fingerprint ?? '';
+  const doctrine = readContextDoctrine(env);
   if (
     !(promptCache &&
       promptCache.key === userDir &&
       promptCache.mtimeMs === mtime &&
-      promptCache.rulesFingerprint === rulesFingerprint)
+      promptCache.rulesFingerprint === rulesFingerprint &&
+      promptCache.doctrineFingerprint === doctrine.fingerprint)
   ) {
     loadSystemPromptSegments(env, rulesSection);
   }

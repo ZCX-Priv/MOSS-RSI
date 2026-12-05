@@ -7,6 +7,7 @@ import type {
   UnifiedRequest,
   UnifiedResponse,
   StreamDelta,
+  ModelConfig,
 } from './llm/types';
 import type {
   Tool,
@@ -17,6 +18,7 @@ import type {
   RunCodeProgressEvent,
 } from './tools/types';
 import type { TodoItem } from './tools/todo/shared/store';
+import type { AutoModelState } from './model-archive/types';
 import type {
   FileHistoryEntry,
   TrackRequest,
@@ -92,6 +94,25 @@ export interface LLMRouter {
    * @returns 异步迭代器，逐个产出 StreamDelta
    */
   stream(req: UnifiedRequest, signal?: AbortSignal): AsyncIterable<StreamDelta>;
+
+  /**
+   * 使用显式模型配置发送非流式请求。
+   * 供"模型尚未写入 api.json"的场景（如添加模型时的 AI 建档）使用。
+   */
+  completeWithConfig?(
+    cfg: ModelConfig,
+    req: UnifiedRequest,
+    signal?: AbortSignal,
+  ): Promise<UnifiedResponse>;
+
+  /**
+   * 使用显式模型配置发送流式请求（同上，供建档智能体流式输出）。
+   */
+  streamWithConfig?(
+    cfg: ModelConfig,
+    req: UnifiedRequest,
+    signal?: AbortSignal,
+  ): AsyncIterable<StreamDelta>;
 }
 
 // ============================================================================
@@ -145,6 +166,10 @@ export interface ContextPrepareOptions {
   modelDisplayName: string;
   /** 上下文窗口 token（缺省由引擎从模型配置解析） */
   windowTokens?: number;
+  /** 本轮请求 max_tokens（输出预算；计算可用输入预算必须扣除） */
+  maxOutputTokens?: number;
+  /** tools schema 的 token 估算（校准分母包含它） */
+  toolsTokensEstimate?: number;
 }
 
 /**
@@ -161,7 +186,7 @@ export interface ContextEngine {
   /** run 开始/结束的 busy 标记（手动压缩仅空闲可用） */
   markBusy(sessionId: string): void;
   markIdle(sessionId: string): void;
-  /** engine 每轮流结束后上报 usage（缓存命中采样 + tokPerChar 校准 + 最近一次真实 usage 记录） */
+  /** engine 每轮流结束后上报 usage（缓存命中采样 + 视图估算校准 + 真实 usage 锚点） */
   onTurnUsage(
     sessionId: string,
     usage: { promptTokens: number; cachedTokens: number; completionTokens?: number },
@@ -173,6 +198,58 @@ export interface ContextEngine {
    * 与 manualCompact 复用同一压缩流程，但跳过 busy 检查，并以重入锁防并发。
    */
   compactNow(sessionId: string, focus?: string): Promise<ManualCompactResult>;
+  /** 模型指定范围折叠（context 工具 action=compress；模型自写摘要） */
+  compressRange(
+    sessionId: string,
+    input: { startRef: string; endRef: string; summary: string },
+  ): Promise<ManualCompactResult>;
+  /** 取回上下文块原文（默认写临时文件，返回路径 + 预览） */
+  decompressBlock(
+    sessionId: string,
+    blockIdOrRef: string,
+    opts?: { inline?: boolean; maxInlineTokens?: number },
+  ): {
+    ok: boolean;
+    reason?: string;
+    blockId?: string;
+    refs?: string[];
+    tokens?: number;
+    content?: string;
+    path?: string;
+    preview?: string;
+  };
+  /** 会话内检索（含已折叠原文；返回稳定 ref） */
+  searchContext(
+    sessionId: string,
+    query: string,
+    opts?: { topK?: number; includeTool?: boolean; includeFolded?: boolean },
+  ): {
+    ok: boolean;
+    reason?: string;
+    hits: Array<{
+      ref: string;
+      role: 'system' | 'user' | 'assistant' | 'tool';
+      snippet: string;
+      score: number;
+      folded: boolean;
+      timestamp?: string;
+    }>;
+  };
+  /** 上下文状态（工具 action=status / 前端面板） */
+  getContextStatus(sessionId: string): {
+    sessionId: string;
+    usedTokens: number;
+    usedTokensReal: number | null;
+    usableInputTokens: number;
+    windowTokens: number;
+    percentOfUsable: number;
+    blocks: import('./context/types').ContextBlock[];
+    foldedMessages: number;
+    candidates: Array<{ startRef?: string; endRef?: string; tokens: number; count: number }>;
+    nudge: { lastKind: string; lastAt: number };
+  } | null;
+  /** 400 兜底：强制压缩一次（跳过 busy 检查） */
+  forceEmergencyCompact(sessionId: string): Promise<{ ok: boolean; reason?: string }>;
   /** 手动压缩预览（确认框数据） */
   previewCompact(sessionId: string): CompactPreview | null;
   /** 会话上下文统计（token 构成/缓存命中/压缩状态/系统分段） */
@@ -240,6 +317,15 @@ export interface AgentEngine {
 
   /** 切换会话权限模式（set 工具 kind=mode / WS permission.set 调用；需用户确认的提权由 safety 管线拦截） */
   setSessionPermissionMode?(sessionId: string, mode: PermissionMode): boolean;
+
+  /** 会话自动选模状态（刷新恢复选择器 Switch / 已选模型） */
+  getAutoModelState?(sessionId: string): AutoModelState | null;
+
+  /** 当前 run 阶段（自动选模中 / 响应中；刷新/重连恢复占位文案用） */
+  getRunPhase?(sessionId: string): RunPhase | undefined;
+
+  /** 切换会话自动选模开关（选择器内"自动"Switch） */
+  setSessionAutoModel?(sessionId: string, enabled: boolean): AutoModelState | null;
 
   /**
    * 标记会话为 headless（子代理/团队成员等无人交互的会话）。
@@ -417,7 +503,7 @@ export interface AgentRunInput {
   userMessage: string;
   /** 本轮用户消息的附件绝对路径（纯路径引用；随用户消息持久化并由前端渲染卡片） */
   attachments?: string[];
-  /** 模型名（可选，默认从配置） */
+  /** 模型名（可选，默认从配置）；特殊值 'auto' = 会话级自动选模（首次选择后锁定） */
   model?: string;
   /** Agent 配置 ID（可选；指定后按该 Agent 的 systemPrompt/model/tools/maxTurns/maxTokens 执行） */
   agentId?: string;
@@ -521,7 +607,15 @@ export interface ConfirmSource {
   parentSessionId?: string;
 }
 
+/**
+ * 运行阶段：selecting-model = 自动选模中；responding = 正常响应中。
+ * 前端据此把会话尾部的占位文案在「选择模型中」与「响应中」之间切换。
+ */
+export type RunPhase = 'selecting-model' | 'responding';
+
 export type AgentEvent =
+  /** 运行阶段变化（选模开始/结束；不写入会话消息） */
+  | { type: 'run-phase'; sessionId: string; phase: RunPhase; runId?: string }
   /**
    * 用户消息已持久化（引擎统一发出，覆盖 WebUI / IM / MCP / 自动化等全部入口）。
    * 外部 run 没有前端乐观副本，必须靠该事件把用户消息实时同步到已订阅该会话的客户端；
@@ -684,6 +778,12 @@ export interface AgentMessage {
   timestamp?: string;
   /** 软删除时间（ISO 8601）。非空表示已被消息撤回截断，构建 LLM 上下文时过滤 */
   deletedAt?: string;
+  /** 稳定消息引用（m00001…；上下文引擎分配，永不变、永不复用） */
+  ref?: string;
+  /** 折叠时间（压进上下文块；发送视图排除，原文保留可检索/解压） */
+  foldedAt?: string;
+  /** 所属上下文块 id（b1、b2…） */
+  foldedBy?: string;
   /**
    * 压缩折叠标记：该消息已被压缩摘要替代（发送视图排除）。
    * 上下文引擎物理折叠时写入；原始上下文仍保存在 session JSON 中供检索。

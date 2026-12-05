@@ -25,6 +25,9 @@ type AgentEngineExt = AgentEngine & {
   };
   getLiveDraft?: (id: string) => unknown;
   getPermissionMode?: (id: string) => 'ask' | 'auto' | 'skip' | undefined;
+  getAutoModelState?: (id: string) => unknown;
+  getRunPhase?: (id: string) => 'selecting-model' | 'responding' | undefined;
+  setSessionAutoModel?: (id: string, enabled: boolean) => unknown;
   getLastRunStats?: (id: string) => unknown;
   getSessionLastError?: (id: string) => { message: string; at: string } | undefined;
   getToolResult?: (
@@ -69,7 +72,36 @@ export function createListSessionsHandler(services: ServiceRegistry): RouteHandl
   };
 }
 
-/** 按需思维链翻译：POST /api/session/:id/thinking/translate */
+/**
+ * 切换会话级自动选模模式（选择器内"自动"Switch）。
+ * PUT /api/sessions/:id/model-mode  body: { mode: 'auto' | 'manual' }
+ */
+export function createSetSessionModelModeHandler(services: ServiceRegistry): RouteHandler {
+  return async (req: HttpRequest, params?: Record<string, string>): Promise<HttpResponse> => {
+    const sessionId = params?.id;
+    if (!sessionId) {
+      return { status: 400, body: { error: ErrorCode.SESSION_ID_REQUIRED } };
+    }
+    const body = (req.body ?? {}) as { mode?: unknown };
+    const mode = body.mode === 'auto' || body.mode === 'manual' ? body.mode : null;
+    if (!mode) {
+      return { status: 400, body: { error: 'MODE_MUST_BE_AUTO_OR_MANUAL' } };
+    }
+    const engine = services.tryResolve<AgentEngineExt>('agent.engine');
+    if (!engine?.setSessionAutoModel) {
+      return { status: 503, body: { error: ErrorCode.AGENT_ENGINE_UNAVAILABLE } };
+    }
+    const state = engine.setSessionAutoModel(sessionId, mode === 'auto');
+    if (!state) {
+      return { status: 404, body: { error: ErrorCode.TASK_NOT_FOUND } };
+    }
+    return { status: 200, body: { autoModel: state } };
+  };
+}
+
+/**
+ * 按需思维链翻译：POST /api/session/:id/thinking/translate
+ */
 export function createTranslateThinkingHandler(services: ServiceRegistry): RouteHandler {
   return async (req: HttpRequest, params?: Record<string, string>): Promise<HttpResponse> => {
     const sessionId = params?.id;
@@ -183,6 +215,8 @@ export function createSessionHistoryHandler(services: ServiceRegistry): RouteHan
 
     // 会话级权限模式（前端刷新后恢复 PermissionModeSelector 徽章）
     const permissionMode = agent.getPermissionMode?.(sessionId) ?? undefined;
+    // 会话级自动选模状态（前端刷新后恢复选择器 Switch / 已选模型）
+    const autoModel = agent.getAutoModelState?.(sessionId) ?? undefined;
     // 最近一次 run 统计（前端刷新后恢复中控台指标栏）
     const lastRunStats = agent.getLastRunStats?.(sessionId) ?? undefined;
     return {
@@ -192,6 +226,7 @@ export function createSessionHistoryHandler(services: ServiceRegistry): RouteHan
         messages,
         ...(page ? { page } : {}),
         ...(permissionMode ? { permissionMode } : {}),
+        ...(autoModel ? { autoModel } : {}),
         ...(lastRunStats ? { lastRunStats } : {}),
       },
     };
@@ -300,9 +335,12 @@ export function createSessionStateHandler(services: ServiceRegistry): RouteHandl
     }));
 
     const permissionMode = agent?.getPermissionMode?.(sessionId) ?? undefined;
+    const autoModel = agent?.getAutoModelState?.(sessionId) ?? undefined;
     const lastRunStats = agent?.getLastRunStats?.(sessionId) ?? undefined;
     // 运行中一律视为无错误：新 run 已开始，lastError 的持久化清空可能晚一个 tick
     const lastError = running ? undefined : agent?.getSessionLastError?.(sessionId);
+    // 阶段仅运行中有意义（选择模型中 / 响应中）；供刷新/重连恢复占位文案
+    const phase = running ? agent?.getRunPhase?.(sessionId) : undefined;
 
     return {
       status: 200,
@@ -314,7 +352,9 @@ export function createSessionStateHandler(services: ServiceRegistry): RouteHandl
         liveDraft,
         pendingAsks,
         pendingConfirms,
+        ...(phase ? { phase } : {}),
         ...(permissionMode ? { permissionMode } : {}),
+        ...(autoModel ? { autoModel } : {}),
         ...(lastRunStats ? { lastRunStats } : {}),
         ...(lastError ? { lastError } : {}),
       },

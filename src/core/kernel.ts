@@ -42,6 +42,7 @@ import context from '../modules/context';
 import rules from '../modules/rules';
 import hooks from '../modules/hooks';
 import memory from '../modules/memory';
+import modelArchive from '../modules/model-archive';
 
 const MODULE_INIT_TIMEOUT_MS = 30_000;
 const MODULE_DESTROY_TIMEOUT_MS = 10_000;
@@ -100,10 +101,12 @@ const MODULE_FACTORIES: Array<{
   { name: 'rules', create: rules, deps: [] },
   { name: 'hooks', create: hooks, deps: [] },
   { name: 'memory', create: memory, deps: [] },
+  // 模型档案/自动选模：轻量服务装配；档案目录懒加载，不占启动关键路径
+  { name: 'model-archive', create: modelArchive, deps: ['llm', 'tools'] },
   { name: 'voice', load: () => loadDeferredModule('voice'), deps: [], phase: 'deferred' },
   { name: 'context', create: context, deps: ['llm'] },
   { name: 'agent-bus', create: agentBus, deps: [] },
-  { name: 'agent', create: agent, deps: ['tools', 'filesys', 'safety', 'rules', 'hooks', 'memory', 'context', 'agent-bus'] },
+  { name: 'agent', create: agent, deps: ['tools', 'filesys', 'safety', 'rules', 'hooks', 'memory', 'context', 'agent-bus', 'model-archive'] },
   { name: 'subagent', load: () => loadDeferredModule('subagent'), deps: ['agent', 'tools', 'agent-bus'], phase: 'deferred' },
   // im → server（路由注册在初始化时完成；消息到达时 tryResolve agent 执行，不阻塞 agent 初始化）
   { name: 'im', load: () => loadDeferredModule('im'), deps: ['server'], phase: 'deferred' },

@@ -30,8 +30,9 @@ import { compactSession, resolveSummaryModel } from '../compressor';
 import { planCompaction } from '../compressor/planner';
 import { loadPromptFileOrNull, renderTemplate } from '../prompt-loader';
 import { estimateTextTokens, estimateMessagesTokens } from '../budgeter/estimator';
-import { shouldCompact, needsHardCeiling, compactionActive } from './triggers';
-import { decidePressureReminder } from './pressure';
+import { compactionActive } from './triggers';
+import { decideNudge, nextNudgeState } from './nudge';
+import { ensureMessageRefs, latestRef } from '../context-refs';
 import { buildRulesSection } from '../../rules/inject';
 import type { RulesEngineServiceImpl } from '../../rules/service';
 import type { MemoryEngineServiceImpl } from '../../memory/service';
@@ -65,8 +66,8 @@ export interface GovernorDeps {
     sessionId: string,
     guard: { at: number; tokens: number; windowTokens: number },
   ): void;
-  /** 按真实 usage/char 校准后的 token 估算（未校准时返回 null，回退 breakdown 估算） */
-  estimateTokensForMessages?(messages: readonly import('../../llm/types').UnifiedMessage[]): number | null;
+  /** 按真实 usage 校准后的 token 估算（视图估算 → 真实口径；未校准时返回 null） */
+  scaleEstimate?(estimateTokens: number): number | null;
   /** 最近一次压缩失败（用于抑制压力提醒，防止模型反复重试） */
   getCompactionFailure?(sessionId: string): { at: number; reason: string } | undefined;
 }
@@ -79,6 +80,10 @@ export interface PrepareRequestInput {
   modelDisplayName: string;
   /** 上下文窗口 token（调用方从模型配置解析） */
   windowTokens: number;
+  /** 本轮请求的 max_tokens（输出预算；计算可用输入预算时必须扣除） */
+  maxOutputTokens?: number;
+  /** tools schema 的 token 估算（由 agent 传入；校准分母包含它） */
+  toolsTokensEstimate?: number;
   /** 动态系统提示附加段（PTC SDK 等；由 agent 引擎每轮生成） */
   promptExtras?: PromptExtraSection[] | null;
   /**
@@ -120,8 +125,70 @@ function buildRulesSectionForRequest(
   }
 }
 
-/** 上下文过半提醒消息 name（ephemeral；仅本次请求视图、不持久化） */
+/** 上下文过半提醒消息 name（旧版；ephemeral，仅本次请求视图、不持久化） */
 export const CONTEXT_PRESSURE_MSG_NAME = 'context-pressure';
+
+/** 上下文管理 nudge 消息 name（ephemeral；模型自主压缩提醒） */
+export const CONTEXT_NUDGE_MSG_NAME = 'context-nudge';
+
+/** nudge 候选区间（渲染用） */
+export interface NudgeCandidateView {
+  startRef?: string;
+  endRef?: string;
+  tokens: number;
+  count: number;
+}
+
+/**
+ * 构造上下文管理 nudge 文本（纯函数，便于单测）。
+ * 模板缺失时回退内置文本（保证提醒不因提示词文件缺失而消失）。
+ */
+export function buildContextNudgeText(
+  env: Environment,
+  input: {
+    used: number;
+    usable: number;
+    ratio: number;
+    growth: number;
+    force: boolean;
+    candidates: ReadonlyArray<NudgeCandidateView>;
+  },
+): string | null {
+  const template = loadPromptFileOrNull(env, 'context/nudge.md');
+  const candidateLines =
+    input.candidates.length > 0
+      ? input.candidates
+          .map(c => {
+            const range =
+              c.startRef && c.endRef
+                ? c.startRef === c.endRef
+                  ? c.startRef
+                  : `${c.startRef}-${c.endRef}`
+                : '(refs unavailable)';
+            return `- ${range}（约 ${Math.round(c.tokens / 100) / 10}k tokens，${c.count} 条）`;
+          })
+          .join('\n')
+      : '- （暂无可折叠区间）';
+  const forceNote = input.force
+    ? '\n【强制】已接近可用输入预算上限；若不主动整理，引擎将自动压缩（可能丢失当前任务重点）。'
+    : '';
+  if (!template) {
+    return (
+      `上下文使用提醒：当前约 ${input.used} tokens，可用输入预算约 ${input.usable} tokens（${Math.round(input.ratio * 100)}%）。` +
+      `\n可折叠内容约 ${input.growth} tokens。\n${candidateLines}${forceNote}\n` +
+      '若这些内容已被当前任务消费完，请用 context 工具 action=compress 折叠（范围用 refs 指定），并亲自写保留关键事实的简报。'
+    );
+  }
+  return renderTemplate(template, {
+    USED: String(input.used),
+    USABLE: String(input.usable),
+    PERCENT: String(Math.round(input.ratio * 100)),
+    GROWTH: String(input.growth),
+    FORCE_NOTE: forceNote,
+    CANDIDATES: candidateLines,
+    EXTRA: '',
+  });
+}
 
 /** 压缩失败终态：前端据此结束「压缩中」的未知状态（失败不阻断本轮请求） */
 function emitCompactionFailed(
@@ -149,7 +216,7 @@ function resolveEstimatorScale(
   try {
     const preview = buildRequestView(session, staticSystemPrompt, { skipImageEncoding: true });
     if (preview.breakdown.total <= 0) return 1;
-    const calibrated = deps.estimateTokensForMessages?.(preview.messages);
+    const calibrated = deps.scaleEstimate?.(preview.breakdown.total);
     if (calibrated === null || calibrated === undefined || calibrated <= 0) return 1;
     return preview.breakdown.total / calibrated;
   } catch {
@@ -320,103 +387,119 @@ export async function prepareRequest(
       ...(optimizedImages ? { optimizedImages } : {}),
     });
 
-  // ===== 3. 预览估算 → token 压缩决策（字节超限不再触发 LLM 压缩） =====
+  // ===== 3. 预算：可用输入 = 窗口 − max_tokens − 协议余量 =====
+  // 旧实现阈值用窗口比例且未扣输出预算（800k + 384k > 1M）→ 压缩后仍然 400。
   let compactionTriggered = false;
   let degradedReason: string | undefined;
+
+  // 旧会话惰性补稳定 ref（压缩/检索/解压都依赖它）
+  if (ensureMessageRefs(session)) {
+    try {
+      deps.persistSession(session);
+    } catch {
+      // ref 持久化失败不阻断请求；下次 prepare 会再次补
+    }
+  }
 
   // 预览只做估算：图片不读盘/不编码，避免每轮为同一批图片付两次编码成本。
   const preview = buildView(undefined, undefined, true);
   const byteBudget = config.maxRequestBytes;
+  const protocolMargin = 2048;
+  const maxOutputTokens = Math.max(0, input.maxOutputTokens ?? 0);
+  const usableInput = Math.max(1, windowTokens - maxOutputTokens - protocolMargin);
+  const toolsReserve = Math.max(0, input.toolsTokensEstimate ?? 0);
 
-  // 真实 usage/char 校准后的有效占用：估算器（字节启发式）在混合中文+代码场景会偏差 1.5~2x；
-  // 未校准时回退 breakdown。阈值/压力/硬上限统一使用 effectiveTotal。
-  const calibratedTotal = deps.estimateTokensForMessages?.(preview.messages);
+  // 视图估算（含 tools schema 预留）× 真实 usage 校准比率 = 当前真实占用口径
+  const scaledTotal = deps.scaleEstimate?.(preview.breakdown.total + toolsReserve);
   const effectiveTotal =
-    calibratedTotal !== null && calibratedTotal !== undefined && calibratedTotal > 0
-      ? calibratedTotal
-      : preview.breakdown.total;
-  // 估算器单位 → 真实 token 的换算比例（用于把窗口预算换算回 buildView 的估算单位）
+    scaledTotal !== null && scaledTotal !== undefined && scaledTotal > 0
+      ? scaledTotal
+      : preview.breakdown.total + toolsReserve;
   const estimatorScale =
     effectiveTotal > 0 && preview.breakdown.total > 0
       ? preview.breakdown.total / effectiveTotal
       : 1;
-  // 压缩规划/尾部保留/冷却增长都在「估算器单位」里记账（estimateMessageTokens），
-  // 必须先把真实窗口 token 换算成估算单位，否则与校准后的 effectiveTotal 口径不一致。
-  const windowTokensEst = Math.max(1, Math.round(windowTokens * estimatorScale));
+  const usableInputEst = Math.max(1, Math.round(usableInput * estimatorScale));
 
-  // 上下文过半提醒（每轮注入、不持久化）：仅在压缩功能可用且近期没有失败时提醒。
-  // 旧实现无条件注入：compaction.enabled=false 时模型被反复要求压缩，失败后形成复读。
+  // 压缩规划：nudge 展示候选区间，自动兜底复用同一份计划
+  const activeForPlan = session.messages.filter(m => !m.deletedAt && !m.foldedAt && !m.compacted);
+  const plan = planCompaction(activeForPlan, {
+    recentZoneTokens: Math.min(
+      config.compaction.recentZoneTokens,
+      Math.max(1, Math.floor(usableInputEst * config.compaction.tailKeepRatio)),
+    ),
+    minFoldTokens: config.compaction.minFoldTokens,
+    minCompactMessages: config.compaction.minCompactMessages,
+    recentMessages: 5,
+  });
+  const foldableTokens = plan.candidates.reduce((s, c) => s + c.tokens, 0);
+
+  // 三档 nudge：soft（增长门控）/ force（强制阈值）/ emergency（应急）
   const recentFailure = deps.getCompactionFailure?.(session.id);
-  const failureCooldownMs = config.compaction.cooldownMs;
   const suppressedByFailure =
-    recentFailure !== undefined && Date.now() - recentFailure.at < failureCooldownMs;
+    recentFailure !== undefined && Date.now() - recentFailure.at < config.compaction.cooldownMs;
+  const nudge = decideNudge({
+    ...(session.contextNudgeState ? { state: session.contextNudgeState } : {}),
+    used: effectiveTotal,
+    usableInput,
+    foldableTokens,
+    config: config.compaction,
+  });
+
+  /** 本轮注入的 nudge 消息（压缩成功后要从视图移除，避免“已压缩却仍被提醒压缩”） */
+  let nudgeMessage: ContextMessage | null = null;
+
   if (
-    config.pressureReminder.enabled &&
+    (nudge.kind === 'soft' || nudge.kind === 'force') &&
     compactionActive(config.compaction, windowTokens) &&
-    !suppressedByFailure &&
-    windowTokens > 0
+    !suppressedByFailure
   ) {
-    const usedRatio = effectiveTotal / windowTokens;
-    // 增长/档位驱动：旧实现只要占用 ≥ 阈值就每轮注入，长会话每轮多一条提醒。
-    const decision = decidePressureReminder(
-      session.pressureState,
-      effectiveTotal,
-      windowTokens,
-      config.pressureReminder,
-    );
-    if (decision.inject) {
-      const reminderText = buildContextPressureReminder(
-        deps.env,
-        effectiveTotal,
-        windowTokens,
-        usedRatio,
-      );
-      if (reminderText) {
-        const reminder: ContextMessage = {
-          role: 'user',
-          name: CONTEXT_PRESSURE_MSG_NAME,
-          content: reminderText,
-          timestamp: new Date().toISOString(),
-        };
-        ephemeralMessages = [...(ephemeralMessages ?? []), reminder];
-        session.pressureState = {
-          lastAt: Date.now(),
-          lastTokens: effectiveTotal,
-          lastBand: decision.band,
-        };
-        try {
-          deps.persistSession(session);
-        } catch {
-          // 水位持久化失败不阻断请求；最坏结果是下次多提醒一次
-        }
-        deps.logger.debug('context: pressure reminder injected', {
-          sessionId: session.id,
-          usedTokens: effectiveTotal,
-          windowTokens,
-          ratio: Number(usedRatio.toFixed(3)),
-          band: decision.band,
-          calibrated: calibratedTotal != null,
-        });
+    const nudgeText = buildContextNudgeText(deps.env, {
+      used: effectiveTotal,
+      usable: usableInput,
+      ratio: nudge.ratio,
+      growth: foldableTokens,
+      force: nudge.kind === 'force',
+      candidates: plan.ok ? plan.candidates : [],
+    });
+    if (nudgeText) {
+      nudgeMessage = {
+        role: 'user',
+        name: CONTEXT_NUDGE_MSG_NAME,
+        content: nudgeText,
+        timestamp: new Date().toISOString(),
+      };
+      ephemeralMessages = [...(ephemeralMessages ?? []), nudgeMessage];
+      // 记录水位（避免同档位每轮重复注入）；压缩成功后由 governor 清除
+      session.contextNudgeState = nextNudgeState(nudge, effectiveTotal, latestRef(session));
+      try {
+        deps.persistSession(session);
+      } catch {
+        // 水位持久化失败不阻断请求；最坏结果是下次多提醒一次
       }
+      deps.logger.debug('context: nudge injected', {
+        sessionId: session.id,
+        kind: nudge.kind,
+        usedTokens: effectiveTotal,
+        usableInput,
+        ratio: Number(nudge.ratio.toFixed(3)),
+        foldableTokens,
+        band: nudge.band,
+        calibrated: scaledTotal != null,
+      });
     }
   }
   // 图片 base64 对 token 估算不可见 → 字节维度独立判定，驱动最终视图的图片淘汰/字节兜底。
   const byteOverBudget = preview.bytes > byteBudget;
 
-  // 仅当 token 估算达阈值才触发 LLM 压缩；字节超限由「图片压缩 + 图片淘汰 + 尾部裁剪 + router 护栏」解决。
-  // 同时以「规划预检 + 冷却水位」防抖：徒劳/过频压缩在这里被拦下（不再空发 compaction-started）。
+  // 自动压缩：force/emergency 且计划有效；force 受冷却，emergency 始终执行（防 400）
   if (
     compactionActive(config.compaction, windowTokens) &&
-    shouldCompact(effectiveTotal, windowTokens, config.compaction.compactRatio)
+    plan.ok &&
+    (nudge.kind === 'force' || nudge.kind === 'emergency') &&
+    // 近期压缩失败时暂停 force 自动重试（emergency 仍执行：宁可再试一次也不能发超窗请求）
+    (nudge.kind === 'emergency' || !suppressedByFailure)
   ) {
-    const activeForPlan = session.messages.filter(m => !m.deletedAt && !m.compacted);
-    const plan = planCompaction(
-      activeForPlan,
-      windowTokensEst,
-      config.compaction.tailKeepRatio,
-      config.compaction.minFoldTokens,
-      config.compaction.minCompactMessages,
-    );
     const guard = deps.getCompactionGuard?.(session.id);
     // 换模型/换窗口后旧水位失效：否则小窗口的“压缩后 token”会在大窗口里误判冷却。
     const guardValid =
@@ -424,7 +507,7 @@ export async function prepareRequest(
       (guard.windowTokens === undefined || guard.windowTokens === windowTokens);
     const cooldownGrowth = Math.max(
       config.compaction.cooldownGrowthMinTokens,
-      Math.floor(windowTokens * config.compaction.cooldownGrowthWindowRatio),
+      Math.floor(usableInput * config.compaction.cooldownGrowthWindowRatio),
     );
     // guard.tokens 与 preview.breakdown.total 都是估算器单位，增长阈值同步换算
     const cooldownGrowthEst = Math.max(1, Math.round(cooldownGrowth * estimatorScale));
@@ -433,12 +516,7 @@ export async function prepareRequest(
         preview.breakdown.total < guard.tokens + cooldownGrowthEst
       : false;
 
-    if (!plan.ok) {
-      deps.logger.debug('context: auto compaction skipped (plan invalid)', {
-        sessionId: session.id,
-        reason: plan.reason,
-      });
-    } else if (withinCooldown) {
+    if (nudge.kind === 'force' && withinCooldown) {
       deps.logger.debug('context: auto compaction skipped (cooldown)', { sessionId: session.id });
     } else {
       const llm = deps.getLlm();
@@ -462,14 +540,19 @@ export async function prepareRequest(
             staticSystemPrompt,
             summaryModelId: requestModel,
             summaryModelConfigured: config.compaction.summaryModel,
-            // CompactSessionInput.windowTokens 使用估算器单位（与 planCompaction/buildView 一致）
-            windowTokens: windowTokensEst,
+            // CompactSessionInput.windowTokens 使用估算器单位（与 planner/buildView 一致）
+            windowTokens: usableInputEst,
             trigger: 'auto',
           });
           if (outcome.record) {
             compactionTriggered = true;
-            // 压缩成功后重置压力提醒水位：下一轮从新占用重新计增长。
+            // 压缩成功后清除提醒水位：下一轮从新占用重新计增长
             delete session.pressureState;
+            delete session.contextNudgeState;
+            // 本轮已压缩：nudge 不应再出现在发送视图里（否则模型被要求重复压缩）
+            if (nudgeMessage) {
+              ephemeralMessages = ephemeralMessages?.filter(m => m !== nudgeMessage);
+            }
             deps.persistSession(session);
             deps.onCompaction(session.id, outcome.record);
             deps.setCompactionGuard?.(session.id, {
@@ -504,19 +587,23 @@ export async function prepareRequest(
     }
   }
 
-  // ===== 4. 最终视图（溢出兜底：压缩后仍超窗 → 尾部裁剪；字节超限 → 同步启用字节预算）=====
-  // buildView 内部按估算器单位记账：窗口预算需乘 estimatorScale 换算回估算单位，
-  // 否则已校准的 effectiveTotal 与内部估算差异会让裁剪过早/过晚。
-  const final = buildView(
-    needsHardCeiling(effectiveTotal, windowTokens) || compactionTriggered
-      ? Math.round(windowTokens * estimatorScale)
-      : undefined,
-    byteOverBudget ? byteBudget : undefined,
-  );
+  // ===== 4. 最终视图（总是按可用输入预算裁剪；发送前硬校验） =====
+  // buildView 内部按估算器单位记账：可用输入预算需乘 estimatorScale 换算回估算单位。
+  const final = buildView(usableInputEst, byteOverBudget ? byteBudget : undefined);
 
   if (final.tailDropped > 0) {
     degradedReason = degradedReason ?? `hard ceiling: dropped ${final.tailDropped} head messages`;
     deps.onDegraded(session.id, `tail window dropped ${final.tailDropped} messages`);
+  }
+  // 发送前硬校验：真实口径（校准后）+ max_tokens + 余量必须落在窗口内。
+  // 视图构建已做预算裁剪 / 单条超大内容截断；这里仍超说明锚定消息或图片本身过大，
+  // 由 llm router 末位字节护栏兜底（绝不发送必然 400 的请求）。
+  const finalScaled = deps.scaleEstimate?.(final.breakdown.total + toolsReserve);
+  const finalReal = finalScaled ?? final.breakdown.total + toolsReserve;
+  if (finalReal + maxOutputTokens + protocolMargin > windowTokens) {
+    const detail = `window guard: ${finalReal} + ${maxOutputTokens} > ${windowTokens}`;
+    degradedReason = degradedReason ?? detail;
+    deps.onDegraded(session.id, detail);
   }
   // 发送前配对修复统计：出现即说明视图里原本存在未配对的 tool 消息（会丢上下文）
   const repaired = final.sanitizeDropped;
@@ -548,8 +635,8 @@ export async function prepareRequest(
   // 下次仍会重新发送该图（保证模型至少看过一次）。
   return {
     messages: final.messages,
-    // 对外报告真实口径（估算器单位 / 换算比例），与面板/压力阈值同源
-    estimatedTokens: Math.round(final.breakdown.total / (estimatorScale > 0 ? estimatorScale : 1)),
+    // 对外报告真实口径（校准后），与面板/阈值同源
+    estimatedTokens: Math.round(finalReal),
     windowTokens,
     compactionTriggered,
     breakdown: final.breakdown,
@@ -565,7 +652,13 @@ export async function prepareRequest(
  */
 export async function manualCompact(
   deps: GovernorDeps,
-  input: PrepareRequestInput & { focus?: string },
+  input: PrepareRequestInput & {
+    focus?: string;
+    /** 模型指定的折叠范围（refs） */
+    range?: { startRef: string; endRef: string };
+    /** 模型自写摘要（缺省调用摘要模型） */
+    summary?: string;
+  },
 ): Promise<{ record: CompactionRecord | null; reason?: string }> {
   const config = deps.getConfig();
   const llm = deps.getLlm();
@@ -603,8 +696,10 @@ export async function manualCompact(
       summaryModelConfigured: config.compaction.summaryModel,
       // 与 auto 同一口径：CompactSessionInput.windowTokens 使用估算器单位
       windowTokens: windowTokensEst,
-      trigger: 'manual',
+      trigger: input.summary ? 'model' : 'manual',
       ...(input.focus ? { focus: input.focus } : {}),
+      ...(input.range ? { range: input.range } : {}),
+      ...(input.summary ? { summary: input.summary } : {}),
     });
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
@@ -641,30 +736,31 @@ export function previewCompact(
   estimatedAfterTokens: number;
 } {
   const config = deps.getConfig();
-  const active = session.messages.filter(m => !m.deletedAt && !m.compacted);
-  // 与 planner 同口径的快速估算：尾部预算之外即视为可压缩区
-  let head = 0;
-  if (active.length > 0 && active[0].name === 'env-context') head = 1;
-
-  const tailBudget = Math.max(1, Math.floor(windowTokens * config.compaction.tailKeepRatio));
-  let start = active.length;
-  let acc = 0;
-  for (let i = active.length - 1; i > head; i--) {
-    const t = estimateTextTokens(active[i].content) + 4;
-    if (active.length - i > 2 && acc + t > tailBudget) break;
-    acc += t;
-    start = i;
+  const active = session.messages.filter(m => !m.deletedAt && !m.foldedAt && !m.compacted);
+  const plan = planCompaction(active, {
+    recentZoneTokens: Math.min(
+      config.compaction.recentZoneTokens,
+      Math.max(1, Math.floor(windowTokens * config.compaction.tailKeepRatio)),
+    ),
+    minFoldTokens: 1,
+    minCompactMessages: 2,
+    recentMessages: 5,
+  });
+  if (!plan.ok) {
+    return {
+      compactableCount: 0,
+      compactableTokens: 0,
+      tailKeepCount: active.length,
+      estimatedAfterTokens: estimateMessagesTokens(active),
+    };
   }
-  while (start > head && start < active.length && active[start].role === 'tool') start--;
-
-  const region = active.slice(head, start);
+  const region = active.slice(plan.startIdx, plan.endIdx + 1);
   const compactableTokens = estimateMessagesTokens(region);
-  const envTokens = head > 0 ? estimateMessagesTokens(active.slice(0, head)) : 0;
-  const tailTokens = estimateMessagesTokens(active.slice(start));
+  const total = estimateMessagesTokens(active);
   return {
     compactableCount: region.length,
     compactableTokens,
-    tailKeepCount: active.length - start,
-    estimatedAfterTokens: envTokens + tailTokens + config.compaction.summaryMaxTokens,
+    tailKeepCount: active.length - region.length,
+    estimatedAfterTokens: total - compactableTokens + config.compaction.summaryMaxTokens,
   };
 }

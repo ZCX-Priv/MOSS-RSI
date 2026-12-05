@@ -313,6 +313,10 @@ export function useSessionHistory(
       st.setGenerating(sessionId, true);
       // 权威 runId 对齐：本地 activeRun 指向旧 run 时，新 run 的流式分片会被 runId 过滤全部丢弃
       adoptAuthoritativeRunId(sessionId, state.runId);
+      // 阶段恢复：刷新/重连发生在自动选模期间时，尾部占位仍显示「选择模型中」
+      if (state.phase === 'selecting-model' || state.phase === 'responding') {
+        st.setRunPhase(sessionId, state.phase);
+      }
     } else if (opts?.allowIdleConverge && !state.liveDraft && st.generatingBySession[sessionId]) {
       // 刚发起、后端尚未注册 run 的窗口内不得按空闲态收敛：否则会把新 runId 记入
       // 终止集合，使该轮全部事件被永久丢弃（这是「响应中」永挂的第二处入口）。
@@ -378,8 +382,9 @@ export function useSessionHistory(
       });
     }
 
-    // ④ 会话级权限模式 / 最近一次 run 统计
+    // ④ 会话级权限模式 / 自动选模 / 最近一次 run 统计
     if (state.permissionMode) st.setPermissionMode(state.permissionMode, sessionId);
+    if (state.autoModel) st.setAutoModel(sessionId, state.autoModel);
     if (state.lastRunStats) st.setRunStats(sessionId, state.lastRunStats);
 
     // ⑤ 游标校正：断线期间后端可能新增了消息（本地 newestIndex 落后 → 补尾部）
@@ -490,6 +495,7 @@ export function useSessionHistory(
               },
             );
             if (resp.permissionMode) useStore.getState().setPermissionMode(resp.permissionMode, taskId);
+            if (resp.autoModel) useStore.getState().setAutoModel(taskId, resp.autoModel);
             if (resp.lastRunStats) useStore.getState().setRunStats(taskId, resp.lastRunStats);
             // 首屏就绪后延迟预取更早历史：首屏渲染阶段可能已有一次实时 loadOlder 在途，
             // 立即预取会用同一 before 游标重复拉取（实测并发两个请求 0.6+0.8MB）。

@@ -81,3 +81,36 @@ export function createSummaryModelsHandler(services: ServicesLike): RouteHandler
     return { status: 200, body: { models: engine.getSummaryModels() } };
   };
 }
+
+/** GET /api/context/:sessionId/context-status —— 用量/块/候选区间/nudge */
+export function createContextStatusHandler(services: ServicesLike): RouteHandler {
+  return async (_req: HttpRequest, params?: Record<string, string>): Promise<HttpResponse> => {
+    const sessionId = params?.sessionId;
+    if (!sessionId) return { status: 400, body: { error: 'sessionId required' } };
+    const engine = resolveEngine(services);
+    if (!engine) return { status: 503, body: { error: 'context engine unavailable' } };
+    const status = engine.getContextStatus(sessionId);
+    if (!status) return { status: 404, body: { error: 'session not found' } };
+    return { status: 200, body: status };
+  };
+}
+
+/**
+ * POST /api/context/:sessionId/blocks/:blockId/decompress —— 取回块原文
+ * body: { inline?: boolean }；默认写临时文件并返回路径 + 预览。
+ */
+export function createDecompressBlockHandler(services: ServicesLike): RouteHandler {
+  return async (req: HttpRequest, params?: Record<string, string>): Promise<HttpResponse> => {
+    const sessionId = params?.sessionId;
+    const blockId = params?.blockId;
+    if (!sessionId || !blockId) return { status: 400, body: { error: 'sessionId and blockId required' } };
+    const engine = resolveEngine(services);
+    if (!engine) return { status: 503, body: { error: 'context engine unavailable' } };
+    const body = (req.body ?? {}) as { inline?: unknown };
+    const result = engine.decompressBlock(sessionId, blockId, {
+      inline: body.inline === true,
+    });
+    if (!result.ok) return { status: 400, body: result };
+    return { status: 200, body: result };
+  };
+}

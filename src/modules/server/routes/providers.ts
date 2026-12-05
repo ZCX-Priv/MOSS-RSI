@@ -22,21 +22,21 @@ import type {
 } from '../../../core/types';
 import { ServiceNames } from '../../../core/types';
 import type { LLMRouter } from '../../contracts';
+import type { ModelArchiveService } from '../../model-archive/types';
 import { ErrorCode } from '../../../core/error-codes';
-import { generateProviderId, generateModelId, findModelInProviders } from '../../../core/provider-utils';
+import {
+  DEFAULT_THINKING_LEVELS,
+  generateProviderId,
+  generateModelId,
+  findModelInProviders,
+} from '../../../core/provider-utils';
 import { getProvider } from '../../llm/providers';
 import { httpRequest } from '../../llm/client';
 
 /** 外部请求超时（模型列表/余额查询，远低于 LLM 默认 120s） */
 const EXTERNAL_TIMEOUT_MS = 15_000;
 
-/** 默认思考强度等级库（provider.thinkingLevels 未定义时生效；与前端 DEFAULT_LEVELS 一致） */
-const DEFAULT_THINKING_LEVELS: ThinkingLevelConfig[] = [
-  { id: 'off', label: 'Off', effort: 'off' },
-  { id: 'low', label: 'Low', effort: 'low' },
-  { id: 'medium', label: 'Medium', effort: 'medium' },
-  { id: 'high', label: 'High', effort: 'high' },
-];
+/** 默认思考强度等级库由 core/provider-utils 统一维护（与前端 DEFAULT_LEVELS 一致） */
 
 type ThinkingPatch = {
   enabled?: boolean;
@@ -250,7 +250,10 @@ export function createUpdateProviderHandler(config: ConfigService): RouteHandler
   };
 }
 
-export function createDeleteProviderHandler(config: ConfigService): RouteHandler {
+export function createDeleteProviderHandler(
+  config: ConfigService,
+  services: ServiceRegistry,
+): RouteHandler {
   return async (_req: HttpRequest, params?: Record<string, string>): Promise<HttpResponse> => {
     const id = params?.id;
     if (!id) {
@@ -264,6 +267,11 @@ export function createDeleteProviderHandler(config: ConfigService): RouteHandler
       }
       const newProviders = apiConfig.providers.filter((p) => p.id !== id);
       await config.updateApiConfig({ providers: newProviders });
+      // 同步清理该服务商下所有模型的档案（避免孤儿档案占用自动选模）
+      const archive = services.tryResolve<ModelArchiveService>(ServiceNames.MODEL_ARCHIVE);
+      if (archive) {
+        for (const model of provider.models) archive.remove(model.id);
+      }
       // 当前默认模型指向被删服务商旗下模型时重置
       const appConfig = config.getAppConfig();
       if (appConfig.agent.defaultModel && provider.models.some((m) => m.id === appConfig.agent.defaultModel)) {
@@ -383,7 +391,7 @@ export function createAddProviderModelsHandler(config: ConfigService): RouteHand
       const newProviders = [...apiConfig.providers];
       newProviders[idx] = newProvider;
       await config.updateApiConfig({ providers: newProviders });
-      return { status: 201, body: { provider: newProvider, added: toAdd.length } };
+      return { status: 201, body: { provider: newProvider, added: toAdd.length, addedModels: toAdd } };
     } catch (err) {
       return {
         status: 400,
@@ -510,7 +518,10 @@ export function createUpdateProviderModelHandler(config: ConfigService): RouteHa
   };
 }
 
-export function createDeleteProviderModelHandler(config: ConfigService): RouteHandler {
+export function createDeleteProviderModelHandler(
+  config: ConfigService,
+  services: ServiceRegistry,
+): RouteHandler {
   return async (_req: HttpRequest, params?: Record<string, string>): Promise<HttpResponse> => {
     const providerId = params?.id;
     const modelId = params?.modelId;
@@ -538,6 +549,8 @@ export function createDeleteProviderModelHandler(config: ConfigService): RouteHa
       const newProviders = [...apiConfig.providers];
       newProviders[pIdx] = newProvider;
       await config.updateApiConfig({ providers: newProviders });
+      // 同步删除模型档案（自动选模不再引用已删模型）
+      services.tryResolve<ModelArchiveService>(ServiceNames.MODEL_ARCHIVE)?.remove(modelId);
       // 当前默认模型被删时重置
       const appConfig = config.getAppConfig();
       if (appConfig.agent.defaultModel === modelId) {

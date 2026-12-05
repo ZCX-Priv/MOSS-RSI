@@ -7,6 +7,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildRequestView, ACTIVE_RULES_MSG_NAME, MEMORY_L1_MSG_NAME, MEMORY_RECALL_MSG_NAME } from './view-builder';
+import { ensureMessageRefs } from '../context-refs';
 import type { ContextMessage, ContextSessionLike } from '../types';
 
 function mkSession(messages: ContextMessage[]): ContextSessionLike {
@@ -86,6 +87,50 @@ describe('view-builder（ephemeral + breakdown 扩展）', () => {
     const view = buildRequestView(session, 'SYSTEM', {});
     expect(view.breakdown.rules).toBe(0);
     expect(view.breakdown.memory).toBe(0);
+  });
+
+  test('单条超大工具结果：历史全保留、单条视图内截断、估算不超预算', () => {
+    const messages: ContextMessage[] = [{ role: 'user', name: 'env-context', content: '[env]' }];
+    for (let i = 0; i < 50; i++) {
+      messages.push({ role: i % 2 === 0 ? 'user' : 'assistant', content: `m${i} ${'x'.repeat(200)}` });
+    }
+    messages.push({
+      role: 'assistant',
+      content: '',
+      toolCalls: [{ id: 't1', name: 'run_code', arguments: '{}' }],
+    });
+    messages.push({ role: 'tool', toolCallId: 't1', name: 'run_code', content: '中'.repeat(200_000) });
+    messages.push({ role: 'user', content: '继续' });
+    const session = mkSession(messages);
+    ensureMessageRefs(session);
+
+    const budget = 60_000;
+    const view = buildRequestView(session, 'SYSTEM', { budgetTokens: budget });
+    // 关键回归：一条超大工具结果绝不能把全部历史挤掉
+    expect(view.tailDropped).toBe(0);
+    expect(view.messages.length).toBeGreaterThan(20);
+    expect(view.breakdown.total).toBeLessThanOrEqual(budget);
+    const tool = view.messages.find(m => m.role === 'tool');
+    expect(tool?.content).toContain('单条内容过大');
+  });
+
+  test('folded 消息不发送；carrier 锚定保留；视图注入 ref 前缀', () => {
+    const messages: ContextMessage[] = [
+      { role: 'user', name: 'env-context', content: '[env]' },
+      { role: 'user', content: '旧消息', foldedAt: new Date().toISOString(), foldedBy: 'b1' },
+      {
+        role: 'user',
+        name: 'context-block',
+        content: '<context-block id="b1" refs="m00002-m00002">摘要</context-block>',
+      },
+      { role: 'user', content: '新消息' },
+    ];
+    const session = mkSession(messages);
+    ensureMessageRefs(session);
+    const view = buildRequestView(session, 'SYSTEM', {});
+    expect(view.messages.some(m => m.content.includes('旧消息'))).toBe(false);
+    expect(view.messages.some(m => m.name === 'context-block')).toBe(true);
+    expect(view.messages.find(m => m.content.includes('新消息'))?.content).toMatch(/^\[m00004\] /);
   });
 
   test('thinking：默认剥离历史 thinking；includeThinking=true 保留全部（DeepSeek 全量回传数据源）', () => {
@@ -226,27 +271,21 @@ describe('view-builder（ephemeral + breakdown 扩展）', () => {
   });
 
   test('budgetBytes：超字节预算时丢弃最旧的非锚定消息（锚定消息恒保留）', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'moss-view-budget-'));
-    try {
-      const p = join(dir, 'big.png');
-      writeFileSync(p, Buffer.alloc(600_000)); // base64 ≈ 800_000 字节
-      const session = mkSession([
-        { role: 'user', name: 'env-context', content: '[环境上下文]' },
-        { role: 'user', content: '第一条带图', attachments: [p] },
-        { role: 'assistant', content: '收到' },
-        { role: 'user', content: '最后一条问题' },
-      ]);
-      const view = buildRequestView(session, 'SYSTEM', {
-        budgetBytes: 100 * 1024, // 远小于图片体积 → 触发字节裁剪
-      });
-      expect(view.tailDropped).toBeGreaterThan(0);
-      // 图片消息被裁掉 → 视图内不再有内联图片
-      expect(view.messages.some(m => (m.images?.length ?? 0) > 0)).toBe(false);
-      // 锚定消息与最新消息仍保留
-      expect(view.messages.some(m => m.name === 'env-context')).toBe(true);
-      expect(view.messages.some(m => m.role === 'user' && m.content === '最后一条问题')).toBe(true);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
+    const lines: ContextMessage[] = [];
+    for (let i = 0; i < 30; i++) {
+      lines.push({ role: i % 2 === 0 ? 'user' : 'assistant', content: `${i}:${'x'.repeat(20_000)}` });
     }
+    const session = mkSession([
+      { role: 'user', name: 'env-context', content: '[环境上下文]' },
+      ...lines,
+      { role: 'user', content: '最后一条问题' },
+    ]);
+    const view = buildRequestView(session, 'SYSTEM', {
+      budgetBytes: 100 * 1024, // 远小于 30 条长消息总量 → 触发字节裁剪
+    });
+    expect(view.tailDropped).toBeGreaterThan(0);
+    // 锚定消息与最新消息仍保留
+    expect(view.messages.some(m => m.name === 'env-context')).toBe(true);
+    expect(view.messages.some(m => m.role === 'user' && m.content === '最后一条问题')).toBe(true);
   });
 });

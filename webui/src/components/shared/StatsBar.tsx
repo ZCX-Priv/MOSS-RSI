@@ -65,6 +65,10 @@ export function StatsBar({ stats, contextStats }: { stats?: RunStats; contextSta
   // 输入/输出：引擎最近一次请求真实 usage；无样本降级 runStats 累计
   const inputTokens = contextStats?.lastUsage?.promptTokens ?? s.inputTokens;
   const outputTokens = contextStats?.lastUsage?.completionTokens ?? s.outputTokens;
+  // 上下文可用输入预算（窗口 − max_tokens − 余量）：压缩阈值基于它，不是窗口百分比
+  const usableInput = contextStats?.usableInputTokens ?? contextStats?.windowTokens;
+  const blocks = contextStats?.blocks?.length ?? 0;
+  const folded = contextStats?.foldedMessages ?? 0;
 
   return (
     <div className="flex w-full flex-wrap items-center justify-center gap-x-2.5 gap-y-0.5 px-3 pb-1 pt-0.5 text-[11px] text-muted-foreground">
@@ -87,6 +91,25 @@ export function StatsBar({ stats, contextStats }: { stats?: RunStats; contextSta
       <StatItem label={t('stats.inputLabel')} value={t('stats.tokCount', { count: fmtTokens(inputTokens) })} />
       <Separator />
       <StatItem label={t('stats.outputLabel')} value={t('stats.tokCount', { count: fmtTokens(outputTokens) })} />
+      {usableInput && usableInput > 0 ? (
+        <>
+          <Separator />
+          <StatItem
+            label={t('stats.contextBudgetLabel')}
+            value={t('stats.contextBudgetValue', {
+              used: fmtTokens(inputTokens),
+              usable: fmtTokens(usableInput),
+            })}
+            warning={inputTokens / usableInput >= 0.75}
+          />
+        </>
+      ) : null}
+      {blocks > 0 || folded > 0 ? (
+        <>
+          <Separator />
+          <StatItem label={t('stats.contextBlocksLabel')} value={t('stats.contextBlocksValue', { blocks, folded })} />
+        </>
+      ) : null}
     </div>
   );
 }
