@@ -14,11 +14,13 @@
 // 计时：仅步骤层级行（待办节点 / 一轮回复 / 无待办时的顶层过程行）显示整步墙钟总时长；
 // 待办节点内部的过程行不再显示每次调用时长。所有计时紧跟标题内联展示（不再贴最右）。
 // 过程段摘要动态化：思考中 →「思考中 · 思考时长 · 最新片段」；纯思考结束 →「已完成思考 · 思考时长」；
-// 一旦聚合内含工具 → 直接显示工具操作汇总。流式预览仅聚合行展示，消息级思考行不展示。
-// 开合策略：不再自动展开（思考开始不会拉开收起中的聚合行；后续轮次也不自动展开）。
-// - 手动展开聚合行：运行中联动展开内部思考正文；运行结束后手动展开不自动展开内容；
+// 一旦聚合内含工具 → 直接显示工具操作汇总。流式预览仅在折叠态展示（展开后隐藏），消息级思考行不展示。
+// 开合策略：收起态不自动展开（思考开始不会拉开收起中的聚合行）。
+// - 展开态下，思考开始自动展开当前流式思考正文（每轮新思考都会展开，历史思考保持收起）；
+// - 手动展开聚合行：仅自动展开当前仍在流式输出的那一条思考正文；
 // - 手动收起聚合行：联动收起内部思考正文；
-// - 自动收起：思考结束收起思考正文；聚合运行结束收起聚合行 + 思考正文。
+// - 自动收起：思考结束收起思考正文；模型开始输出回复正文时收起对应的折叠行；
+//   工具调用结束不再收起折叠行（避免手动展开后很快被折叠）。
 // 阶梯吸顶：待办栏吸附滚动区顶部；内部过程栏通过 --todo-fold-header-h 吸附在待办栏下方；
 // 一轮回复栏吸附顶部。内容滚完后随内容一起滚走。
 
@@ -212,10 +214,11 @@ function collapseInnerThinking(
 
 /**
  * 聚合行手动展开时联动展开思考正文：
- * - 仅当该聚合仍在运行中才展开；运行结束后手动展开不自动展开内容；
+ * - 仅当该聚合仍在运行中才展开；
+ * - 仅展开当前仍在流式输出的那一条思考正文，已完成的历史思考保持收起；
  * - 跳过用户手动收起过的行（会话内保留用户意图）。
  */
-function expandInnerThinking(
+function expandStreamingThinking(
   sessionId: string,
   level: StepDisplayLevel,
   messages: readonly TaskMessage[],
@@ -223,6 +226,7 @@ function expandInnerThinking(
 ): void {
   if (!running) return;
   for (const message of messages) {
+    if (message.thinkingStreaming !== true) continue;
     if (getUiState(thinkingManualClosedStateKey(sessionId, message.id, level), false)) continue;
     setUiState(thinkingOpenStateKey(sessionId, message.id, level), true);
   }
@@ -430,8 +434,10 @@ export interface ProcessFoldRowProps {
  * 连续过程段：工具栏式摘要行（左箭头 + 图标 + 灰色统计 + 内联计时）。
  * 思考流式时摘要为「思考中 · 思考时长 · 最新片段」；纯思考结束为「已完成思考 · 思考时长」；
  * 含工具时直接显示工具操作汇总 + 步骤总时长（仅步骤层级行）。
- * 不自动展开：思考开始不会拉开收起中的聚合行；手动开合联动内部思考正文。
- * 自动收起：思考结束收起思考正文；聚合运行结束收起聚合行与思考正文。
+ * 收起态不自动展开：思考开始不会拉开收起中的聚合行；
+ * 展开态下思考开始自动展开当前流式思考；手动展开同样只展开当前流式思考，展开后隐藏预览。
+ * 自动收起：思考结束收起思考正文；模型开始输出正文（endedByBody）时收起聚合行；
+ * 工具调用结束不再收起聚合行。
  */
 export function ProcessFoldRow({
   run,
@@ -466,29 +472,32 @@ export function ProcessFoldRow({
         ? t('task.thinkingDone')
         : summary;
 
-  // 思考结束（开始调工具/正文）：收起已完成的思考正文（聚合行保持）
+  // 思考开始/结束联动：展开态下自动展开当前流式思考；思考结束收起已完成的思考正文
   const prevThinkingStreamingRef = useRef(thinkingStreaming);
   useEffect(() => {
-    if (prevThinkingStreamingRef.current && !thinkingStreaming) {
+    if (prevThinkingStreamingRef.current === thinkingStreaming) return;
+    if (thinkingStreaming) {
+      if (open) expandStreamingThinking(sessionId, level, thinkingMessages, run.running);
+    } else {
       collapseInnerThinking(sessionId, level, thinkingMessages);
     }
     prevThinkingStreamingRef.current = thinkingStreaming;
-  }, [thinkingStreaming, sessionId, level, thinkingMessages]);
+  }, [thinkingStreaming, open, sessionId, level, thinkingMessages, run.running]);
 
-  // 聚合运行结束：自动收起聚合行 + 内部思考正文（ref 避免历史已完成行挂载时误收）
-  const prevRunningRef = useRef(run.running);
+  // 正文出现（本段被正文打断）：收起聚合行，让回复内容直接可见。
+  // ref 记上次值：历史已完成行挂载时不触发，避免无谓收起。
+  const prevEndedByBodyRef = useRef(run.endedByBody);
   useEffect(() => {
-    if (prevRunningRef.current && !run.running) {
+    if (run.endedByBody && !prevEndedByBodyRef.current) {
       setOpen(false);
-      collapseInnerThinking(sessionId, level, thinkingMessages);
     }
-    prevRunningRef.current = run.running;
-  }, [run.running, setOpen, sessionId, level, thinkingMessages]);
+    prevEndedByBodyRef.current = run.endedByBody;
+  }, [run.endedByBody, setOpen]);
 
   const handleToggle = (): void => {
     const next = !open;
     setOpen(next);
-    if (next) expandInnerThinking(sessionId, level, thinkingMessages, run.running);
+    if (next) expandStreamingThinking(sessionId, level, thinkingMessages, run.running);
     else collapseInnerThinking(sessionId, level, thinkingMessages);
   };
 
@@ -535,8 +544,8 @@ export function ProcessFoldRow({
           {thinkingStreaming ? (
             <>
               <InlineElapsed ms={thinkMs} />
-              {/* 流式思考预览仅聚合行展示；结束后预览消失 */}
-              <ThinkingPreview text={thinkingPreviewText} className="text-xs" />
+              {/* 流式思考预览仅折叠态展示；展开后正文已可见，隐藏预览避免重复 */}
+              {!open && <ThinkingPreview text={thinkingPreviewText} className="text-xs" />}
             </>
           ) : showThinkingDuration ? (
             <InlineElapsed ms={thinkMs} />
@@ -569,7 +578,8 @@ export interface RoundFoldNodeProps {
  * 简洁挡：一轮回复折叠为一行工具栏式摘要；
  * - 该轮最后一条消息有正文且无工具 → 收起时仅显示这一条正文；
  * - 否则只显示摘要行（如 think+tool+content+tool+think）；
- * - 点摘要行按时间顺序展开整轮（思考 + 正文 + 工具卡）。
+ * - 点摘要行按时间顺序展开整轮（思考 + 正文 + 工具卡）；
+ * - 展开态下思考开始自动展开当前流式思考；思考结束自动收起该条思考正文。
  */
 export function RoundFoldNode({
   round,
@@ -601,11 +611,30 @@ export function RoundFoldNode({
   const finalBody = round.finalBodyId
     ? round.messages.find((message) => message.id === round.finalBodyId)
     : undefined;
-  // 一轮回复不参与自动开合：仅手动开合 + 联动内部思考正文
+  // 思考开始/结束联动：展开态下自动展开当前流式思考；思考结束收起已完成的思考正文
+  const prevThinkingStreamingRef = useRef(thinkingStreaming);
+  useEffect(() => {
+    if (prevThinkingStreamingRef.current === thinkingStreaming) return;
+    if (thinkingStreaming) {
+      if (open) expandStreamingThinking(sessionId, level, round.messages, round.running);
+    } else {
+      collapseInnerThinking(sessionId, level, round.messages);
+    }
+    prevThinkingStreamingRef.current = thinkingStreaming;
+  }, [thinkingStreaming, open, sessionId, level, round.messages, round.running]);
+  // 最终正文出现：收起本轮折叠行，让回复内容直接可见。
+  // ref 记上次值：历史已完成行挂载时不触发，避免无谓收起。
+  const prevFinalBodyRef = useRef(Boolean(round.finalBodyId));
+  useEffect(() => {
+    const hasFinalBody = Boolean(round.finalBodyId);
+    if (hasFinalBody && !prevFinalBodyRef.current) setOpen(false);
+    prevFinalBodyRef.current = hasFinalBody;
+  }, [round.finalBodyId, setOpen]);
+  // 一轮回复不参与其它自动开合：仅手动开合 + 联动当前流式思考正文
   const handleToggle = (): void => {
     const next = !open;
     setOpen(next);
-    if (next) expandInnerThinking(sessionId, level, round.messages, round.running);
+    if (next) expandStreamingThinking(sessionId, level, round.messages, round.running);
     else collapseInnerThinking(sessionId, level, round.messages);
   };
 
@@ -640,8 +669,8 @@ export function RoundFoldNode({
             {thinkingStreaming ? (
               <>
                 <InlineElapsed ms={thinkMs} />
-                {/* 流式思考预览仅聚合行展示；结束后预览消失 */}
-                <ThinkingPreview text={thinkingPreviewText} className="text-xs" />
+                {/* 流式思考预览仅折叠态展示；展开后正文已可见，隐藏预览避免重复 */}
+                {!open && <ThinkingPreview text={thinkingPreviewText} className="text-xs" />}
               </>
             ) : showThinkingDuration ? (
               <InlineElapsed ms={thinkMs} />

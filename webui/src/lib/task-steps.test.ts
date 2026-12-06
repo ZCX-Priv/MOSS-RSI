@@ -179,6 +179,33 @@ describe('过程折叠行运行状态（片段级）', () => {
   });
 });
 
+describe('正文出现标记（endedByBody）', () => {
+  it('思考/工具之后出现正文：正文前的 run 标记 endedByBody', () => {
+    const msg = assistant('a1', {
+      thinking: '先想',
+      content: '正文',
+      toolCalls: [tool('t1')],
+      toolResults: [{ toolCallId: 't1', result: okResult }],
+    });
+    // 正文把同一消息的 thinking / tools 拆成两段：正文前的那段被正文打断
+    const list = runs(buildChatItems([user('u1'), msg]));
+    expect(list).toHaveLength(2);
+    expect(list[0].endedByBody).toBe(true);
+    expect(list[1].endedByBody).toBe(false);
+  });
+
+  it('纯工具/纯思考结束（无正文）：run 不被标记为正文打断', () => {
+    const msg = assistant('a1', {
+      thinking: '想完了',
+      toolCalls: [tool('t1')],
+      toolResults: [{ toolCallId: 't1', result: okResult }],
+    });
+    const list = runs(buildChatItems([user('u1'), msg]));
+    expect(list).toHaveLength(1);
+    expect(list[0].endedByBody).toBe(false);
+  });
+});
+
 describe('折叠行稳定身份', () => {
   it('prepend 更早的工具消息后，合并 run 的 key 不变', () => {
     const foldKeys = createFoldKeyStore();

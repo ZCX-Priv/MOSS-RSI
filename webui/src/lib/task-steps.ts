@@ -75,6 +75,8 @@ export interface ProcessRun {
   hasThinking: boolean;
   /** 段内仍有进行中的思考片段或未返回结果的工具调用（正文是否仍在流式不影响） */
   running: boolean;
+  /** 过程段是否因模型开始输出正文而结束（用于正文出现时自动收起该折叠行） */
+  endedByBody: boolean;
   /** 段开始时刻（毫秒；首个片段消息的 timestamp） */
   startedAtMs?: number;
   /** 段最后一次活动时刻（毫秒；结束后用于冻结计时） */
@@ -530,10 +532,12 @@ function buildBlockItems(
     });
   };
 
-  const flushRun = (): void => {
+  const flushRun = (endedByBody = false): void => {
     if (!run) return;
     // 片段级判定：工具/思考各自完成即完成，不等待整条消息停止流式
     run.running = run.parts.some(isPartRunning);
+    // 标记本段是否被正文打断（正文出现时折叠行据此自动收起）
+    run.endedByBody = endedByBody;
     // 墙钟计时：首片段消息时间 → 片段内最后活动时刻（运行中由组件改用当前时间）
     let startedAtMs: number | null = null;
     let endedAtMs: number | null = null;
@@ -593,6 +597,7 @@ function buildBlockItems(
         stats: emptyStats(),
         hasThinking: false,
         running: false,
+        endedByBody: false,
       };
     }
     run.parts.push({ message, part });
@@ -666,7 +671,7 @@ function buildBlockItems(
     if (hasThinkingContent(message)) appendPart(message, 'thinking');
     if (hasVisibleContent(message)) {
       // 正文打断过程段：正文之前的过程归上一段，正文独立成块
-      flushRun();
+      flushRun(true);
       pushBody(message);
     }
 
