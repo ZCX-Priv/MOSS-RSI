@@ -1,13 +1,14 @@
-// read/handlers/text.ts
+// src/modules/tools/read/handlers/text.ts
 // 文本文件处理：编码检测（UTF-8/GBK）、minified 检测、三种读取模式。
 // 复用 utils/encoding.ts 的 decodeTerminalOutput（含 GBK 回退）和 utils/fs.ts 的 classifyFileContent。
 // 路径：read/handlers/text.ts → src/utils = ../../../../../utils
 
 import { readFileSync, type Stats } from 'node:fs';
-import { classifyFileContent, type FileContentKind } from '../../../../utils/fs';
+
 import { decodeTerminalOutput, stripBom } from '../../../../utils/encoding';
-import { detectMinified, truncateMinifiedLines } from '../shared/minified';
+import { classifyFileContent, type FileContentKind } from '../../../../utils/fs';
 import type { ToolResult } from '../../types';
+import { detectMinified, truncateMinifiedLines } from '../shared/minified';
 
 /** 已由 filesys.readFile 读出的派生数据（复用免二次读盘） */
 export interface CachedFileEntity {
@@ -44,10 +45,12 @@ export async function readText(
   const kind = cached?.kind ?? classifyFileContent(path);
   if (kind === 'binary') {
     return {
-      content: [{
-        type: 'text',
-        text: `Error: binary file detected, cannot read as text: ${path}\nHint: if this is a document, check the extension is supported (docx/xlsx/pptx/odt/...). Legacy .ppt is not supported.`,
-      }],
+      content: [
+        {
+          type: 'text',
+          text: `Error: binary file detected, cannot read as text: ${path}\nHint: if this is a document, check the extension is supported (docx/xlsx/pptx/odt/...). Legacy .ppt is not supported.`,
+        },
+      ],
       isError: true,
     };
   }
@@ -66,7 +69,9 @@ export async function readText(
       // 解码失败，继续到二进制拒绝
     }
     return {
-      content: [{ type: 'text', text: `Error: binary file detected, cannot read as text: ${path}` }],
+      content: [
+        { type: 'text', text: `Error: binary file detected, cannot read as text: ${path}` },
+      ],
       isError: true,
     };
   }
@@ -118,7 +123,8 @@ function fullMode(path: string, content: string, maxLineLength?: number): ToolRe
 
   let suffix = '';
   if (isMinified) {
-    suffix = '\n\n[提示] 检测到 minified 文件，超长行已截断。建议使用 grep 工具搜索特定内容，或写个程序解析该文件。';
+    suffix =
+      '\n\n[提示] 检测到 minified 文件，超长行已截断。建议使用 grep 工具搜索特定内容，或写个程序解析该文件。';
   }
 
   return {
@@ -130,12 +136,7 @@ function fullMode(path: string, content: string, maxLineLength?: number): ToolRe
 /**
  * 精确模式：offset+limit 指定行范围，带行号。
  */
-function preciseMode(
-  path: string,
-  content: string,
-  offset: number,
-  limit: number,
-): ToolResult {
+function preciseMode(path: string, content: string, offset: number, limit: number): ToolResult {
   const lines = content.split('\n');
   const start = Math.max(0, offset - 1);
   const end = Math.min(lines.length, start + limit);
@@ -169,7 +170,12 @@ function indentationMode(path: string, content: string, anchorLine: number): Too
 
   if (anchor < 0 || anchor >= lines.length) {
     return {
-      content: [{ type: 'text', text: `Error: invalid anchor line ${anchorLine} (file has ${lines.length} lines)` }],
+      content: [
+        {
+          type: 'text',
+          text: `Error: invalid anchor line ${anchorLine} (file has ${lines.length} lines)`,
+        },
+      ],
       isError: true,
     };
   }

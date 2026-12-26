@@ -2,6 +2,7 @@
 // 返回值净化与参数违规定位测试。
 
 import { describe, expect, test } from 'bun:test';
+
 import { findJsonViolation, sanitizeForJson } from './sanitize';
 
 describe('sanitizeForJson', () => {

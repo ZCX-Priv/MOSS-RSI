@@ -14,8 +14,8 @@ import type {
   MemoryHall,
   MemoryOrigin,
   MemoryScope,
-  ScoredMemoryRecord,
   ScopedMemoryRecord,
+  ScoredMemoryRecord,
 } from './types';
 
 /** 检索过滤条件 */
@@ -60,7 +60,7 @@ export interface RecallWeights {
   maxPerRoom: number;
 }
 
-export const DEFAULT_RECALL_WEIGHTS: RecallWeights = {
+const DEFAULT_RECALL_WEIGHTS: RecallWeights = {
   insight: 2.0,
   tag: 1.5,
   verbatim: 1.0,
@@ -75,7 +75,7 @@ export const DEFAULT_RECALL_WEIGHTS: RecallWeights = {
 };
 
 /** 召回选项（weight 缺省用 DEFAULT_RECALL_WEIGHTS） */
-export interface RecallOptions {
+interface RecallOptions {
   filter?: RecallFilter;
   topK?: number;
   excludeIds?: ReadonlySet<string>;
@@ -277,16 +277,22 @@ export class MemoryRetriever {
     const now = Date.now();
     const phrase = normalizePhrase(query);
 
-    const scored: Array<{ entry: IndexEntry; score: number; breakdown: ScoredMemoryRecord['breakdown'] }> = [];
+    const scored: Array<{
+      entry: IndexEntry;
+      score: number;
+      breakdown: ScoredMemoryRecord['breakdown'];
+    }> = [];
     for (const entry of idx.entries) {
       const r = entry.record;
       if (exclude?.has(r.id)) continue;
       if (!this.passesFilter(r, filter)) continue;
 
       const bm25 =
-        weights.insight * bm25For(entry.fields.insight, queryTokens, idx.df, total, idx.avgLen.insight) +
+        weights.insight *
+          bm25For(entry.fields.insight, queryTokens, idx.df, total, idx.avgLen.insight) +
         weights.tag * bm25For(entry.fields.tags, queryTokens, idx.df, total, idx.avgLen.tags) +
-        weights.verbatim * bm25For(entry.fields.verbatim, queryTokens, idx.df, total, idx.avgLen.verbatim) +
+        weights.verbatim *
+          bm25For(entry.fields.verbatim, queryTokens, idx.df, total, idx.avgLen.verbatim) +
         weights.room * bm25For(entry.fields.room, queryTokens, idx.df, total, idx.avgLen.room) +
         weights.wing * bm25For(entry.fields.wing, queryTokens, idx.df, total, idx.avgLen.wing);
       if (bm25 <= 0) continue;
@@ -331,7 +337,9 @@ export class MemoryRetriever {
       // 近重复去重：与已选记忆 token 重合度过高则跳过
       if (
         weights.dedupThreshold > 0 &&
-        selectedTokens.some(tokens => tokenOverlap(tokens, hit.entry.allTokens) >= weights.dedupThreshold)
+        selectedTokens.some(
+          (tokens) => tokenOverlap(tokens, hit.entry.allTokens) >= weights.dedupThreshold,
+        )
       ) {
         continue;
       }
@@ -345,7 +353,7 @@ export class MemoryRetriever {
       if (selected.length >= topK) break;
     }
 
-    return selected.map(hit => ({
+    return selected.map((hit) => ({
       ...hit.entry.record,
       score: hit.score,
       breakdown: hit.breakdown,
@@ -357,7 +365,7 @@ export class MemoryRetriever {
    * @param query 查询文本（用户消息）
    */
   recall(cwd: string, query: string, opts?: RecallOptions): ScopedMemoryRecord[] {
-    return this.recallScored(cwd, query, opts).map(hit => {
+    return this.recallScored(cwd, query, opts).map((hit) => {
       const record: Record<string, unknown> = { ...hit };
       delete record.score;
       delete record.breakdown;
@@ -385,10 +393,10 @@ export class MemoryRetriever {
 
     // Tunnel：主 wing 命中的 room 集合，在其他 wing 中召回同 room 记忆（配额 1/3）
     if (primary.length > 0) {
-      const hitRooms = new Set(primary.map(r => r.room));
+      const hitRooms = new Set(primary.map((r) => r.room));
       const tunnelQuota = Math.max(1, Math.floor(topK / 3));
       const tunnel: ScopedMemoryRecord[] = [];
-      const seen = new Set(primary.map(r => r.id));
+      const seen = new Set(primary.map((r) => r.id));
       for (const room of hitRooms) {
         const cross = this.recall(cwd, query, {
           topK: tunnelQuota,
@@ -421,8 +429,8 @@ export class MemoryRetriever {
     const idx = this.ensureIndex(cwd);
     const wings = new Set(['user', projectWing(cwd)]);
     return idx.entries
-      .map(e => e.record)
-      .filter(r => wings.has(r.wing) && (r.pinned || r.importance >= opts.importanceThreshold))
+      .map((e) => e.record)
+      .filter((r) => wings.has(r.wing) && (r.pinned || r.importance >= opts.importanceThreshold))
       .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || b.importance - a.importance)
       .slice(0, opts.maxEntries);
   }

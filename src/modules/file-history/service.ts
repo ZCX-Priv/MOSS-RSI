@@ -6,54 +6,60 @@
 //   Layer 3 (Transcript)：tracker.commit() 写 JSONL，undo 读 JSONL 恢复
 
 import { randomUUID } from 'node:crypto';
-import { join, dirname, basename } from 'node:path';
 import {
   existsSync,
-  unlinkSync,
-  statSync,
-  rmSync,
   mkdirSync,
-  renameSync,
   readdirSync,
   readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  unlinkSync,
 } from 'node:fs';
-import { hashBuffer } from '../filesys/hash';
-import { computeLineDiff, computeAddedFileDiff, computeDeletedFileDiff } from './diff';
-import type { Logger, Environment } from '../../core/types';
+import {
+  readdir as readdirAsync,
+  stat as statAsync,
+  unlink as unlinkAsync,
+} from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
+
+import type { Environment, Logger } from '../../core/types';
+import { atomicWriteFile } from '../../utils/fs-atomic';
 import type { FileHistoryService } from '../contracts';
-import type {
-  FileHistoryEntry,
-  TrackRequest,
-  TrackReceipt,
-  TrackCompletion,
-  ChangeTracker,
-  UndoResult,
-  FileHistoryConfig,
-  FileOperation,
-  NetFileChange,
-  NetDiffReason,
-  WatchChangeRequest,
-} from './types';
-import { backupByHash, backupBufferByHash, readBackup } from './backup';
+import { hashBuffer } from '../filesys/hash';
+import { archiveDirectory, extractArchive } from './archive';
+import { backupBufferByHash, backupByHash, readBackup } from './backup';
+import { computeAddedFileDiff, computeDeletedFileDiff, computeLineDiff } from './diff';
 import { ReadLedger } from './ledger';
 import {
   appendEntry,
-  readEntries,
-  removeEntryById,
-  removeEntriesByIds,
-  peekActiveEntries,
-  markEntriesRolledBack,
   clearRolledBackMarks,
   isActiveEntry,
+  markEntriesRolledBack,
+  peekActiveEntries,
+  readEntries,
+  readEntriesAsync,
+  removeEntriesByIds,
+  removeEntryById,
 } from './transcript';
-import { atomicWriteFile } from '../../utils/fs-atomic';
-import { archiveDirectory, extractArchive } from './archive';
 import { cleanupExpiredTrash, TRASH_RETENTION_DAYS } from './trash';
+import type {
+  ChangeTracker,
+  FileHistoryConfig,
+  FileHistoryEntry,
+  FileOperation,
+  NetDiffReason,
+  NetFileChange,
+  TrackCompletion,
+  TrackReceipt,
+  TrackRequest,
+  UndoResult,
+  WatchChangeRequest,
+} from './types';
 
 /** 净差异内容读取结果（null 表示路径不存在/非普通文件） */
 type NetContentResult =
-  | { kind: 'ok'; text: string; bytes: number }
-  | { kind: 'reason'; reason: NetDiffReason };
+  { kind: 'ok'; text: string; bytes: number } | { kind: 'reason'; reason: NetDiffReason };
 
 /** tracker 闭包携带的登记状态：收据 + move 目标路径 */
 interface TrackerState {
@@ -71,7 +77,7 @@ export class FileHistoryServiceImpl implements FileHistoryService {
   private readonly trashDir: string;
 
   constructor(
-    private readonly env: Environment,
+    env: Environment,
     private readonly logger: Logger,
     private readonly config: FileHistoryConfig,
   ) {
@@ -187,7 +193,15 @@ export class FileHistoryServiceImpl implements FileHistoryService {
       return {
         sessionId,
         absPath,
-        receipt: { backedUp: false, backupPath: null, hash: '', bytesBefore: 0, entryId, operation: 'create', ...callerInfo },
+        receipt: {
+          backedUp: false,
+          backupPath: null,
+          hash: '',
+          bytesBefore: 0,
+          entryId,
+          operation: 'create',
+          ...callerInfo,
+        },
       };
     }
 
@@ -227,7 +241,16 @@ export class FileHistoryServiceImpl implements FileHistoryService {
         return {
           sessionId,
           absPath,
-          receipt: { backedUp: false, backupPath: null, hash: '', bytesBefore: 0, entryId, operation, isDirectory: true, ...callerInfo },
+          receipt: {
+            backedUp: false,
+            backupPath: null,
+            hash: '',
+            bytesBefore: 0,
+            entryId,
+            operation,
+            isDirectory: true,
+            ...callerInfo,
+          },
         };
       }
     }
@@ -245,7 +268,15 @@ export class FileHistoryServiceImpl implements FileHistoryService {
       return {
         sessionId,
         absPath,
-        receipt: { backedUp: false, backupPath: null, hash: '', bytesBefore: stat.size, entryId, operation, ...callerInfo },
+        receipt: {
+          backedUp: false,
+          backupPath: null,
+          hash: '',
+          bytesBefore: stat.size,
+          entryId,
+          operation,
+          ...callerInfo,
+        },
       };
     }
 
@@ -306,7 +337,15 @@ export class FileHistoryServiceImpl implements FileHistoryService {
     return {
       sessionId,
       absPath,
-      receipt: { backedUp: backupPath !== null, backupPath, hash, bytesBefore, entryId, operation, ...callerInfo },
+      receipt: {
+        backedUp: backupPath !== null,
+        backupPath,
+        hash,
+        bytesBefore,
+        entryId,
+        operation,
+        ...callerInfo,
+      },
     };
   }
 
@@ -355,8 +394,13 @@ export class FileHistoryServiceImpl implements FileHistoryService {
             sessionId,
             absPath,
             toolCallId: receipt.toolCallId ?? '',
-            toolName: receipt.toolName
-              ?? (receipt.operation === 'delete' ? 'delete' : receipt.operation === 'edit' ? 'edit' : 'write'),
+            toolName:
+              receipt.toolName ??
+              (receipt.operation === 'delete'
+                ? 'delete'
+                : receipt.operation === 'edit'
+                  ? 'edit'
+                  : 'write'),
             timestamp,
             operation: receipt.operation,
             hashBefore: receipt.hash || null,
@@ -633,10 +677,15 @@ export class FileHistoryServiceImpl implements FileHistoryService {
       const entryCount = group.length;
 
       // 目录：只记录元数据，无行级差异
-      if (group.some(e => e.isDirectory)) {
+      if (group.some((e) => e.isDirectory)) {
         changes.push({
           absPath,
-          operation: first.operation === 'create' ? 'create' : last.operation === 'delete' ? 'delete' : 'edit',
+          operation:
+            first.operation === 'create'
+              ? 'create'
+              : last.operation === 'delete'
+                ? 'delete'
+                : 'edit',
           added: 0,
           removed: 0,
           bytesBefore: first.bytesBefore,
@@ -727,11 +776,7 @@ export class FileHistoryServiceImpl implements FileHistoryService {
       if (diff === '') continue; // 内容相同（仅 mtime 等元数据变化）
 
       const operation: NetFileChange['operation'] =
-        first.operation === 'create'
-          ? 'create'
-          : last.operation === 'delete'
-            ? 'delete'
-            : 'edit';
+        first.operation === 'create' ? 'create' : last.operation === 'delete' ? 'delete' : 'edit';
 
       if (diff === undefined) {
         changes.push({
@@ -790,7 +835,7 @@ export class FileHistoryServiceImpl implements FileHistoryService {
     }
     // 区间内的活跃原始条目（排除 R 条目与已回滚条目——已回滚的不重复回滚，
     // 嵌套撤回时内层窗口的条目天然跳过）
-    const targets = readEntries(path).filter(e => {
+    const targets = readEntries(path).filter((e) => {
       if (!isActiveEntry(e)) return false;
       const ts = Date.parse(e.timestamp);
       return !Number.isNaN(ts) && ts >= fromMs && ts <= toMs;
@@ -860,7 +905,7 @@ export class FileHistoryServiceImpl implements FileHistoryService {
     const path = this.transcriptPath(sessionId);
     if (rollbackIds.length === 0) return { failed: [] };
     const idSet = new Set(rollbackIds);
-    const entries = readEntries(path).filter(e => idSet.has(e.id));
+    const entries = readEntries(path).filter((e) => idSet.has(e.id));
     const failed: Array<{ absPath: string; error: string }> = [];
 
     // 逆序恢复（与回滚顺序相反的逆序 = 回到回滚前状态）。
@@ -987,7 +1032,7 @@ export class FileHistoryServiceImpl implements FileHistoryService {
     const path = this.transcriptPath(sessionId);
     let entry: FileHistoryEntry | undefined;
     try {
-      entry = readEntries(path).find(e => e.id === entryId);
+      entry = readEntries(path).find((e) => e.id === entryId);
     } catch (err) {
       this.logger.error('file-history: restore read transcript failed', {
         sessionId,
@@ -1006,22 +1051,26 @@ export class FileHistoryServiceImpl implements FileHistoryService {
       return {
         restored: [],
         remaining: this.countActive(path),
-        failed: [{
-          entryId,
-          absPath: entry.absPath,
-          error: 'rollback entry cannot be restored individually; use message redo instead',
-        }],
+        failed: [
+          {
+            entryId,
+            absPath: entry.absPath,
+            error: 'rollback entry cannot be restored individually; use message redo instead',
+          },
+        ],
       };
     }
     if (entry.rolledBackAt) {
       return {
         restored: [],
         remaining: this.countActive(path),
-        failed: [{
-          entryId,
-          absPath: entry.absPath,
-          error: 'entry already rolled back by message truncate; restore the message first',
-        }],
+        failed: [
+          {
+            entryId,
+            absPath: entry.absPath,
+            error: 'entry already rolled back by message truncate; restore the message first',
+          },
+        ],
       };
     }
 
@@ -1126,19 +1175,19 @@ export class FileHistoryServiceImpl implements FileHistoryService {
    * 收集所有 transcript 活跃条目引用的备份文件名（含 .bak / .tar.gz）。
    * 供 cleanupExpiredBackups 跳过：同内容哈希去重会让旧备份被新条目复用，
    * 不能仅凭 mtime 判定可删。
+   * 异步逐个读取（每文件一次 await 让出事件循环），避免大历史同步扫盘冻结服务。
    */
-  private collectReferencedBackupNames(): Set<string> {
+  private async collectReferencedBackupNames(): Promise<Set<string>> {
     const names = new Set<string>();
-    if (!existsSync(this.transcriptDir)) return names;
     let files: string[];
     try {
-      files = readdirSync(this.transcriptDir).filter(f => f.endsWith('.jsonl'));
+      files = (await readdirAsync(this.transcriptDir)).filter((f) => f.endsWith('.jsonl'));
     } catch {
       return names;
     }
     for (const file of files) {
       try {
-        for (const entry of readEntries(join(this.transcriptDir, file))) {
+        for (const entry of await readEntriesAsync(join(this.transcriptDir, file))) {
           if (!isActiveEntry(entry) || !entry.backupPath) continue;
           names.add(basename(entry.backupPath));
         }
@@ -1152,28 +1201,28 @@ export class FileHistoryServiceImpl implements FileHistoryService {
   /**
    * 启动时清理过期备份（>backupRetentionDays 天）。
    * 遍历 backups 目录，stat mtime 超期则删除；仍被活跃历史引用的备份保留。
+   * 全异步 + 逐项 await：历史规模大（数千备份 / 数百 MB transcript）时也让出事件循环，
+   * 避免启动后 /api/health 等请求被长时间阻塞（曾同步跑盘阻塞 15s+）。
    */
-  cleanupExpiredBackups(): void {
+  async cleanupExpiredBackups(): Promise<void> {
     if (!this.enabled || this.config.backupRetentionDays <= 0) return;
     if (!existsSync(this.backupDir)) return;
 
     const cutoff = Date.now() - this.config.backupRetentionDays * 24 * 60 * 60 * 1000;
     // 被 transcript 活跃条目引用的备份不能删：内容哈希去重会让旧 mtime 备份被后续条目复用，
     // 仅按 mtime 清理会造成「历史仍可撤销但备份已丢失」。
-    const referenced = this.collectReferencedBackupNames();
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const fs = require('node:fs');
+    const referenced = await this.collectReferencedBackupNames();
     let cleaned = 0;
     try {
-      const entries = fs.readdirSync(this.backupDir, { withFileTypes: true });
+      const entries = await readdirAsync(this.backupDir, { withFileTypes: true });
       for (const ent of entries) {
         if (!ent.isFile()) continue;
         if (referenced.has(ent.name)) continue;
         const full = join(this.backupDir, ent.name);
         try {
-          const stat = fs.statSync(full);
+          const stat = await statAsync(full);
           if (stat.mtimeMs < cutoff) {
-            fs.unlinkSync(full);
+            await unlinkAsync(full);
             cleaned++;
           }
         } catch {

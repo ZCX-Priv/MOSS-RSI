@@ -1,4 +1,4 @@
-// tools/web/search/types.ts
+// src/modules/tools/web/search/types.ts
 // 搜索链路共享类型：provider/引擎名、原始结果、清洗后条目、结果池分页与错误。
 
 /** 对 Agent 暴露的四个 provider；default = 元搜索引擎 */
@@ -111,7 +111,7 @@ export interface SearchParams {
   proxyUrl?: string;
 }
 
-export type SearchErrorCode = 'invalid' | 'all-failed' | 'cache-expired' | 'engine-failed';
+type SearchErrorCode = 'invalid' | 'all-failed' | 'cache-expired' | 'engine-failed';
 
 /** 类型化搜索错误：index.ts 转成用户可读文本 */
 export class SearchError extends Error {
@@ -132,7 +132,11 @@ export class EngineRequestError extends Error {
   readonly cooldownMs: number;
   readonly challenge: boolean;
 
-  constructor(engine: EngineName, message: string, options: { cooldownMs?: number; challenge?: boolean } = {}) {
+  constructor(
+    engine: EngineName,
+    message: string,
+    options: { cooldownMs?: number; challenge?: boolean } = {},
+  ) {
     super(message);
     this.name = 'EngineRequestError';
     this.engine = engine;

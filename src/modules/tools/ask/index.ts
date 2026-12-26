@@ -1,4 +1,4 @@
-// tools/ask/index.ts
+// src/modules/tools/ask/index.ts
 // ask 工具 execute 逻辑：向用户提问并阻塞等待回复（支持单次多题 + 双向附件）。
 // 返回给 LLM 的固定格式为「问题 + 用户回答（+ 附件路径）」，保证上下文完整。
 // 元数据见同目录 tool.json。
@@ -51,7 +51,8 @@ function formatAnswer(answerType: AskQuestion['answerType'], a: AskAnswer): stri
           : value !== undefined
             ? String(value)
             : undefined;
-      let answerText = picked ?? (other ? t('tools.askOther', { text: other }) : t('tools.askNoAnswer'));
+      let answerText =
+        picked ?? (other ? t('tools.askOther', { text: other }) : t('tools.askNoAnswer'));
       if (picked && other) answerText = t('tools.askPickedWithOther', { picked, text: other });
       return answerText;
     }
@@ -63,7 +64,13 @@ function formatAnswer(answerType: AskQuestion['answerType'], a: AskAnswer): stri
       for (let i = 0; i < n; i++) {
         const l = labels[i];
         const v = values[i];
-        parts.push(l !== undefined ? (v !== undefined && l !== v ? t('tools.askLabelValue', { label: l, value: v }) : l) : String(v));
+        parts.push(
+          l !== undefined
+            ? v !== undefined && l !== v
+              ? t('tools.askLabelValue', { label: l, value: v })
+              : l
+            : String(v),
+        );
       }
       if (other) parts.push(t('tools.askOther', { text: other }));
       return parts.length > 0 ? parts.join('、') : t('tools.askNoAnswer');
@@ -71,10 +78,14 @@ function formatAnswer(answerType: AskQuestion['answerType'], a: AskAnswer): stri
     case 'form': {
       const form = a.form ?? {};
       const parts = Object.entries(form).map(([k, v]) => `${k}=${String(v)}`);
-      return parts.length > 0 ? parts.join('、') : other ? t('tools.askOther', { text: other }) : t('tools.askNoAnswer');
+      return parts.length > 0
+        ? parts.join('、')
+        : other
+          ? t('tools.askOther', { text: other })
+          : t('tools.askNoAnswer');
     }
     default: {
-      // text
+      // 文本
       return a.text?.trim() || other || t('tools.askNoAnswer');
     }
   }
@@ -102,25 +113,43 @@ type NormalizeResult =
   | { ok: false; errorKey: string; params?: Record<string, string> };
 
 /** 归一化入参 → AskQuestion[]（单题扁平字段自动包成 1 题） */
-function normalizeQuestions(raw: RawQuestion[], limits: { maxQuestions: number; maxOptions: number }): NormalizeResult {
+function normalizeQuestions(
+  raw: RawQuestion[],
+  limits: { maxQuestions: number; maxOptions: number },
+): NormalizeResult {
   if (raw.length === 0) return { ok: false, errorKey: 'askQuestionRequired' };
   if (raw.length > limits.maxQuestions) {
-    return { ok: false, errorKey: 'askQuestionTooMany', params: { max: String(limits.maxQuestions) } };
+    return {
+      ok: false,
+      errorKey: 'askQuestionTooMany',
+      params: { max: String(limits.maxQuestions) },
+    };
   }
   const questions: AskQuestion[] = [];
   for (let i = 0; i < raw.length; i++) {
     const r = raw[i] ?? {};
     const question = typeof r.question === 'string' ? r.question.trim() : '';
-    if (!question) return { ok: false, errorKey: 'askQuestionEmpty', params: { index: String(i + 1) } };
+    if (!question)
+      return { ok: false, errorKey: 'askQuestionEmpty', params: { index: String(i + 1) } };
 
-    const answerType = (typeof r.answerType === 'string' ? r.answerType : 'text') as NonNullable<AskQuestion['answerType']>;
+    const answerType = (typeof r.answerType === 'string' ? r.answerType : 'text') as NonNullable<
+      AskQuestion['answerType']
+    >;
     if (!VALID_ANSWER_TYPES.has(answerType)) {
-      return { ok: false, errorKey: 'askInvalidAnswerType', params: { type: String(r.answerType) } };
+      return {
+        ok: false,
+        errorKey: 'askInvalidAnswerType',
+        params: { type: String(r.answerType) },
+      };
     }
 
     let options: AskOption[] | undefined;
     if (answerType === 'single' || answerType === 'multi') {
-      if (!Array.isArray(r.options) || r.options.length < 2 || r.options.length > limits.maxOptions) {
+      if (
+        !Array.isArray(r.options) ||
+        r.options.length < 2 ||
+        r.options.length > limits.maxOptions
+      ) {
         return { ok: false, errorKey: 'askOptionsRequired' };
       }
       for (const opt of r.options as AskOption[]) {
@@ -139,7 +168,9 @@ function normalizeQuestions(raw: RawQuestion[], limits: { maxQuestions: number; 
 
     let attachments: string[] | undefined;
     if (Array.isArray(r.attachments)) {
-      const list = (r.attachments as unknown[]).filter((x): x is string => typeof x === 'string' && x.trim() !== '');
+      const list = (r.attachments as unknown[]).filter(
+        (x): x is string => typeof x === 'string' && x.trim() !== '',
+      );
       if (list.length > 0) attachments = list;
     }
 
@@ -148,7 +179,9 @@ function normalizeQuestions(raw: RawQuestion[], limits: { maxQuestions: number; 
       question,
       answerType,
       ...(options ? { options } : {}),
-      ...(typeof r.defaultAnswer === 'string' && r.defaultAnswer ? { defaultAnswer: r.defaultAnswer } : {}),
+      ...(typeof r.defaultAnswer === 'string' && r.defaultAnswer
+        ? { defaultAnswer: r.defaultAnswer }
+        : {}),
       ...(answerType === 'form' && r.formSchema && typeof r.formSchema === 'object'
         ? { formSchema: r.formSchema as Record<string, unknown> }
         : {}),

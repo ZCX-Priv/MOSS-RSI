@@ -6,7 +6,21 @@
 //   2. <packageRoot>/mcps/*.json （默认模板，首次运行时复制到用户目录）
 //   3. config.json.mcpServers   （已 deprecated，仅为向后兼容保留；非空时 warn）
 
+import { type FSWatcher, watch } from 'node:fs';
+import { copyFile, mkdir, readdir, readFile, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+
 import { t } from '../../core/i18n';
+import type {
+  ConfigService,
+  Environment,
+  EventBus,
+  Logger,
+  ServiceRegistry,
+} from '../../core/types';
+import { ServiceNames } from '../../core/types';
+import type { LLMRouter, MCPManager, McpToolAnnotations } from '../contracts';
+import type { UnifiedMessage } from '../llm/types';
 import {
   DEFAULT_CONNECT_TIMEOUT_MS,
   McpClient,
@@ -20,13 +34,6 @@ import {
   type McpToolResult,
   type ServerConfig,
 } from './client';
-import type { MCPManager, McpToolAnnotations, LLMRouter } from '../contracts';
-import type { ConfigService, EventBus, Environment, Logger, ServiceRegistry } from '../../core/types';
-import { ServiceNames } from '../../core/types';
-import type { UnifiedMessage } from '../llm/types';
-import { readdir, readFile, stat, mkdir, copyFile } from 'node:fs/promises';
-import { watch, type FSWatcher } from 'node:fs';
-import { join } from 'node:path';
 
 /** 服务器运行状态（connecting 用于前端展示与安装反馈） */
 type ServerStatus = 'connecting' | 'connected' | 'disconnected' | 'error';
@@ -128,7 +135,7 @@ export class MCPManagerImpl implements MCPManager {
    */
   private buildSamplingHook(): McpClientHooks {
     return {
-      onSampling: async req => {
+      onSampling: async (req) => {
         const cfg = this.config.getAppConfig();
         if (cfg.mcp?.allowSampling === false) {
           throw new Error('sampling is disabled by config (mcp.allowSampling=false)');
@@ -148,8 +155,8 @@ export class MCPManagerImpl implements MCPManager {
             text = m.content;
           } else if (Array.isArray(m.content)) {
             text = (m.content as Array<{ type: string; text?: string }>)
-              .filter(p => p.type === 'text')
-              .map(p => p.text ?? '')
+              .filter((p) => p.type === 'text')
+              .map((p) => p.text ?? '')
               .join('\n');
           }
           messages.push({ role: m.role, content: text });
@@ -252,10 +259,7 @@ export class MCPManagerImpl implements MCPManager {
   private queueInstallLog(serverName: string, def: ServerConfig, chunk: string): void {
     const state = this.installProgress.get(serverName);
     if (!state || state.finished || !def.market) return;
-    const cleaned = this.redactInstallLog(
-      chunk.replace(/\u001b\[[0-9;]*m/g, ''),
-      def,
-    );
+    const cleaned = this.redactInstallLog(chunk.replace(/\u001b\[[0-9;]*m/g, ''), def);
     let phaseChanged = false;
     for (const rawLine of cleaned.split(/\r?\n/)) {
       const line = rawLine.trim();
@@ -430,10 +434,7 @@ export class MCPManagerImpl implements MCPManager {
     if (legacyServers && typeof legacyServers === 'object') {
       const legacyNames = Object.keys(legacyServers);
       if (legacyNames.length > 0) {
-        this.logger.warn(
-          t('mcp.mcpServersDeprecated'),
-          { legacyNames },
-        );
+        this.logger.warn(t('mcp.mcpServersDeprecated'), { legacyNames });
         for (const name of legacyNames) {
           if (!defs.has(name)) {
             defs.set(name, legacyServers[name]);
@@ -496,7 +497,7 @@ export class MCPManagerImpl implements MCPManager {
       if (!file.endsWith('.json')) continue;
       const src = join(builtinDir, file);
       const dst = join(userDir, file);
-      await copyFile(src, dst).catch(err => {
+      await copyFile(src, dst).catch((err) => {
         this.logger.debug(t('mcp.copyDefaultFailed', { file }), {
           error: err instanceof Error ? err.message : String(err),
         });
@@ -531,9 +532,7 @@ export class MCPManagerImpl implements MCPManager {
     state.status = 'connecting';
     state.lastError = undefined;
     this.logger.info(t('mcp.serverConnecting', { name: serverName }));
-    void this.eventBus
-      .broadcast('mcp:server:connecting', { server: serverName })
-      .catch(() => {});
+    void this.eventBus.broadcast('mcp:server:connecting', { server: serverName }).catch(() => {});
 
     const task = this.doConnect(serverName, opts).finally(() => {
       state.inFlight = undefined;
@@ -673,7 +672,7 @@ export class MCPManagerImpl implements MCPManager {
       this.logger.info(t('mcp.reloadingAll'));
       // 断开所有
       const names = Array.from(this.entries.keys());
-      await Promise.allSettled(names.map(n => this.disconnect(n).catch(() => {})));
+      await Promise.allSettled(names.map((n) => this.disconnect(n).catch(() => {})));
       // 取消仍在进行中的连接 + 清理旧周期的重试定时器，避免重载后旧连接“复活”
       const aborts: Array<Promise<void>> = [];
       for (const state of this.states.values()) {
@@ -692,7 +691,7 @@ export class MCPManagerImpl implements MCPManager {
       this.reloadInFlight = false;
       if (this.reloadQueued) {
         this.reloadQueued = false;
-        void this.reloadAll().catch(err => {
+        void this.reloadAll().catch((err) => {
           this.logger.error(t('mcp.reloadFailed'), {
             error: err instanceof Error ? err.message : String(err),
           });
@@ -723,7 +722,7 @@ export class MCPManagerImpl implements MCPManager {
               return;
             }
             await this.reloadAll();
-          })().catch(err => {
+          })().catch((err) => {
             this.logger.error(t('mcp.reloadFailed'), {
               error: err instanceof Error ? err.message : String(err),
             });
@@ -783,7 +782,7 @@ export class MCPManagerImpl implements MCPManager {
       const state = this.states.get(name);
       result.push({
         name,
-        status: entry ? 'connected' : state?.status ?? 'disconnected',
+        status: entry ? 'connected' : (state?.status ?? 'disconnected'),
         toolCount: entry?.client.getToolCount() ?? 0,
         enabled: def.enabled !== false,
         ...(def.transport ? { transport: def.transport } : {}),
@@ -982,7 +981,6 @@ export class MCPManagerImpl implements MCPManager {
 
   private defFileExists(path: string): boolean {
     try {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
       const fs = require('node:fs');
       return fs.existsSync(path);
     } catch {
@@ -1007,9 +1005,6 @@ export class MCPManagerImpl implements MCPManager {
     }
     this.states.clear();
     const names = Array.from(this.entries.keys());
-    await Promise.allSettled([
-      ...aborts,
-      ...names.map(n => this.disconnect(n).catch(() => {})),
-    ]);
+    await Promise.allSettled([...aborts, ...names.map((n) => this.disconnect(n).catch(() => {}))]);
   }
 }

@@ -1,12 +1,14 @@
 // src/modules/agent/session-corrupt.test.ts
 // 损坏会话隔离：原文件必须被改名保留，绝不能出现「空会话覆盖历史」。
 
-import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Logger, Environment } from '../../core/types';
-import { SessionStore, type Session } from './session';
+
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+
+import type { Environment, Logger } from '../../core/types';
+import { type Session, SessionStore } from './session';
 
 const logger: Logger = {
   debug: () => {},
@@ -41,7 +43,7 @@ function makeStore(): SessionStore {
 }
 
 function quarantineFiles(id: string): string[] {
-  return readdirSync(sessionDir).filter(name => name.startsWith(`${id}.json.corrupt-`));
+  return readdirSync(sessionDir).filter((name) => name.startsWith(`${id}.json.corrupt-`));
 }
 
 describe('损坏会话隔离', () => {

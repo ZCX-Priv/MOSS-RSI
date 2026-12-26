@@ -1,7 +1,12 @@
 // src/modules/im/adapters/registry.ts
 // 渠道描述符与适配器工厂注册表。新增渠道只需在此登记一行。
 
-import type { ImAdapterContext, ImChannelAdapter, ImChannelDescriptor, ImChannelId } from '../types';
+import type {
+  ImAdapterContext,
+  ImChannelAdapter,
+  ImChannelDescriptor,
+  ImChannelId,
+} from '../types';
 import * as qqOfficial from './qq-official';
 import * as wechatIlink from './wechat-ilink';
 
@@ -11,13 +16,10 @@ const MODULES = {
 } as const;
 
 /** 设置页展示顺序（微信优先） */
-const CHANNEL_ORDER: ImChannelId[] = [
-  'wechat-ilink',
-  'qq-official',
-];
+const CHANNEL_ORDER: ImChannelId[] = ['wechat-ilink', 'qq-official'];
 
 export function listDescriptors(): ImChannelDescriptor[] {
-  return CHANNEL_ORDER.map(id => MODULES[id].descriptor);
+  return CHANNEL_ORDER.map((id) => MODULES[id].descriptor);
 }
 
 export function getDescriptor(id: string): ImChannelDescriptor | null {

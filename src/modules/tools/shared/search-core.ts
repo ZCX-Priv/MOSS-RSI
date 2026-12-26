@@ -7,10 +7,12 @@
 //  - toDisplayPath：cwd 内路径相对化（token 优化）
 // 注意：本目录位于 builtin/ 平级（loader 只扫 builtin/ 与 custom 目录，不会误加载）。
 
-import { open, readdir, readFile } from 'node:fs/promises';
 import type { Dirent } from 'node:fs';
+import { open, readdir, readFile } from 'node:fs/promises';
 import { isAbsolute, relative, sep } from 'node:path';
+
 import { Glob } from 'bun';
+
 import { classifyBufferHead } from '../../../utils/fs';
 
 // ============================================================================
@@ -59,7 +61,7 @@ export const SUPPORTED_TYPES: readonly string[] = Object.keys(TYPE_MAP).sort();
 export function typeToGlobs(type: string): string[] | null {
   const exts = TYPE_MAP[type];
   if (!exts) return null;
-  return exts.map(ext => `**/*.${ext}`);
+  return exts.map((ext) => `**/*.${ext}`);
 }
 
 // ============================================================================
@@ -155,7 +157,12 @@ export class GitignoreMatcher {
     return result;
   }
 
-  private ruleMatches(rule: IgnoreRule, segments: string[], relPath: string, isDir: boolean): boolean {
+  private ruleMatches(
+    rule: IgnoreRule,
+    segments: string[],
+    relPath: string,
+    isDir: boolean,
+  ): boolean {
     if (rule.anchored) {
       // 含 '/' 规则：整条相对路径匹配（目录规则只对目录本身生效）
       if (rule.dirOnly && !isDir) return false;
@@ -178,12 +185,21 @@ export class GitignoreMatcher {
 // ============================================================================
 
 /** 无条件跳过的目录名（.git 即使 noIgnore=true 也永远跳过） */
-export const ALWAYS_SKIP_DIRS = new Set(['.git']);
+const ALWAYS_SKIP_DIRS = new Set(['.git']);
 
 /** 无 .gitignore 时的兜底忽略目录（noIgnore=true 时仍跳过 .git，其余放行） */
-export const DEFAULT_IGNORES = new Set([
-  'node_modules', 'dist', 'build', '.next', '.cache',
-  '.turbo', 'coverage', '.nyc_output', '.idea', '.vscode', '.svelte-kit',
+const DEFAULT_IGNORES = new Set([
+  'node_modules',
+  'dist',
+  'build',
+  '.next',
+  '.cache',
+  '.turbo',
+  'coverage',
+  '.nyc_output',
+  '.idea',
+  '.vscode',
+  '.svelte-kit',
 ]);
 
 export interface WalkEntry {
@@ -197,7 +213,7 @@ export interface WalkEntry {
   isDir: boolean;
 }
 
-export interface WalkOptions {
+interface WalkOptions {
   /** 取消信号；每批产出前检查 */
   signal?: AbortSignal;
   /** 不尊重 .gitignore/.ignore 与 DEFAULT_IGNORES（.git 仍永远跳过） */

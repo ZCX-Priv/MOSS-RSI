@@ -1,10 +1,12 @@
 // src/modules/tools/shared/workspace-registry.test.ts
 // 工作台注册表：清单解析 / 名称集合 / 安装状态 / 非法 id 防护。
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+
 import type { Environment, Logger } from '../../../core/types';
 import { createWorkspaceRegistry } from './workspace-registry';
 

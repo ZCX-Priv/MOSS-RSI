@@ -4,6 +4,7 @@
 
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
+
 import type { Environment } from '../../core/types';
 
 /** 截图保留策略 */

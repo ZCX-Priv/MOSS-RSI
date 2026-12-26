@@ -4,13 +4,14 @@
 // DELETE /api/commands/:name、PATCH /api/commands/:name（启停）。
 // 写入后 fs.watch 自动热重载 → resources:changed 广播 → 前端自动刷新。
 
-import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
-import type { ConfigService, Environment, ServiceRegistry } from '../../../core/types';
-import type { CommandRegistry, Command } from '../../tools/use_command/registry';
-import { COMMAND_NAME_RE } from '../../tools/use_command/registry';
-import { ErrorCode } from '../../../core/error-codes';
-import { writeFileSync, rmSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+
+import { ErrorCode } from '../../../core/error-codes';
+import type { ConfigService, Environment, ServiceRegistry } from '../../../core/types';
+import type { Command, CommandRegistry } from '../../tools/use_command/registry';
+import { COMMAND_NAME_RE } from '../../tools/use_command/registry';
+import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
 
 /** Command → 前端 API 形状（含 prompt，供前端一次性注入渲染） */
 function toCommandItem(c: Command, registry: CommandRegistry): Record<string, unknown> {
@@ -57,7 +58,16 @@ function buildCommandMarkdown(data: {
 function validateCommandBody(
   body: CommandContentBody | undefined,
   requireName: boolean,
-): { error?: string; data: { name?: string; description?: string; argumentHint?: string; icon?: string; prompt: string } } {
+): {
+  error?: string;
+  data: {
+    name?: string;
+    description?: string;
+    argumentHint?: string;
+    icon?: string;
+    prompt: string;
+  };
+} {
   if (!body || typeof body !== 'object') {
     return { error: ErrorCode.INVALID_BODY, data: { prompt: '' } };
   }
@@ -81,9 +91,7 @@ function validateCommandBody(
   return { data: { name, description, argumentHint, icon, prompt } };
 }
 
-function resolveRegistry(
-  services: ServiceRegistry,
-): CommandRegistry | null {
+function resolveRegistry(services: ServiceRegistry): CommandRegistry | null {
   return services.tryResolve<CommandRegistry>('command.registry');
 }
 
@@ -94,7 +102,7 @@ export function createListCommandsHandler(services: ServiceRegistry): RouteHandl
     if (!registry) {
       return { status: 200, body: { commands: [] } };
     }
-    const commands = registry.list().map(c => toCommandItem(c, registry));
+    const commands = registry.list().map((c) => toCommandItem(c, registry));
     return { status: 200, body: { commands } };
   };
 }
@@ -180,9 +188,7 @@ export function createUpdateCommandHandler(
 }
 
 /** DELETE /api/commands/:name — 删除（删 <name>.md；watch 自动移除注册） */
-export function createDeleteCommandHandler(
-  services: ServiceRegistry,
-): RouteHandler {
+export function createDeleteCommandHandler(services: ServiceRegistry): RouteHandler {
   return async (_req: HttpRequest, params?: Record<string, string>): Promise<HttpResponse> => {
     const name = params?.name;
     if (!name) {

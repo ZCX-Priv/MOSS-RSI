@@ -8,12 +8,7 @@
 
 /** 跨边界 JSON 值 */
 export type CodeValue =
-  | null
-  | boolean
-  | number
-  | string
-  | CodeValue[]
-  | { [key: string]: CodeValue };
+  null | boolean | number | string | CodeValue[] | { [key: string]: CodeValue };
 
 /** 单次程序执行的预算（PTC 不设输出字节预算，仅有协议帧崩溃保护） */
 export interface RunLimits {
@@ -25,7 +20,7 @@ export interface RunLimits {
 }
 
 /** 宿主 → 子进程：启动一次程序 */
-export interface RunFrame {
+interface RunFrame {
   v: 1;
   type: 'run';
   program: string;
@@ -85,7 +80,7 @@ export type CodeFailureKind =
  * 控制帧前缀：子进程 stdout 同时承载第三方输出，只有带前缀的行才是控制帧。
  * 不带前缀的行一律按普通日志处理，避免库/孙进程输出打断协议。
  */
-export const FRAME_PREFIX = '@@MOSS_PTC@@';
+const FRAME_PREFIX = '@@MOSS_PTC@@';
 
 /** 是否为控制帧（用于区分普通 stdout 日志与非法控制帧） */
 export function isFrameLine(line: string): boolean {
@@ -159,5 +154,3 @@ export function truncateToBytes(text: string, maxBytes: number): string {
   }
   return text.slice(0, low);
 }
-
-

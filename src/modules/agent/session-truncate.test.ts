@@ -2,13 +2,15 @@
 // 撤回窗口栈式化测试：嵌套撤回 + 栈序逐层恢复（内层保持撤回状态）、
 // locate 排除已删除消息（防重复撤回）、旧 lastTruncation 单对象格式加载兼容。
 
-import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
-import type { Logger, Environment } from '../../core/types';
-import { SessionStore, type Session } from './session';
+import { dirname, join } from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+
+import type { Environment, Logger } from '../../core/types';
 import type { AgentMessage } from '../contracts';
+import { type Session, SessionStore } from './session';
 
 const logger: Logger = {
   debug: () => {},
@@ -83,7 +85,7 @@ describe('撤回窗口栈式化', () => {
     session.lastTruncations.push({ truncatedBeforeTimestamp: T.m2, rollbackEntryIds: ['r2'] });
 
     // 断言软删除状态：m1/a1 存活；m2/a2/m3 已删
-    const deleted = (s: Session) => s.messages.filter(m => m.deletedAt).map(m => m.content);
+    const deleted = (s: Session) => s.messages.filter((m) => m.deletedAt).map((m) => m.content);
     expect(deleted(session)).toEqual(['m2', 'a2', 'm3']);
 
     // —— 恢复栈顶（W2）：仅清除 m2.timestamp 之后的软删除（m2/a2/m3 复活）——
@@ -119,7 +121,7 @@ describe('撤回窗口栈式化', () => {
     // 恢复：仅 m3 复活
     const w3 = session.lastTruncations.pop()!;
     expect(store.restoreTruncatedWindow(session, w3.truncatedBeforeTimestamp)).toBe(1);
-    expect(session.messages.every(m => !m.deletedAt)).toBe(true);
+    expect(session.messages.every((m) => !m.deletedAt)).toBe(true);
   });
 
   it('locateUserMessage 排除已软删除消息：已删除的 m3 本身不会被命中', () => {
@@ -141,22 +143,29 @@ describe('撤回窗口栈式化', () => {
   it('旧 lastTruncation 单对象格式：loadFromDisk 自动包装为单元素数组', () => {
     const store = makeStore();
     // 通过私有 sessionFilePath 拿到落盘路径，手工写旧格式 session 文件
-    const anyStore = store as unknown as { sessionFilePath: (id: string) => string; loadFromDisk: (id: string) => Session | null };
+    const anyStore = store as unknown as {
+      sessionFilePath: (id: string) => string;
+      loadFromDisk: (id: string) => Session | null;
+    };
     const filePath = anyStore.sessionFilePath('s-legacy');
     mkdirSync(dirname(filePath), { recursive: true });
-    writeFileSync(filePath, JSON.stringify({
-      id: 's-legacy',
-      messages: [{ role: 'user', content: 'hi', timestamp: T.m1 }],
-      createdAt: T.m1,
-      updatedAt: T.m1,
-      totalTokens: 0,
-      contextFiles: [],
-      lastTruncation: {
-        truncatedBeforeTimestamp: T.m1,
-        deletedIndexes: [],
-        rollbackEntryIds: ['r-old'],
-      },
-    }), 'utf8');
+    writeFileSync(
+      filePath,
+      JSON.stringify({
+        id: 's-legacy',
+        messages: [{ role: 'user', content: 'hi', timestamp: T.m1 }],
+        createdAt: T.m1,
+        updatedAt: T.m1,
+        totalTokens: 0,
+        contextFiles: [],
+        lastTruncation: {
+          truncatedBeforeTimestamp: T.m1,
+          deletedIndexes: [],
+          rollbackEntryIds: ['r-old'],
+        },
+      }),
+      'utf8',
+    );
 
     const loaded = anyStore.loadFromDisk('s-legacy');
     expect(loaded).not.toBeNull();

@@ -11,24 +11,29 @@
 //      b. CAUTION 级       → skip 放行 / 配 deny 直接拒绝 / 其余 ASK
 //   5. 写类工具保护路径：~/.moss/config 硬保护 → DENY（所有模式）；
 //      用户配置 protectedPaths → 非 skip 模式 DENY，skip 放行
-//   6. mode === 'skip'          → ALLOW {mode}
+//   6. mode === 'skip'          → 允许 {mode}
 //   7. allow 规则命中(会话>项目>全局) → ALLOW {rule}
 //   8. mode === 'auto'          → L0/L1 ? ALLOW : REVIEW {review}（交审查模型裁决）
 //   9. mode === 'ask'(默认)     → L0/L1 ? ALLOW : ASK {default}（fail-closed：未知工具归 L3）
 
+import { SYSTEM_SCOPE } from '../filesys/roots';
+import {
+  isHardProtectedPath,
+  matchDangerousCommand,
+  matchMossTerminalAccess,
+  matchProtectedPath,
+} from './patterns';
+import { matchRule } from './rules';
 import type {
+  PermissionMode,
+  RiskClass,
   SafetyDecision,
   SafetyRequest,
   SafetyRules,
-  RiskClass,
-  PermissionMode,
 } from './types';
-import { matchRule } from './rules';
-import { matchDangerousCommand, matchProtectedPath, isHardProtectedPath, matchMossTerminalAccess } from './patterns';
-import { SYSTEM_SCOPE } from '../filesys/roots';
 
 /** 内置工具风险分类表（按操作可恢复性；fail-closed：未知工具归 L3） */
-const READONLY_TOOLS = new Set(['read', 'glob', 'grep', 'documents']);
+const READONLY_TOOLS = new Set(['read', 'glob', 'grep']);
 const STATE_TOOLS = new Set(['ask', 'todo']);
 const RECOVERABLE_WRITE_TOOLS = new Set(['write', 'edit', 'delete']);
 const UNSAFE_TOOLS = new Set(['terminal']);
@@ -79,6 +84,12 @@ export function classifyRisk(
 
   // 合并工具：按 action 分级（单工具单份 annotations 无法表达混合语义）
   const action = (req.params as { action?: string } | null | undefined)?.action;
+  // documents：list/search/read 只读 → L0；write/patch/append/delete 写文件 → L3
+  if (toolName === 'documents') {
+    return action === 'list' || action === 'search' || action === 'read' || action === undefined
+      ? 'L0'
+      : 'L3';
+  }
   if (toolName === 'computer') {
     return COMPUTER_OBSERVE_ACTIONS.has(action ?? '') ? 'L0' : 'L3';
   }

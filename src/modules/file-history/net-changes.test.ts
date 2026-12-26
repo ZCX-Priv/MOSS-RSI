@@ -1,15 +1,17 @@
 // src/modules/file-history/net-changes.test.ts
 // 净差异聚合测试：create/edit/delete 组合、备份缺失、二进制、create+delete 抵消。
 
-import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Logger, Environment } from '../../core/types';
+
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+
+import type { Environment, Logger } from '../../core/types';
+import { computeAddedFileDiff, computeLineDiff } from './diff';
 import { FileHistoryServiceImpl } from './service';
 import { appendEntry } from './transcript';
 import { DEFAULT_FILE_HISTORY_CONFIG } from './types';
-import { computeAddedFileDiff, computeLineDiff } from './diff';
 
 const logger: Logger = {
   debug: () => {},
@@ -54,21 +56,31 @@ describe('listNetChanges 净差异聚合', () => {
 
     writeFileSync(file, 'a\n', 'utf8');
     svc.recordWatchChange({
-      sessionId: session, absPath: file, operation: 'create',
-      before: null, after: Buffer.from('a\n'), diff: computeAddedFileDiff('a\n'),
+      sessionId: session,
+      absPath: file,
+      operation: 'create',
+      before: null,
+      after: Buffer.from('a\n'),
+      diff: computeAddedFileDiff('a\n'),
     });
 
     writeFileSync(file, 'a\nb\n', 'utf8');
     svc.recordWatchChange({
-      sessionId: session, absPath: file, operation: 'edit',
-      before: Buffer.from('a\n'), after: Buffer.from('a\nb\n'),
+      sessionId: session,
+      absPath: file,
+      operation: 'edit',
+      before: Buffer.from('a\n'),
+      after: Buffer.from('a\nb\n'),
       diff: computeLineDiff('a\n', 'a\nb\n'),
     });
 
     writeFileSync(file, 'a\nb\nc\n', 'utf8');
     svc.recordWatchChange({
-      sessionId: session, absPath: file, operation: 'edit',
-      before: Buffer.from('a\nb\n'), after: Buffer.from('a\nb\nc\n'),
+      sessionId: session,
+      absPath: file,
+      operation: 'edit',
+      before: Buffer.from('a\nb\n'),
+      after: Buffer.from('a\nb\nc\n'),
       diff: computeLineDiff('a\nb\n', 'a\nb\nc\n'),
     });
 
@@ -89,15 +101,21 @@ describe('listNetChanges 净差异聚合', () => {
 
     writeFileSync(file, 'v2\n', 'utf8');
     svc.recordWatchChange({
-      sessionId: session, absPath: file, operation: 'edit',
-      before: Buffer.from('v1\n'), after: Buffer.from('v2\n'),
+      sessionId: session,
+      absPath: file,
+      operation: 'edit',
+      before: Buffer.from('v1\n'),
+      after: Buffer.from('v2\n'),
       diff: computeLineDiff('v1\n', 'v2\n'),
     });
 
     writeFileSync(file, 'v3\n', 'utf8');
     svc.recordWatchChange({
-      sessionId: session, absPath: file, operation: 'edit',
-      before: Buffer.from('v2\n'), after: Buffer.from('v3\n'),
+      sessionId: session,
+      absPath: file,
+      operation: 'edit',
+      before: Buffer.from('v2\n'),
+      after: Buffer.from('v3\n'),
       diff: computeLineDiff('v2\n', 'v3\n'),
     });
 
@@ -115,13 +133,21 @@ describe('listNetChanges 净差异聚合', () => {
 
     writeFileSync(file, 'x\n', 'utf8');
     svc.recordWatchChange({
-      sessionId: session, absPath: file, operation: 'create',
-      before: null, after: Buffer.from('x\n'), diff: computeAddedFileDiff('x\n'),
+      sessionId: session,
+      absPath: file,
+      operation: 'create',
+      before: null,
+      after: Buffer.from('x\n'),
+      diff: computeAddedFileDiff('x\n'),
     });
     rmSync(file);
     svc.recordWatchChange({
-      sessionId: session, absPath: file, operation: 'delete',
-      before: Buffer.from('x\n'), after: null, diff: undefined,
+      sessionId: session,
+      absPath: file,
+      operation: 'delete',
+      before: Buffer.from('x\n'),
+      after: null,
+      diff: undefined,
     });
 
     expect(svc.listNetChanges(session)).toEqual([]);
@@ -161,8 +187,12 @@ describe('listNetChanges 净差异聚合', () => {
     writeFileSync(file, binary);
 
     svc.recordWatchChange({
-      sessionId: session, absPath: file, operation: 'create',
-      before: null, after: binary, diff: undefined,
+      sessionId: session,
+      absPath: file,
+      operation: 'create',
+      before: null,
+      after: binary,
+      diff: undefined,
     });
 
     const changes = svc.listNetChanges(session);

@@ -2,6 +2,7 @@
 // PTC 参数校验与签名生成。
 
 import { describe, expect, test } from 'bun:test';
+
 import { buildToolSignature, validateToolArguments } from './schema';
 
 const readSchema = {
@@ -158,6 +159,8 @@ describe('validateToolArguments', () => {
       },
       required: ['mode'],
     };
-    expect(buildToolSignature('web', schema)).toBe('web(mode: "search"|"fetch", limit?: integer = 20)');
+    expect(buildToolSignature('web', schema)).toBe(
+      'web(mode: "search"|"fetch", limit?: integer = 20)',
+    );
   });
 });

@@ -13,12 +13,17 @@
 // 说明：本例不依赖 file-history 的具体类型（走最小结构类型 + 运行时 tryResolve），
 // 避免 filesys → file-history 的模块级循环依赖（与 terminal-watch 同一约定）。
 
-import { watch as fsWatch, readFileSync, statSync, type FSWatcher, type Stats } from 'node:fs';
+import { type FSWatcher, readFileSync, type Stats, statSync, watch as fsWatch } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative } from 'node:path';
+
+import { type Logger, ServiceNames, type ServiceRegistry } from '../../core/types';
+import {
+  computeAddedFileDiff,
+  computeDeletedFileDiff,
+  computeLineDiff,
+} from '../file-history/diff';
 import { hashBuffer } from './hash';
-import { computeAddedFileDiff, computeDeletedFileDiff, computeLineDiff } from '../file-history/diff';
-import { ServiceNames, type Logger, type ServiceRegistry } from '../../core/types';
 import type { FileChangeEvent } from './types';
 
 /** 防抖窗口（ms）：Windows 一次保存常拆成多个 fs.watch 事件 */
@@ -45,16 +50,30 @@ const MAX_RESTARTS_PER_MINUTE = 3;
 
 /** 忽略的目录名（仅明确的产物/依赖目录；项目内 .moss 与 .log 不忽略） */
 const IGNORE_DIRS = new Set([
-  'node_modules', '.git', 'dist', 'build', 'out', '.next', '.nuxt',
-  '.cache', '.turbo', '.output', '.vercel', 'coverage', '__pycache__',
-  '.venv', 'venv', 'target', '.trash',
+  'node_modules',
+  '.git',
+  'dist',
+  'build',
+  'out',
+  '.next',
+  '.nuxt',
+  '.cache',
+  '.turbo',
+  '.output',
+  '.vercel',
+  'coverage',
+  '__pycache__',
+  '.venv',
+  'venv',
+  'target',
+  '.trash',
 ]);
 
 /** 忽略的临时文件后缀 */
 const IGNORE_FILE_SUFFIXES = ['.tmp', '.swp', '.swo', '~'];
 
 /** file-history 侧的最小结构类型（运行时 tryResolve，避免模块循环依赖） */
-export interface WatchHistorySupport {
+interface WatchHistorySupport {
   recordWatchChange(req: {
     sessionId: string;
     absPath: string;
@@ -67,7 +86,7 @@ export interface WatchHistorySupport {
   listTrackedPaths?(sessionId: string): string[];
 }
 
-export interface FileWatchDeps {
+interface FileWatchDeps {
   logger: Logger;
   services: ServiceRegistry;
   /** 变更事件出口（由 FilesysServiceImpl 注入，内部会触发 WS 广播） */
@@ -121,7 +140,7 @@ export function shouldIgnoreWatchPath(relPath: string): boolean {
   if (!name) return true;
   if (name === '.DS_Store' || name === 'Thumbs.db') return true;
   const lower = name.toLowerCase();
-  return IGNORE_FILE_SUFFIXES.some(s => lower.endsWith(s));
+  return IGNORE_FILE_SUFFIXES.some((s) => lower.endsWith(s));
 }
 
 /** cwd 归一化 key（Windows 大小写不敏感；分隔符统一） */
@@ -315,7 +334,7 @@ export class FileWatchService {
 
   private restart(entry: WatchEntry): void {
     const now = Date.now();
-    entry.recentRestarts = entry.recentRestarts.filter(t => now - t < 60_000);
+    entry.recentRestarts = entry.recentRestarts.filter((t) => now - t < 60_000);
     if (entry.recentRestarts.length >= MAX_RESTARTS_PER_MINUTE) {
       this.deps.logger.warn('filesys: watch restart throttled', { cwd: entry.cwd });
       return;
@@ -536,13 +555,15 @@ export class FileWatchService {
   /** 限流：每分钟最多登记 MAX_RECORDS_PER_MINUTE 条 */
   private canRecord(entry: WatchEntry): boolean {
     const now = Date.now();
-    entry.recentRecords = entry.recentRecords.filter(t => now - t < 60_000);
+    entry.recentRecords = entry.recentRecords.filter((t) => now - t < 60_000);
     return entry.recentRecords.length < MAX_RECORDS_PER_MINUTE;
   }
 
   private resolveHistory(): WatchHistorySupport | null {
     try {
-      const svc = this.deps.services.tryResolve<Partial<WatchHistorySupport>>(ServiceNames.FILE_HISTORY);
+      const svc = this.deps.services.tryResolve<Partial<WatchHistorySupport>>(
+        ServiceNames.FILE_HISTORY,
+      );
       if (svc && typeof svc.recordWatchChange === 'function') return svc as WatchHistorySupport;
     } catch {
       // 服务未注册

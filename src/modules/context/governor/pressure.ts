@@ -3,7 +3,7 @@
 
 import type { ContextPressureConfig, ContextPressureState } from '../types';
 
-export interface PressureDecision {
+interface PressureDecision {
   inject: boolean;
   band: number;
 }

@@ -9,8 +9,7 @@
 import type { VoiceModelDef } from './types';
 
 /** sherpa-onnx 官方模型下载根路径（GitHub Releases） */
-export const SHERPA_MODELS_BASE =
-  'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models';
+const SHERPA_MODELS_BASE = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models';
 
 /** 内置模型清单：流式 / 离线多渠道，覆盖中文、中英混说与多语言 */
 export const VOICE_MODEL_CATALOG: VoiceModelDef[] = [
@@ -147,5 +146,3 @@ export function modelSizeBytes(def: VoiceModelDef): number {
   }
   return def.sizeBytes;
 }
-
-

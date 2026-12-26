@@ -10,11 +10,14 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
 import type { Environment } from '../../core/types';
 import {
-  detectInstalledBrowsers,
-  type InstalledBrowserInfo,
-} from './paths';
+  launchPosixElevatedInstall,
+  posixPolicyTargets,
+  readPosixPolicyStatus,
+} from './extension-policy-posix';
+import { detectInstalledBrowsers, type InstalledBrowserInfo } from './paths';
 import {
   deletePolicyValuesNative,
   initRegistryFfi,
@@ -26,16 +29,11 @@ import {
   splitRegistryPath,
   writePolicyValuesNative,
 } from './registry-ffi';
-import {
-  launchPosixElevatedInstall,
-  posixPolicyTargets,
-  readPosixPolicyStatus,
-} from './extension-policy-posix';
 import type { BrowserPolicyEntry, BrowserRegistryStatus } from './types';
 
 export type { RegistryRoot } from './registry-ffi';
 
-export interface PolicyTarget {
+interface PolicyTarget {
   browserId: string;
   name: string;
   /** 当前用户策略根（Windows HKCU；posix 为用户级文件） */
@@ -74,7 +72,7 @@ function familyOf(browser: InstalledBrowserInfo): keyof typeof POLICY_ROOTS | nu
 }
 
 /** Windows 已安装品牌的目标；非 Windows 由 posix 模块提供 */
-export function targetsFor(env: Environment): PolicyTarget[] {
+function targetsFor(env: Environment): PolicyTarget[] {
   if (!env.isWindows) {
     return posixPolicyTargets(env).map((target) => ({
       ...target,
@@ -114,7 +112,11 @@ let policyWritableCache: { at: number; value: boolean } | null = null;
 
 export function isPolicyWritable(env: Environment, force = false): boolean {
   if (!env.isWindows) return false;
-  if (!force && policyWritableCache && Date.now() - policyWritableCache.at < POLICY_WRITABLE_TTL_MS) {
+  if (
+    !force &&
+    policyWritableCache &&
+    Date.now() - policyWritableCache.at < POLICY_WRITABLE_TTL_MS
+  ) {
     return policyWritableCache.value;
   }
   // FFI 未就绪时按不可写处理：前端会引导使用全局安装（UAC），绝不误判为可写
@@ -290,11 +292,7 @@ export function removeExtensionPolicy(
     let removed = false;
     if (parsed) removed = deletePolicyValuesNative(parsed.root, parsed.subKey, extensionId).ok;
     if (machine) {
-      const machineRemoved = deletePolicyValuesNative(
-        machine.root,
-        machine.subKey,
-        extensionId,
-      ).ok;
+      const machineRemoved = deletePolicyValuesNative(machine.root, machine.subKey, extensionId).ok;
       removed = removed || machineRemoved;
     }
     policies.push({
@@ -320,14 +318,14 @@ export function removeExtensionPolicy(
 // 全局安装（UAC / 系统授权）
 // ============================================================================
 
-export interface MachinePolicyTargetPayload {
+interface MachinePolicyTargetPayload {
   browserId: string;
   name: string;
   root: string;
   bundleId?: string;
 }
 
-export interface MachinePolicyPayload {
+interface MachinePolicyPayload {
   platform: 'win32' | 'darwin' | 'linux';
   extensionId: string;
   updateUrl: string;
@@ -367,7 +365,7 @@ function currentEntryArgs(): string[] {
   return [];
 }
 
-export interface ElevatedLaunchResult {
+interface ElevatedLaunchResult {
   started: boolean;
   cancelled: boolean;
   error?: string;

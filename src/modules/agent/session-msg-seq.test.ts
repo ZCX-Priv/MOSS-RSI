@@ -6,12 +6,14 @@
 //   3. msgSeq 随 session 持久化并可重载（进程重启后继续递增，不回撞）
 //   4. 压缩/撤回使 messages.length 回落不影响 nextMsgSeq 继续递增
 
-import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
-import { mkdtempSync, rmSync, readFileSync, existsSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Logger, Environment } from '../../core/types';
-import { SessionStore, type Session } from './session';
+
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+
+import type { Environment, Logger } from '../../core/types';
+import { type Session, SessionStore } from './session';
 
 const logger: Logger = {
   debug: () => {},

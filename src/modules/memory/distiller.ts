@@ -3,13 +3,13 @@
 // 复用 compressor 的 LLM Router 调用模式 + summaryModel 解析机制。
 // 防重入：session 内存 Set；合并策略：同 room 同 insight token 重合度>0.8 → 更新而非新建。
 
-import type { ContextSessionLike, ContextMessage } from '../context/types';
 import type { Environment, Logger } from '../../core/types';
+import { loadPromptFileOrNull } from '../context/prompt-loader';
+import type { ContextMessage, ContextSessionLike } from '../context/types';
 import type { LLMRouter } from '../contracts';
 import type { UnifiedMessage } from '../llm/types';
-import { loadPromptFileOrNull } from '../context/prompt-loader';
 import { buildMemoryRecord, listAllMemories, projectWing, writeMemory } from './storage';
-import { tokenOverlap, tokenize } from './tokenizer';
+import { tokenize, tokenOverlap } from './tokenizer';
 import type { DistilledMemory } from './types';
 import { MEMORY_HALLS } from './types';
 
@@ -23,8 +23,11 @@ function isTrivialAcknowledgement(text: string): boolean {
 }
 
 /** 可蒸馏消息筛选：user/assistant 且非锚定/非工具消息 */
-function distillableMessages(messages: readonly ContextMessage[], fromIndex: number): ContextMessage[] {
-  return messages.slice(fromIndex).filter(m => {
+function distillableMessages(
+  messages: readonly ContextMessage[],
+  fromIndex: number,
+): ContextMessage[] {
+  return messages.slice(fromIndex).filter((m) => {
     if (m.deletedAt || m.compacted) return false;
     if (m.name) return false; // 锚定消息（env-context/day-rollover/active-rules/memory-l1 等）
     if (m.role === 'assistant' && isTrivialAcknowledgement(m.content)) return false;
@@ -74,7 +77,7 @@ function parseDistillOutput(text: string): DistilledMemory[] {
   }
 }
 
-export interface DistillDeps {
+interface DistillDeps {
   logger: Logger;
   /** 环境信息（定位 agent/ 提示词文件） */
   env: Environment;
@@ -88,7 +91,7 @@ export interface DistillDeps {
   globalRoot: string;
 }
 
-export interface DistillResult {
+interface DistillResult {
   /** 蒸馏出的记忆条数（写入新建 + 合并更新） */
   created: number;
   merged: number;
@@ -105,7 +108,11 @@ export async function distillSession(
   cwd: string,
   deps: DistillDeps,
 ): Promise<DistillResult> {
-  const state = session.memoryState ?? { excludeFromRecall: [], currentRecalled: [], lastDistilledIndex: 0 };
+  const state = session.memoryState ?? {
+    excludeFromRecall: [],
+    currentRecalled: [],
+    lastDistilledIndex: 0,
+  };
   session.memoryState = state;
 
   const region = distillableMessages(session.messages, state.lastDistilledIndex);
@@ -122,14 +129,11 @@ export async function distillSession(
     return { created: 0, merged: 0, skipped: true, reason: 'distill prompt missing' };
   }
   const retryPrompt = loadPromptFileOrNull(deps.env, 'memory/distill-retry.md') ?? '';
-  const regionLimited = region.slice(-MAX_MSGS).map(m => ({
+  const regionLimited = region.slice(-MAX_MSGS).map((m) => ({
     role: m.role,
     content: m.content.length > MAX_CHARS ? `${m.content.slice(0, MAX_CHARS)}…` : m.content,
   }));
-  const messages: UnifiedMessage[] = [
-    ...regionLimited,
-    { role: 'user', content: distillPrompt },
-  ];
+  const messages: UnifiedMessage[] = [...regionLimited, { role: 'user', content: distillPrompt }];
 
   let text = '';
   try {
@@ -205,7 +209,10 @@ export async function distillSession(
     // 合并检测：同 wing 同 room 且 insight 语义相近
     const insightTokens = tokenize(m.insight);
     const similar = existing.find(
-      e => e.wing === targetWing && e.room === m.room && tokenOverlap(tokenize(e.insight), insightTokens) > 0.8,
+      (e) =>
+        e.wing === targetWing &&
+        e.room === m.room &&
+        tokenOverlap(tokenize(e.insight), insightTokens) > 0.8,
     );
 
     if (similar) {
@@ -243,5 +250,3 @@ export async function distillSession(
   });
   return { created, merged, skipped: false };
 }
-
-export { distillableMessages };

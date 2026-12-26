@@ -6,6 +6,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+
 import type { Logger } from '../../core/types';
 import { safeSessionId, writeJsonStore } from '../filesys/store-io';
 

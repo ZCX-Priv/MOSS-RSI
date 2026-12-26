@@ -8,9 +8,10 @@
 // .moss 保护为全局硬规则：~/.moss 下仅 agent/mcps/skills 三个子目录可访问，
 // 与 cwd/权限模式无关（skip 也拦），防止 AI 篡改自身配置/存储实现自我提权。
 
-import { isAbsolute, normalize, resolve, join } from 'node:path';
 import { existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { isAbsolute, join, normalize, resolve } from 'node:path';
+
 import { isPathInside } from '../../utils/fs';
 
 /** 系统级（本机）作用域哨兵：前端默认工作目录传该值表示全盘访问 */
@@ -77,7 +78,11 @@ export function isMossAccessAllowed(absPath: string): boolean {
  * cwd 为 SYSTEM_SCOPE 时：相对路径基于系统盘根解析，跳过 roots 范围检查（全盘可访问）。
  * 任何路径若命中 .moss 屏蔽规则均返回 null（优先于一切放行分支）。
  */
-export function resolveInRoots(rawPath: string, cwd: string, extraRoots: readonly string[]): string | null {
+export function resolveInRoots(
+  rawPath: string,
+  cwd: string,
+  extraRoots: readonly string[],
+): string | null {
   // 空 cwd 与 __system__ 一致：均表示「本机（全盘访问）」，避免旧任务/空白会话被 process.cwd 意外限制
   const systemScope = !cwd || cwd === SYSTEM_SCOPE;
   const base = systemScope ? systemRoot() : cwd;

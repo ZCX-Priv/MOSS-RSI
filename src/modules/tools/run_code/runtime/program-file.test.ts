@@ -1,11 +1,13 @@
 // src/modules/tools/run_code/runtime/program-file.test.ts
 // 超级PTC 临时模块：import 提升、相对路径重写、临时目录清理。
 
-import { describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+
+import { describe, expect, test } from 'bun:test';
+
 import {
   cleanupProgramFile,
   prepareProgramFile,

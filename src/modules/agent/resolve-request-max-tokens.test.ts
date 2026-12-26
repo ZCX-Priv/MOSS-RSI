@@ -3,11 +3,14 @@
 // 回归背景：旧实现无条件用 agent.maxTokens(8192) 覆盖模型 outputTokens，
 // 导致推理模型思考 token 耗尽预算而被截断（finish_reason=length）。
 
-import { describe, it, expect } from 'bun:test';
-import { resolveRequestMaxTokens } from './engine';
-import type { ApiConfig, ProviderModelConfig } from '../../core/types';
+import { describe, expect, it } from 'bun:test';
 
-function model(over: Partial<ProviderModelConfig> & { id: string; model: string }): ProviderModelConfig {
+import type { ApiConfig, ProviderModelConfig } from '../../core/types';
+import { resolveRequestMaxTokens } from './engine';
+
+function model(
+  over: Partial<ProviderModelConfig> & { id: string; model: string },
+): ProviderModelConfig {
   return { name: over.id, thinking: { enabled: false }, ...over };
 }
 

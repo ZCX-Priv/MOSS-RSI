@@ -2,47 +2,47 @@
 // Microkernel 主类：组装所有内核服务，静态编排模块生命周期。
 // 模块（modules）由内核直接静态 import，按固定顺序初始化、反向销毁。
 
-import { reloadBackendResources, setBackendLocale, t } from './i18n';
-import { detectEnvironment, isDevMode } from './env';
-import { startupProfiler } from './startup-profiler';
-import { watch, existsSync, type FSWatcher } from 'node:fs';
+import { existsSync, type FSWatcher, watch } from 'node:fs';
 import { join } from 'node:path';
-import { createRootLogger, type RootLogger } from './logger';
-import { installProcessGuards } from './process-guards';
-import { createEventBus } from './event-bus';
-import { createServiceRegistry } from './service-registry';
-import { createConfigService } from './config-service';
-import { ServiceNames } from './types';
-import type {
-  AppConfig,
-  KernelContext,
-  Logger,
-  EventBus,
-  ServiceRegistry,
-  ConfigService,
-  Environment,
-  Module,
-  ModuleContext,
-  LogLevel,
-} from './types';
 
+import agent from '../modules/agent';
+import agentBus from '../modules/agent-bus';
+import context from '../modules/context';
+import filesys from '../modules/filesys';
+import hooks from '../modules/hooks';
 // 关键路径模块静态导入（必须参与健康检查/首批对话）；
 // deferred 模块改为动态 import（见 MODULE_FACTORIES 的 load 字段），
 // 避免 voice/browser/computer/im/file-history 等代码进入启动静态闭包。
 import llm from '../modules/llm';
-import tools from '../modules/tools';
 import mcp from '../modules/mcp';
-import server from '../modules/server';
-import agentBus from '../modules/agent-bus';
-import agent from '../modules/agent';
-import filesys from '../modules/filesys';
-import terminal from '../modules/terminal';
-import safety from '../modules/safety';
-import context from '../modules/context';
-import rules from '../modules/rules';
-import hooks from '../modules/hooks';
 import memory from '../modules/memory';
 import modelArchive from '../modules/model-archive';
+import rules from '../modules/rules';
+import safety from '../modules/safety';
+import server from '../modules/server';
+import terminal from '../modules/terminal';
+import tools from '../modules/tools';
+import { createConfigService } from './config-service';
+import { detectEnvironment, isDevMode } from './env';
+import { createEventBus } from './event-bus';
+import { reloadBackendResources, setBackendLocale, t } from './i18n';
+import { createRootLogger, type RootLogger } from './logger';
+import { installProcessGuards } from './process-guards';
+import { createServiceRegistry } from './service-registry';
+import { startupProfiler } from './startup-profiler';
+import type {
+  AppConfig,
+  ConfigService,
+  Environment,
+  EventBus,
+  KernelContext,
+  Logger,
+  LogLevel,
+  Module,
+  ModuleContext,
+  ServiceRegistry,
+} from './types';
+import { ServiceNames } from './types';
 
 const MODULE_INIT_TIMEOUT_MS = 30_000;
 const MODULE_DESTROY_TIMEOUT_MS = 10_000;
@@ -93,7 +93,12 @@ const MODULE_FACTORIES: Array<{
   { name: 'tools', create: tools, deps: [] },
   { name: 'mcp', create: mcp, deps: [] },
   { name: 'computer', load: () => loadDeferredModule('computer'), deps: [], phase: 'deferred' },
-  { name: 'browser', load: () => loadDeferredModule('browser'), deps: ['computer'], phase: 'deferred' },
+  {
+    name: 'browser',
+    load: () => loadDeferredModule('browser'),
+    deps: ['computer'],
+    phase: 'deferred',
+  },
   { name: 'update', load: () => loadDeferredModule('update'), deps: [], phase: 'deferred' },
   { name: 'filesys', create: filesys, deps: [] },
   { name: 'terminal', create: terminal, deps: ['filesys'] },
@@ -106,15 +111,49 @@ const MODULE_FACTORIES: Array<{
   { name: 'voice', load: () => loadDeferredModule('voice'), deps: [], phase: 'deferred' },
   { name: 'context', create: context, deps: ['llm'] },
   { name: 'agent-bus', create: agentBus, deps: [] },
-  { name: 'agent', create: agent, deps: ['tools', 'filesys', 'safety', 'rules', 'hooks', 'memory', 'context', 'agent-bus', 'model-archive'] },
-  { name: 'subagent', load: () => loadDeferredModule('subagent'), deps: ['agent', 'tools', 'agent-bus'], phase: 'deferred' },
+  {
+    name: 'agent',
+    create: agent,
+    deps: [
+      'tools',
+      'filesys',
+      'safety',
+      'rules',
+      'hooks',
+      'memory',
+      'context',
+      'agent-bus',
+      'model-archive',
+    ],
+  },
+  {
+    name: 'subagent',
+    load: () => loadDeferredModule('subagent'),
+    deps: ['agent', 'tools', 'agent-bus'],
+    phase: 'deferred',
+  },
   // im → server（路由注册在初始化时完成；消息到达时 tryResolve agent 执行，不阻塞 agent 初始化）
   { name: 'im', load: () => loadDeferredModule('im'), deps: ['server'], phase: 'deferred' },
-  { name: 'file-history', load: () => loadDeferredModule('file-history'), deps: ['tools', 'filesys'], phase: 'deferred' },
+  {
+    name: 'file-history',
+    load: () => loadDeferredModule('file-history'),
+    deps: ['tools', 'filesys'],
+    phase: 'deferred',
+  },
   { name: 'daemon', load: () => loadDeferredModule('daemon'), deps: ['server'], phase: 'deferred' },
-  { name: 'automation', load: () => loadDeferredModule('automation'), deps: ['agent', 'server'], phase: 'deferred' },
+  {
+    name: 'automation',
+    load: () => loadDeferredModule('automation'),
+    deps: ['agent', 'server'],
+    phase: 'deferred',
+  },
   // migration → agent（会话热写入经 tryResolve 运行时解析）
-  { name: 'migration', load: () => loadDeferredModule('migration'), deps: ['agent', 'server'], phase: 'deferred' },
+  {
+    name: 'migration',
+    load: () => loadDeferredModule('migration'),
+    deps: ['agent', 'server'],
+    phase: 'deferred',
+  },
 ];
 
 type ModuleState = 'loaded' | 'initializing' | 'active' | 'destroying' | 'shutdown' | 'error';
@@ -127,7 +166,7 @@ interface ModuleEntry {
   error?: string;
 }
 
-export interface KernelStartOptions {
+interface KernelStartOptions {
   /** 前台运行（不 detach） */
   foreground?: boolean;
   /** 初始日志级别 */
@@ -202,7 +241,10 @@ export class Microkernel {
       this.applyLogsConfig(logsCfg);
       // 过期日志清理（文件扫描/删除）延后到端口可用后，不阻塞启动
       const removed = 0;
-      this.logger.info(t('kernel.configLoaded'), { logLevel: logsCfg.level, expiredLogsRemoved: removed });
+      this.logger.info(t('kernel.configLoaded'), {
+        logLevel: logsCfg.level,
+        expiredLogsRemoved: removed,
+      });
       setTimeout(() => {
         try {
           this.rootLogger?.writer.cleanupNow();
@@ -252,7 +294,11 @@ export class Microkernel {
         this.logger.warn('kernel: critical module missing create factory', { name: factory.name });
         continue;
       }
-      const entry: ModuleEntry = { name: factory.name, instance: factory.create(), state: 'loaded' };
+      const entry: ModuleEntry = {
+        name: factory.name,
+        instance: factory.create(),
+        state: 'loaded',
+      };
       this.modules.push(entry);
     }
 
@@ -439,7 +485,9 @@ export class Microkernel {
    * 单个失败只记日志；加载期间已停机则跳过。
    */
   private async runWarmups(entries: ModuleEntry[], moduleCtx: ModuleContext): Promise<void> {
-    const targets = entries.filter((e) => e.state === 'active' && typeof e.instance.warmup === 'function');
+    const targets = entries.filter(
+      (e) => e.state === 'active' && typeof e.instance.warmup === 'function',
+    );
     if (targets.length === 0 || !this.started) return;
     await Promise.allSettled(
       targets.map(async (entry) => {
@@ -590,7 +638,7 @@ export class Microkernel {
       this.i18nWatcher = watch(dir, { recursive: true }, () => {
         if (debounce) clearTimeout(debounce);
         debounce = setTimeout(() => {
-          reloadBackendResources().catch(err => {
+          reloadBackendResources().catch((err) => {
             this.logger?.warn('i18n reload failed', {
               error: err instanceof Error ? err.message : String(err),
             });

@@ -13,8 +13,16 @@
 //    可显式放弃该保护）。
 // 4. 摘要（可选，默认开）走 LLM，带缓存 + 超时 + 全量降级：摘要失败只影响 summary 字段。
 
+import { existsSync, statSync } from 'node:fs';
+import { isAbsolute, normalize, resolve } from 'node:path';
+
+import { t } from '../../core/i18n';
+import { flattenModels } from '../../core/provider-utils';
 import type { ConfigService, Environment, Logger, ServiceRegistry } from '../../core/types';
 import { ServiceNames } from '../../core/types';
+import type { TaskGroup, TaskItem } from '../agent/task-store';
+import { resolveSummaryModel } from '../context/compressor';
+import { loadPromptFileOrNull } from '../context/prompt-loader';
 import type {
   AgentEngine,
   AgentEvent,
@@ -23,16 +31,13 @@ import type {
   LLMRouter,
   RunStats,
 } from '../contracts';
-import type { TaskGroup, TaskItem } from '../agent/task-store';
-import type { PermissionMode } from '../safety/types';
-import { flattenModels } from '../../core/provider-utils';
-import { resolveSummaryModel } from '../context/compressor';
-import { getSessionTodoPath, readSessionTodoStore, type TodoItem } from '../tools/todo/shared/store';
 import { isMossAccessAllowed, SYSTEM_SCOPE } from '../filesys/roots';
-import { loadPromptFileOrNull } from '../context/prompt-loader';
-import { t } from '../../core/i18n';
-import { existsSync, statSync } from 'node:fs';
-import { isAbsolute, normalize, resolve } from 'node:path';
+import type { PermissionMode } from '../safety/types';
+import {
+  getSessionTodoPath,
+  readSessionTodoStore,
+  type TodoItem,
+} from '../tools/todo/shared/store';
 
 /** 轨迹环形缓冲上限 */
 const MAX_EVENTS = 80;
@@ -61,7 +66,7 @@ const MCP_TITLE_MAX = 50;
 
 export type McpTaskStatus = 'running' | 'aborting' | 'done' | 'error' | 'aborted';
 
-export interface McpTaskDispatchInput {
+interface McpTaskDispatchInput {
   prompt: string;
   /** 工作目录：必填。本机存在的目录绝对路径，或 SYSTEM_SCOPE（__system__ = 全盘） */
   cwd: string;
@@ -73,7 +78,7 @@ export interface McpTaskDispatchInput {
   permissionMode?: PermissionMode;
 }
 
-export interface McpTrajectoryStep {
+interface McpTrajectoryStep {
   at: number;
   kind: 'tool' | 'text' | 'notice';
   tool?: string;
@@ -90,7 +95,7 @@ interface TrajectoryEntry extends McpTrajectoryStep {
   startedAtMs?: number;
 }
 
-export interface McpTaskRecord {
+interface McpTaskRecord {
   taskId: string;
   sessionId: string;
   title: string;
@@ -133,7 +138,13 @@ export interface McpTaskView {
   currentStep: { kind: 'tool' | 'text'; tool?: string; argsSummary?: string; text?: string } | null;
   recentSteps: McpTrajectoryStep[];
   todos: Array<{ id: string; text: string; status: string; priority: string }>;
-  stats?: { turns: number; steps: number; inputTokens: number; outputTokens: number; cachedTokens: number };
+  stats?: {
+    turns: number;
+    steps: number;
+    inputTokens: number;
+    outputTokens: number;
+    cachedTokens: number;
+  };
   summary: string | null;
   summaryError?: string;
   result?: string;
@@ -141,7 +152,7 @@ export interface McpTaskView {
 }
 
 /** 会话列表项（引擎 listSessions 返回值 + 派生的标题） */
-export interface McpSessionInfo {
+interface McpSessionInfo {
   sessionId: string;
   title: string | null;
   createdAt: string;
@@ -151,7 +162,12 @@ export interface McpSessionInfo {
 
 /** 引擎上非接口成员的扩展能力（与 server/routes/session.ts 同样的结构扩展用法） */
 type EngineWithExtras = AgentEngine & {
-  listSessions?: () => Array<{ id: string; createdAt: string; updatedAt: string; messageCount: number }>;
+  listSessions?: () => Array<{
+    id: string;
+    createdAt: string;
+    updatedAt: string;
+    messageCount: number;
+  }>;
   getHistory?: (sessionId: string) => AgentMessage[];
 };
 
@@ -186,11 +202,12 @@ const CWD_HINT = 'use moss_list_workspaces to see saved directories';
  * 会话标题：`[MCP] ` + 首个非空行（空白折叠、切片 50 字符）。
  * 与前端新建会话的 title.slice(0,50) 口径一致；刻意不用 truncate()（标题不该带诊断尾巴）。
  */
-export function mcpTaskTitle(source: string): string {
-  const firstLine = (source ?? '')
-    .split('\n')
-    .map(line => line.replace(/\s+/g, ' ').trim())
-    .find(line => line.length > 0) ?? '';
+function mcpTaskTitle(source: string): string {
+  const firstLine =
+    (source ?? '')
+      .split('\n')
+      .map((line) => line.replace(/\s+/g, ' ').trim())
+      .find((line) => line.length > 0) ?? '';
   const body = firstLine.slice(0, MCP_TITLE_MAX);
   return `${MCP_TITLE_PREFIX}${body || 'task'}`;
 }
@@ -210,11 +227,15 @@ export function resolveTaskCwd(raw: string, base: string): string {
   const requested = (raw ?? '').trim();
   if (requested === SYSTEM_SCOPE) return SYSTEM_SCOPE;
   if (!requested) {
-    throw new CwdRejectedError(`cwd is required: pass an existing local directory, or "${SYSTEM_SCOPE}" for full-disk access; ${CWD_HINT}`);
+    throw new CwdRejectedError(
+      `cwd is required: pass an existing local directory, or "${SYSTEM_SCOPE}" for full-disk access; ${CWD_HINT}`,
+    );
   }
   const abs = isAbsolute(requested) ? normalize(requested) : normalize(resolve(base, requested));
   if (!isMossAccessAllowed(abs)) {
-    throw new CwdRejectedError(`cwd "${requested}" is inside MOSS's protected data directory (~/.moss) and cannot be used; ${CWD_HINT}`);
+    throw new CwdRejectedError(
+      `cwd "${requested}" is inside MOSS's protected data directory (~/.moss) and cannot be used; ${CWD_HINT}`,
+    );
   }
   let isDir = false;
   try {
@@ -223,7 +244,9 @@ export function resolveTaskCwd(raw: string, base: string): string {
     isDir = false;
   }
   if (!isDir) {
-    throw new CwdRejectedError(`cwd "${requested}" does not exist or is not a directory; ${CWD_HINT}`);
+    throw new CwdRejectedError(
+      `cwd "${requested}" does not exist or is not a directory; ${CWD_HINT}`,
+    );
   }
   return abs;
 }
@@ -257,13 +280,24 @@ export function buildWorkspaceList(input: {
 }): WorkspaceEntry[] {
   const out: WorkspaceEntry[] = [];
   const seen = new Set<string>();
-  const push = (rawPath: string, label: string, source: WorkspaceEntry['source'], lastUsedAt?: number): void => {
+  const push = (
+    rawPath: string,
+    label: string,
+    source: WorkspaceEntry['source'],
+    lastUsedAt?: number,
+  ): void => {
     const p = (rawPath ?? '').trim();
     if (!p || p === SYSTEM_SCOPE) return;
     const key = process.platform === 'win32' ? p.toLowerCase() : p;
     if (seen.has(key)) return;
     seen.add(key);
-    out.push({ path: p, label, source, exists: isExistingDir(p), ...(lastUsedAt !== undefined ? { lastUsedAt } : {}) });
+    out.push({
+      path: p,
+      label,
+      source,
+      exists: isExistingDir(p),
+      ...(lastUsedAt !== undefined ? { lastUsedAt } : {}),
+    });
   };
   push(input.workingDirectory, '默认工作目录', 'config');
   for (const root of input.roots) push(root, '授权目录', 'roots');
@@ -320,7 +354,10 @@ export class McpTaskRegistry {
   private readonly env: Environment;
   private readonly tasks = new Map<string, McpTaskRecord>();
   /** 摘要串行化：同一任务的并发轮询共用一次 LLM 调用 */
-  private readonly summaryInflight = new Map<string, Promise<{ text: string | null; error?: string }>>();
+  private readonly summaryInflight = new Map<
+    string,
+    Promise<{ text: string | null; error?: string }>
+  >();
 
   constructor(deps: {
     config: ConfigService;
@@ -340,12 +377,19 @@ export class McpTaskRegistry {
    * 派发任务：建任务记录并后台启动 agent run，立即返回。
    * @throws CwdRejectedError / Error（参数或服务不可用：不建任务，由调用方转 isError）
    */
-  dispatch(input: McpTaskDispatchInput): { taskId: string; sessionId: string; cwd: string; status: McpTaskStatus } {
+  dispatch(input: McpTaskDispatchInput): {
+    taskId: string;
+    sessionId: string;
+    cwd: string;
+    status: McpTaskStatus;
+  } {
     const prompt = (input.prompt ?? '').trim();
     if (!prompt) throw new Error('prompt is required');
     const permissionMode = input.permissionMode ?? 'auto';
     if (permissionMode !== 'ask' && permissionMode !== 'auto' && permissionMode !== 'skip') {
-      throw new Error(`invalid permissionMode "${String(input.permissionMode)}" (expect ask|auto|skip)`);
+      throw new Error(
+        `invalid permissionMode "${String(input.permissionMode)}" (expect ask|auto|skip)`,
+      );
     }
     const engine = this.resolveEngine();
     if (!engine) throw new Error('agent engine unavailable');
@@ -358,7 +402,9 @@ export class McpTaskRegistry {
     if (requestedSession) {
       const existing = this.tasks.get(requestedSession);
       if (existing && (existing.status === 'running' || existing.status === 'aborting')) {
-        throw new Error(`session "${requestedSession}" already has a running task (taskId=${existing.taskId})`);
+        throw new Error(
+          `session "${requestedSession}" already has a running task (taskId=${existing.taskId})`,
+        );
       }
       taskId = requestedSession;
     } else {
@@ -395,7 +441,12 @@ export class McpTaskRegistry {
     this.tasks.set(taskId, record);
     this.evictIfNeeded();
 
-    this.logger.info('mcp: task dispatched', { taskId, cwd, agentId: record.agentId ?? null, permissionMode });
+    this.logger.info('mcp: task dispatched', {
+      taskId,
+      cwd,
+      agentId: record.agentId ?? null,
+      permissionMode,
+    });
     void this.execute(record, engine);
     return { taskId, sessionId: record.sessionId, cwd, status: record.status };
   }
@@ -407,7 +458,11 @@ export class McpTaskRegistry {
    * 不存在则新建 source='folder' 的分组（空组由 task-store 自动销毁）。
    * 刻意不建专门的 "MCP" 分类。返回 task + group（供 task.created 广播携带分组）。
    */
-  private createVisibleTask(engine: AgentEngine, title: string, cwd: string): { task: TaskItem; group?: TaskGroup } {
+  private createVisibleTask(
+    engine: AgentEngine,
+    title: string,
+    cwd: string,
+  ): { task: TaskItem; group?: TaskGroup } {
     const group = this.resolveFolderGroup(engine, cwd);
     const task = engine.createTask(title, group?.id);
     return { task, ...(group ? { group } : {}) };
@@ -421,9 +476,9 @@ export class McpTaskRegistry {
         ? t('automation.systemGroup')
         : (cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd);
       if (!groupName) return undefined;
-      const found = engine.listTaskGroups().find(
-        g => g.name.toLowerCase() === groupName.toLowerCase(),
-      );
+      const found = engine
+        .listTaskGroups()
+        .find((g) => g.name.toLowerCase() === groupName.toLowerCase());
       if (found) return found;
       return engine.createTaskGroup(groupName, 'folder');
     } catch (err) {
@@ -469,7 +524,11 @@ export class McpTaskRegistry {
             payload: {},
           });
         } else {
-          host?.sendAgentEvent(record.sessionId, { type: 'error', sessionId: record.sessionId, message });
+          host?.sendAgentEvent(record.sessionId, {
+            type: 'error',
+            sessionId: record.sessionId,
+            message,
+          });
         }
       } catch {
         // 转发失败不影响落定
@@ -498,11 +557,18 @@ export class McpTaskRegistry {
       record.lastActivityAt = Date.now();
       switch (event.type) {
         case 'assistant-text': {
-          record.assistantBuffer = truncate(record.assistantBuffer + (event.text ?? ''), MAX_ASSISTANT_BUFFER);
+          record.assistantBuffer = truncate(
+            record.assistantBuffer + (event.text ?? ''),
+            MAX_ASSISTANT_BUFFER,
+          );
           const now = Date.now();
           if (now - record.lastTextStepAt >= TEXT_STEP_THROTTLE_MS) {
             record.lastTextStepAt = now;
-            this.pushEvent(record, { at: now, kind: 'text', text: truncate(event.text ?? '', MAX_FIELD_CHARS) });
+            this.pushEvent(record, {
+              at: now,
+              kind: 'text',
+              text: truncate(event.text ?? '', MAX_FIELD_CHARS),
+            });
           }
           break;
         }
@@ -539,7 +605,12 @@ export class McpTaskRegistry {
         }
         case 'confirm-required': {
           // 外部派发没有确认通道：安全默认拒绝，否则 run 会永久挂起
-          const resolved = engine.resolveConfirm(record.sessionId, event.toolCallId, false, 'session');
+          const resolved = engine.resolveConfirm(
+            record.sessionId,
+            event.toolCallId,
+            false,
+            'session',
+          );
           this.pushEvent(record, {
             at: Date.now(),
             kind: 'notice',
@@ -548,7 +619,9 @@ export class McpTaskRegistry {
           break;
         }
         case 'ask': {
-          const resolved = engine.resolveAsk(record.sessionId, event.toolCallId, { action: 'cancel' });
+          const resolved = engine.resolveAsk(record.sessionId, event.toolCallId, {
+            action: 'cancel',
+          });
           this.pushEvent(record, {
             at: Date.now(),
             kind: 'notice',
@@ -557,12 +630,20 @@ export class McpTaskRegistry {
           break;
         }
         case 'ask-timeout': {
-          this.pushEvent(record, { at: Date.now(), kind: 'notice', text: 'ask timed out (no user channel)' });
+          this.pushEvent(record, {
+            at: Date.now(),
+            kind: 'notice',
+            text: 'ask timed out (no user channel)',
+          });
           break;
         }
         case 'error': {
           record.error = event.message;
-          this.pushEvent(record, { at: Date.now(), kind: 'notice', text: `error: ${truncate(event.message, MAX_FIELD_CHARS)}` });
+          this.pushEvent(record, {
+            at: Date.now(),
+            kind: 'notice',
+            text: `error: ${truncate(event.message, MAX_FIELD_CHARS)}`,
+          });
           break;
         }
         case 'done': {
@@ -582,7 +663,11 @@ export class McpTaskRegistry {
     }
   }
 
-  private findOpenToolEntry(record: McpTaskRecord, toolCallId: string | undefined, toolName: string): TrajectoryEntry | undefined {
+  private findOpenToolEntry(
+    record: McpTaskRecord,
+    toolCallId: string | undefined,
+    toolName: string,
+  ): TrajectoryEntry | undefined {
     for (let i = record.events.length - 1; i >= 0; i--) {
       const e = record.events[i];
       if (e.kind !== 'tool') continue;
@@ -611,9 +696,14 @@ export class McpTaskRegistry {
   private settle(
     record: McpTaskRecord,
     status: McpTaskStatus,
-    patch: { error?: string; finishReason?: AgentRunResult['finishReason']; finalText?: string } = {},
+    patch: {
+      error?: string;
+      finishReason?: AgentRunResult['finishReason'];
+      finalText?: string;
+    } = {},
   ): void {
-    if (record.status === 'done' || record.status === 'error' || record.status === 'aborted') return;
+    if (record.status === 'done' || record.status === 'error' || record.status === 'aborted')
+      return;
     record.status = status;
     record.endedAt = Date.now();
     if (patch.error !== undefined) record.error = patch.error;
@@ -624,12 +714,15 @@ export class McpTaskRegistry {
 
   /** run 正常返回后的兜底落定（done 事件未到时也保证有终态） */
   private settleFromResult(record: McpTaskRecord, result: AgentRunResult): void {
-    if (record.finalText === undefined) record.finalText = truncate(result.finalText ?? '', MAX_FINAL_TEXT);
+    if (record.finalText === undefined)
+      record.finalText = truncate(result.finalText ?? '', MAX_FINAL_TEXT);
     if (result.finishReason === 'aborted' || record.controller.signal.aborted) {
       this.settle(record, 'aborted', { finishReason: 'aborted' });
       return;
     }
-    this.settle(record, this.statusFromFinishReason(result.finishReason), { finishReason: result.finishReason });
+    this.settle(record, this.statusFromFinishReason(result.finishReason), {
+      finishReason: result.finishReason,
+    });
   }
 
   // ------------------------------------------------------------ 查询/取消
@@ -642,7 +735,7 @@ export class McpTaskRegistry {
   list(opts: { limit?: number; status?: McpTaskStatus } = {}): McpTaskRecord[] {
     const limit = Math.min(Math.max(opts.limit ?? 20, 1), 50);
     let items = [...this.tasks.values()];
-    if (opts.status) items = items.filter(t => t.status === opts.status);
+    if (opts.status) items = items.filter((t) => t.status === opts.status);
     items.sort((a, b) => b.startedAt - a.startedAt);
     return items.slice(0, limit);
   }
@@ -654,7 +747,11 @@ export class McpTaskRegistry {
       return { ok: false, status: 'error', error: `unknown task "${taskId}"` };
     }
     if (record.status !== 'running' && record.status !== 'aborting') {
-      return { ok: false, status: record.status, note: `task already finished with status "${record.status}"` };
+      return {
+        ok: false,
+        status: record.status,
+        note: `task already finished with status "${record.status}"`,
+      };
     }
     record.status = 'aborting';
     record.summaryCache = undefined;
@@ -663,7 +760,11 @@ export class McpTaskRegistry {
     } catch {
       // 静默
     }
-    return { ok: true, status: record.status, note: 'abort signal sent; poll moss_task_status until status becomes aborted' };
+    return {
+      ok: true,
+      status: record.status,
+      note: 'abort signal sent; poll moss_task_status until status becomes aborted',
+    };
   }
 
   /** 进程退出/模块销毁：中止全部运行中任务，避免悬挂 run */
@@ -683,7 +784,7 @@ export class McpTaskRegistry {
   private evictIfNeeded(): void {
     if (this.tasks.size <= MAX_TASKS) return;
     const finished = [...this.tasks.values()]
-      .filter(t => t.status !== 'running' && t.status !== 'aborting')
+      .filter((t) => t.status !== 'running' && t.status !== 'aborting')
       .sort((a, b) => (a.endedAt ?? a.startedAt) - (b.endedAt ?? b.startedAt));
     let overflow = this.tasks.size - MAX_TASKS;
     for (const record of finished) {
@@ -721,7 +822,7 @@ export class McpTaskRegistry {
       lastActivityAt: record.lastActivityAt,
       idleMs: now - record.lastActivityAt,
       currentStep: this.currentStep(record),
-      recentSteps: record.events.slice(-steps).map(e => this.toPublicStep(e)),
+      recentSteps: record.events.slice(-steps).map((e) => this.toPublicStep(e)),
       todos: this.readTodos(record.sessionId),
       summary: null,
       ...(record.stats
@@ -763,7 +864,11 @@ export class McpTaskRegistry {
 
   private currentStep(record: McpTaskRecord): McpTaskView['currentStep'] {
     if (record.currentTool) {
-      return { kind: 'tool', tool: record.currentTool.name, argsSummary: record.currentTool.argsSummary };
+      return {
+        kind: 'tool',
+        tool: record.currentTool.name,
+        argsSummary: record.currentTool.argsSummary,
+      };
     }
     const text = record.assistantBuffer.trim();
     if (text) return { kind: 'text', text: truncate(text, 600) };
@@ -800,15 +905,23 @@ export class McpTaskRegistry {
    * 轨迹摘要（LLM）。任何失败都降级为 { text: null, error }，绝不抛出。
    * 终态任务的摘要只算一次；运行中任务 20s 内复用缓存。
    */
-  private summarize(record: McpTaskRecord, view: McpTaskView): Promise<{ text: string | null; error?: string }> {
-    if (!this.summaryEnabled()) return Promise.resolve({ text: null, error: 'trackSummary disabled' });
+  private summarize(
+    record: McpTaskRecord,
+    view: McpTaskView,
+  ): Promise<{ text: string | null; error?: string }> {
+    if (!this.summaryEnabled())
+      return Promise.resolve({ text: null, error: 'trackSummary disabled' });
 
     const cached = record.summaryCache;
     if (cached) {
       const terminal = record.status !== 'running' && record.status !== 'aborting';
       // 终态：缓存永久有效（终态后不再变化）；运行中：只在窗口内复用
       if (terminal || Date.now() - cached.at < SUMMARY_CACHE_MS) {
-        return Promise.resolve(cached.text === null ? { text: null, ...(cached.error ? { error: cached.error } : {}) } : { text: cached.text });
+        return Promise.resolve(
+          cached.text === null
+            ? { text: null, ...(cached.error ? { error: cached.error } : {}) }
+            : { text: cached.text },
+        );
       }
     }
 
@@ -817,7 +930,11 @@ export class McpTaskRegistry {
 
     const task = (async (): Promise<{ text: string | null; error?: string }> => {
       const outcome = await this.callSummaryModel(record, view);
-      record.summaryCache = { text: outcome.text, ...(outcome.error ? { error: outcome.error } : {}), at: Date.now() };
+      record.summaryCache = {
+        text: outcome.text,
+        ...(outcome.error ? { error: outcome.error } : {}),
+        at: Date.now(),
+      };
       return outcome;
     })().finally(() => {
       this.summaryInflight.delete(record.taskId);
@@ -826,7 +943,10 @@ export class McpTaskRegistry {
     return task;
   }
 
-  private async callSummaryModel(record: McpTaskRecord, view: McpTaskView): Promise<{ text: string | null; error?: string }> {
+  private async callSummaryModel(
+    record: McpTaskRecord,
+    view: McpTaskView,
+  ): Promise<{ text: string | null; error?: string }> {
     const llm = this.services.tryResolve<LLMRouter>(ServiceNames.LLM_ROUTER);
     if (!llm) return { text: null, error: 'llm router unavailable' };
 
@@ -835,10 +955,16 @@ export class McpTaskRegistry {
       const app = this.config.getAppConfig();
       const main = app.agent?.defaultModel || '';
       const configured = app.context?.compaction?.summaryModel ?? 'inherit';
-      const apiModels = flattenModels(this.config.getApiConfig()).map(m => ({ id: m.id, model: m.model }));
+      const apiModels = flattenModels(this.config.getApiConfig()).map((m) => ({
+        id: m.id,
+        model: m.model,
+      }));
       model = resolveSummaryModel(configured, main, apiModels).requestModel;
     } catch (err) {
-      return { text: null, error: `summary model unresolved: ${err instanceof Error ? err.message : String(err)}` };
+      return {
+        text: null,
+        error: `summary model unresolved: ${err instanceof Error ? err.message : String(err)}`,
+      };
     }
     if (!model) return { text: null, error: 'summary model unresolved (empty model name)' };
 
@@ -897,7 +1023,9 @@ export class McpTaskRegistry {
           lines.push(`  - notice: ${truncate(s.text ?? '', 240)}`);
         } else {
           const res = s.resultSummary ? truncate(s.resultSummary, 300) : '(running)';
-          lines.push(`  - tool ${s.tool}: args=${truncate(s.argsSummary ?? '', 200)} -> ${res}${s.isError ? ' [error]' : ''}`);
+          lines.push(
+            `  - tool ${s.tool}: args=${truncate(s.argsSummary ?? '', 200)} -> ${res}${s.isError ? ' [error]' : ''}`,
+          );
         }
       }
     }
@@ -923,7 +1051,10 @@ export class McpTaskRegistry {
     try {
       raw = engine.listSessions();
     } catch (err) {
-      return { items: [], note: `listSessions failed: ${err instanceof Error ? err.message : String(err)}` };
+      return {
+        items: [],
+        note: `listSessions failed: ${err instanceof Error ? err.message : String(err)}`,
+      };
     }
     const cap = Math.min(Math.max(limit, 1), 50);
     const sorted = [...raw].sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
@@ -934,14 +1065,19 @@ export class McpTaskRegistry {
       updatedAt: s.updatedAt ?? '',
       messageCount: typeof s.messageCount === 'number' ? s.messageCount : 0,
     }));
-    return { items, ...(raw.length > cap ? { note: `showing ${cap} of ${raw.length} sessions (latest first)` } : {}) };
+    return {
+      items,
+      ...(raw.length > cap
+        ? { note: `showing ${cap} of ${raw.length} sessions (latest first)` }
+        : {}),
+    };
   }
 
   /** 会话标题：首条用户消息截断（引擎无 title 字段，如实派生） */
   private deriveTitle(engine: EngineWithExtras, sessionId: string): string | null {
     if (typeof engine.getHistory !== 'function') return null;
     try {
-      const first = engine.getHistory(sessionId).find(m => m.role === 'user' && !m.deletedAt);
+      const first = engine.getHistory(sessionId).find((m) => m.role === 'user' && !m.deletedAt);
       if (!first) return null;
       const text = (first.content ?? '').replace(/\s+/g, ' ').trim();
       return text ? truncate(text, 60) : null;
@@ -955,7 +1091,16 @@ export class McpTaskRegistry {
     sessionId: string,
     limit: number,
     includeToolResults: boolean,
-  ): { items: Array<{ role: string; content: string; timestamp?: string; toolName?: string; isError?: boolean }>; note?: string } {
+  ): {
+    items: Array<{
+      role: string;
+      content: string;
+      timestamp?: string;
+      toolName?: string;
+      isError?: boolean;
+    }>;
+    note?: string;
+  } {
     const engine = this.services.tryResolve<EngineWithExtras>(ServiceNames.AGENT_ENGINE);
     if (!engine) return { items: [], note: 'agent engine unavailable' };
     if (typeof engine.getHistory !== 'function') {
@@ -965,15 +1110,21 @@ export class McpTaskRegistry {
     try {
       history = engine.getHistory(sessionId);
     } catch (err) {
-      return { items: [], note: `getHistory failed: ${err instanceof Error ? err.message : String(err)}` };
+      return {
+        items: [],
+        note: `getHistory failed: ${err instanceof Error ? err.message : String(err)}`,
+      };
     }
     if (history.length === 0) {
-      return { items: [], note: `session "${sessionId}" has no history (unknown session or MOSS restarted)` };
+      return {
+        items: [],
+        note: `session "${sessionId}" has no history (unknown session or MOSS restarted)`,
+      };
     }
     const cap = Math.min(Math.max(limit, 1), 50);
     const tail = history.slice(-cap);
     const items = tail
-      .filter(m => includeToolResults || (m.role !== 'tool' && !m.deletedAt))
+      .filter((m) => includeToolResults || (m.role !== 'tool' && !m.deletedAt))
       .map((m) => ({
         role: m.role,
         content: truncate(m.content ?? '', 600),
@@ -981,7 +1132,12 @@ export class McpTaskRegistry {
         ...(m.name ? { toolName: m.name } : {}),
         ...(m.isError !== undefined ? { isError: m.isError } : {}),
       }));
-    return { items, ...(history.length > cap ? { note: `showing last ${cap} of ${history.length} messages` } : {}) };
+    return {
+      items,
+      ...(history.length > cap
+        ? { note: `showing last ${cap} of ${history.length} messages` }
+        : {}),
+    };
   }
 
   // ------------------------------------------------------------ 基础设施
@@ -1016,7 +1172,10 @@ export class McpTaskRegistry {
     return buildWorkspaceList({
       workingDirectory: this.configuredWorkingDirectory(),
       roots: this.filesysRoots(),
-      history: this.list({ limit: 50 }).map(record => ({ cwd: record.cwd, startedAt: record.startedAt })),
+      history: this.list({ limit: 50 }).map((record) => ({
+        cwd: record.cwd,
+        startedAt: record.startedAt,
+      })),
     });
   }
 

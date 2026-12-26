@@ -4,13 +4,14 @@
 // GET  /api/computer/health     - 驱动健康检查（权限/平台能力诊断）
 // GET  /api/computer/screenshot - 面板实时画面（PNG 字节）
 // POST /api/computer/install    - 安装 cua-driver（用户显式触发）
-// POST /api/computer/control    - pause / resume / reconnect
+// POST /api/computer/control    - 暂停 / 恢复 / 重连
 
 import { readFileSync, unlinkSync } from 'node:fs';
-import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
+
 import type { ConfigService, ServiceRegistry } from '../../../core/types';
 import { ServiceNames } from '../../../core/types';
 import type { ComputerCapture, ComputerService, ComputerWindowInfo } from '../../contracts';
+import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
 
 /** 默认截图长边上限（与 computer 工具默认值一致） */
 const DEFAULT_MAX_IMAGE_DIMENSION = 1280;
@@ -21,10 +22,12 @@ function resolveComputer(services: ServiceRegistry): ComputerService | null {
 
 /** Android 等平台无法运行桌面驱动：直接拒绝，避免无谓拉起进程 */
 function unsupportedPlatform(service: ComputerService): HttpResponse | null {
-  return service.getStatus().supported ? null : {
-    status: 409,
-    body: { error: 'COMPUTER_UNSUPPORTED_PLATFORM' },
-  };
+  return service.getStatus().supported
+    ? null
+    : {
+        status: 409,
+        body: { error: 'COMPUTER_UNSUPPORTED_PLATFORM' },
+      };
 }
 
 function computerMaxImageDimension(config: ConfigService): number {
@@ -53,11 +56,7 @@ function extractWindows(structured: unknown, text: string): ComputerWindowInfo[]
   if (!data || typeof data !== 'object') return [];
 
   const record = data as Record<string, unknown>;
-  const rawList = Array.isArray(record.windows)
-    ? record.windows
-    : Array.isArray(data)
-      ? data
-      : [];
+  const rawList = Array.isArray(record.windows) ? record.windows : Array.isArray(data) ? data : [];
   const windows: ComputerWindowInfo[] = [];
   for (const item of rawList) {
     if (!item || typeof item !== 'object') continue;
@@ -87,7 +86,9 @@ function extractWindows(structured: unknown, text: string): ComputerWindowInfo[]
       ...(typeof w.title === 'string' ? { title: w.title } : {}),
       ...(bounds ? { bounds } : {}),
       ...(typeof w.is_on_screen === 'boolean' ? { is_on_screen: w.is_on_screen } : {}),
-      ...(typeof w.z_index === 'number' || w.z_index === null ? { z_index: w.z_index as number | null } : {}),
+      ...(typeof w.z_index === 'number' || w.z_index === null
+        ? { z_index: w.z_index as number | null }
+        : {}),
     });
   }
   return windows;
@@ -100,9 +101,7 @@ function parseNumber(value: string | undefined): number | undefined {
 }
 
 /** GET /api/computer/status?sessionId= */
-export function createComputerStatusHandler(
-  services: ServiceRegistry,
-): RouteHandler {
+export function createComputerStatusHandler(services: ServiceRegistry): RouteHandler {
   return async (req: HttpRequest): Promise<HttpResponse> => {
     const service = resolveComputer(services);
     if (!service) {
@@ -229,7 +228,10 @@ export function createComputerScreenshotHandler(
         const pid = parseNumber(req.query.pid);
         const windowId = parseNumber(req.query.windowId);
         if (pid === undefined || windowId === undefined) {
-          return { status: 400, body: { error: 'pid and windowId are required for target=window' } };
+          return {
+            status: 400,
+            body: { error: 'pid and windowId are required for target=window' },
+          };
         }
         capture = await service.captureWindow(pid, windowId, { maxImageDimension: maxDimension });
         previewSource = 'window';
@@ -267,12 +269,8 @@ export function createComputerScreenshotHandler(
         ...(previewWindowId !== undefined
           ? { 'X-Computer-Target-Window-Id': String(previewWindowId) }
           : {}),
-        ...(previewTitle
-          ? { 'X-Computer-Target-Title': encodeURIComponent(previewTitle) }
-          : {}),
-        ...(previewClass
-          ? { 'X-Computer-Target-Class': encodeURIComponent(previewClass) }
-          : {}),
+        ...(previewTitle ? { 'X-Computer-Target-Title': encodeURIComponent(previewTitle) } : {}),
+        ...(previewClass ? { 'X-Computer-Target-Class': encodeURIComponent(previewClass) } : {}),
       };
       return {
         status: 200,
@@ -323,7 +321,10 @@ export function createComputerControlHandler(services: ServiceRegistry): RouteHa
       } else if (action === 'reconnect') {
         await service.reconnect();
       } else {
-        return { status: 400, body: { error: 'action must be enable, disable, pause, resume or reconnect' } };
+        return {
+          status: 400,
+          body: { error: 'action must be enable, disable, pause, resume or reconnect' },
+        };
       }
       return { status: 200, body: service.getStatus() };
     } catch (err) {

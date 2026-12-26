@@ -1,24 +1,25 @@
-// tools/web/web.test.ts
+// src/modules/tools/web/web.test.ts
 // web 工具基础单测：HTML 提取、正文可读性、挑战页识别、SSRF 防护、抓取加固。
 
-import { describe, it, expect, afterEach } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
 import iconv from 'iconv-lite';
+
 import {
-  extractVisibleTextFromHtml,
+  assertSafeTarget,
+  FetchError,
+  isPrivateIpAddress,
+  type LookupFn,
+  normalizeFetchUrl,
+  runFetch,
+} from './fetcher';
+import {
   decodeHtmlEntities,
   extractLinks,
   extractTitle,
+  extractVisibleTextFromHtml,
   stripElement,
 } from './html-extract';
 import { extractReadableText, looksLikeChallengePage, selectExcerpt } from './readable';
-import {
-  isPrivateIpAddress,
-  assertSafeTarget,
-  normalizeFetchUrl,
-  runFetch,
-  FetchError,
-  type LookupFn,
-} from './fetcher';
 
 const originalFetch = globalThis.fetch;
 const okLookup: LookupFn = async () => [{ address: '93.184.216.34', family: 4 }];
@@ -67,7 +68,7 @@ describe('html-extract', () => {
 });
 
 // ============================================================================
-// readable
+// 可读
 // ============================================================================
 
 describe('readable', () => {
@@ -86,9 +87,13 @@ describe('readable', () => {
   });
 
   it('验证码/反爬页识别', () => {
-    expect(looksLikeChallengePage('<html><title>请输入验证码</title><div id="b_captcha"></div></html>')).toBe(true);
+    expect(
+      looksLikeChallengePage('<html><title>请输入验证码</title><div id="b_captcha"></div></html>'),
+    ).toBe(true);
     expect(looksLikeChallengePage('<html><body>百度安全验证</body></html>')).toBe(true);
-    expect(looksLikeChallengePage('<html><title>正常文章</title><body>正文</body></html>', 200)).toBe(false);
+    expect(
+      looksLikeChallengePage('<html><title>正常文章</title><body>正文</body></html>', 200),
+    ).toBe(false);
   });
 
   it('摘录优先选择包含查询词的句子', () => {
@@ -104,9 +109,18 @@ describe('readable', () => {
 describe('SSRF 防护', () => {
   it('IPv4 私有/保留段全部拒绝，公网放行', () => {
     for (const ip of [
-      '10.0.0.1', '10.255.255.255', '172.16.0.1', '172.31.255.255', '192.168.1.1',
-      '127.0.0.1', '0.0.0.0', '169.254.169.254', '100.64.0.1', '198.18.0.1',
-      '224.0.0.1', '255.255.255.255',
+      '10.0.0.1',
+      '10.255.255.255',
+      '172.16.0.1',
+      '172.31.255.255',
+      '192.168.1.1',
+      '127.0.0.1',
+      '0.0.0.0',
+      '169.254.169.254',
+      '100.64.0.1',
+      '198.18.0.1',
+      '224.0.0.1',
+      '255.255.255.255',
     ]) {
       expect(isPrivateIpAddress(ip)).toBe(true);
     }
@@ -133,21 +147,29 @@ describe('SSRF 防护', () => {
 
   it('assertSafeTarget：IP 字面量、黑名单域名、DNS 私网、DNS 失败', async () => {
     await expect(assertSafeTarget(new URL('http://127.0.0.1:8080/'))).rejects.toThrow();
-    await expect(assertSafeTarget(new URL('http://169.254.169.254/latest/meta-data'))).rejects.toThrow();
+    await expect(
+      assertSafeTarget(new URL('http://169.254.169.254/latest/meta-data')),
+    ).rejects.toThrow();
     await expect(assertSafeTarget(new URL('http://[::1]/'))).rejects.toThrow();
     await expect(assertSafeTarget(new URL('http://localhost:7766/'), okLookup)).rejects.toThrow();
-    await expect(assertSafeTarget(new URL('https://example.com/'), okLookup)).resolves.toBeUndefined();
+    await expect(
+      assertSafeTarget(new URL('https://example.com/'), okLookup),
+    ).resolves.toBeUndefined();
 
     const privateLookup: LookupFn = async () => [
       { address: '93.184.216.34', family: 4 },
       { address: '10.0.0.5', family: 4 },
     ];
-    await expect(assertSafeTarget(new URL('https://example.com/'), privateLookup)).rejects.toThrow(/private network/);
+    await expect(assertSafeTarget(new URL('https://example.com/'), privateLookup)).rejects.toThrow(
+      /private network/,
+    );
 
     const failLookup: LookupFn = async () => {
       throw new Error('ENOTFOUND');
     };
-    await expect(assertSafeTarget(new URL('https://nx.example.com/'), failLookup)).rejects.toThrow();
+    await expect(
+      assertSafeTarget(new URL('https://nx.example.com/'), failLookup),
+    ).rejects.toThrow();
   });
 });
 

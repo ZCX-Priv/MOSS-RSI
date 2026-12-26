@@ -2,19 +2,30 @@
 // 浏览器模块的目录布局、扩展播种、Chrome 可执行文件探测、Chrome for Testing 下载与截图文件管理。
 
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { basename, join } from 'node:path';
+
 import {
   Browser as PuppeteerBrowser,
   BrowserTag,
   detectBrowserPlatform,
   install as installBrowser,
-  resolveBuildId,
   type InstalledBrowser,
+  resolveBuildId,
 } from '@puppeteer/browsers';
+
 import type { Environment } from '../../core/types';
-import type { BrowserCftStatus, BrowserExtensionStatus } from './types';
 import { ensureExtensionKey, injectExtensionKey } from './extension-key';
+import type { BrowserCftStatus, BrowserExtensionStatus } from './types';
 
 /** 截图保留策略 */
 const SCREENSHOT_RETAIN_DAYS = 7;
@@ -31,7 +42,7 @@ export interface BrowserDirs {
   cft: string;
 }
 
-export interface CftMarker {
+interface CftMarker {
   buildId: string;
   executable: string;
   installedAt: number;
@@ -82,7 +93,7 @@ export function ensureBrowserDirs(dirs: BrowserDirs): void {
 }
 
 /** 包内扩展源目录：开发态在仓库根，安装态在 dist/ */
-export function resolveExtensionSource(env: Environment): string | null {
+function resolveExtensionSource(env: Environment): string | null {
   const candidates = [
     join(env.packageRoot, 'browser-extension'),
     join(env.packageRoot, 'dist', 'browser-extension'),
@@ -156,11 +167,19 @@ export function seedExtension(env: Environment, dirs: BrowserDirs): BrowserExten
   } catch {
     targetHash = null;
   }
-  if (!existsSync(join(dirs.extension, 'manifest.json')) || !sourceHash || sourceHash !== targetHash) {
+  if (
+    !existsSync(join(dirs.extension, 'manifest.json')) ||
+    !sourceHash ||
+    sourceHash !== targetHash
+  ) {
     rmSync(dirs.extension, { recursive: true, force: true });
     mkdirSync(dirs.extension, { recursive: true });
     copyDirectory(source, dirs.extension);
-    writeFileSync(seededHashFile, JSON.stringify({ hash: sourceHash, version: sourceVersion }, null, 2), 'utf8');
+    writeFileSync(
+      seededHashFile,
+      JSON.stringify({ hash: sourceHash, version: sourceVersion }, null, 2),
+      'utf8',
+    );
   }
   // 注入本机公钥：解压加载与 CRX 策略安装共用同一个扩展 ID（幂等）
   try {
@@ -358,7 +377,9 @@ function windowsBrowserFamilies(): BrowserFamily[] {
       imageName: 'brave.exe',
       extensionsUrl: 'brave://extensions',
       candidates: [
-        ...(local ? [join(local, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe')] : []),
+        ...(local
+          ? [join(local, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe')]
+          : []),
         ...(pf ? [join(pf, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe')] : []),
         ...(pf86 ? [join(pf86, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe')] : []),
       ],
@@ -402,26 +423,6 @@ function windowsBrowserFamilies(): BrowserFamily[] {
   ];
 }
 
-const CHROMIUM_IMAGE_NAMES = new Set([
-  'chrome.exe',
-  'msedge.exe',
-  'brave.exe',
-  'chromium.exe',
-  'vivaldi.exe',
-  'opera.exe',
-  'opera_gx.exe',
-  '360chrome.exe',
-  '360se.exe',
-  'qqbrowser.exe',
-  'sogouexplorer.exe',
-  'yandex.exe',
-  'thorium.exe',
-]);
-
-const EXCLUDED_IMAGE_NAMES = new Set(['iexplore.exe', 'firefox.exe', 'msedgewebview2.exe']);
-
-
-
 /**
  * 探测本机所有 Chromium 系浏览器（当前仅 Windows；非 Windows 由 posix 策略目标处理）。
  * 只使用已知安装路径，不启动 PowerShell/注册表子进程，避免安全软件误报。
@@ -461,7 +462,6 @@ export function detectInstalledBrowsers(env: Environment, force = false): Instal
       ...(family.flatProfile ? { flatProfile: true } : {}),
     });
   }
-
 
   browserDetectionCache = { at: Date.now(), browsers: installed };
   return installed;
@@ -536,12 +536,11 @@ function readExtensionPresence(
     const record = value as Record<string, unknown>;
     if (typeof record.path !== 'string') continue;
     if (normalizeBrowserPath(record.path) !== wanted) continue;
-    const disableReasons = Array.isArray(record.disable_reasons)
-      ? record.disable_reasons
-      : [];
+    const disableReasons = Array.isArray(record.disable_reasons) ? record.disable_reasons : [];
     const worker = record.service_worker_registration_info;
     const workerVersion =
-      typeof worker === 'object' && worker !== null &&
+      typeof worker === 'object' &&
+      worker !== null &&
       typeof (worker as Record<string, unknown>).version === 'string'
         ? ((worker as Record<string, unknown>).version as string)
         : null;
@@ -705,7 +704,8 @@ export function pruneScreenshots(dirs: BrowserDirs): void {
       try {
         const st = statSync(full);
         if (st.isDirectory()) walk(full);
-        else if (st.isFile() && entry.endsWith('.png')) files.push({ path: full, mtimeMs: st.mtimeMs });
+        else if (st.isFile() && entry.endsWith('.png'))
+          files.push({ path: full, mtimeMs: st.mtimeMs });
       } catch {
         // ignore
       }

@@ -14,7 +14,7 @@ async function main(): Promise<void> {
   // start --foreground 的 runCommand 返回永不 resolve 的 Promise，不会走到这里
 }
 
-main().catch(err => {
+main().catch((err) => {
   console.error('Fatal error:', err instanceof Error ? err.message : err);
   process.exit(1);
 });

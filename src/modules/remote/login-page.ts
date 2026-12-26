@@ -8,14 +8,14 @@
 //
 // 设计要点：
 // - 无卡片极简版式：品牌图标 → 标题 → 副标题（居中）→ 左对齐标签「访问密码」→ 输入区 → 主按钮；
-// - 明暗跟随 webui 设置：内联脚本复刻 webui/index.html 的主题判定（读 localStorage 快照
+// - 明暗跟随 WebUI 设置：内联脚本复刻 UI/WebUI/index.html 的主题判定（读 localStorage 快照
 //   moss-theme-fast，system/无值时跟随系统；异常默认暗色），首帧前设置 <html data-theme>；
 // - 移动端优先：100dvh、安全区、窄屏两行四格、触控尺寸达标、16px 字号防 iOS 缩放；
 // - 品牌图标复用项目既有 MOSS.png，经请求门卫白名单放行（/MOSS.png，见 guard.ts）；
 // - 密码输入为「单字段 + 8 格可视化」：真实 <input name="token"> 叠加在格子上，
 //   承担聚焦/键盘/粘贴/校验/提交；无 JS 时经 <noscript> 回退为普通输入框。
 
-export interface LoginPageOptions {
+interface LoginPageOptions {
   /** false=首次打开 | true=密码错误 | 'locked'=锁定中（带剩余秒数） */
   error: false | true | 'locked';
   /** 作用域提示：局域网 / 公网 */
@@ -29,8 +29,8 @@ const FONT_STACK =
   "system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif";
 
 /**
- * 主题判定脚本：逐行复刻 webui/index.html 的启动主题逻辑，
- * 从而"跟随 webui 设置"（同设备上 webui 上一次选择的主题；无记录/异常回退系统）。
+ * 主题判定脚本：逐行复刻 UI/WebUI/index.html 的启动主题逻辑，
+ * 从而"跟随 WebUI 设置"（同设备上 webui 上一次选择的主题；无记录/异常回退系统）。
  * 须在 body 渲染前同步执行，保证首帧底色正确（无白→黑闪烁）。
  */
 const THEME_SCRIPT =

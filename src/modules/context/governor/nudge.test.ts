@@ -1,9 +1,10 @@
 // src/modules/context/governor/nudge.test.ts
 // 三档 nudge 决策：软增长门控 / 强制 / 应急；同档位防重复。
 
-import { describe, it, expect } from 'bun:test';
-import { decideNudge, usageBand } from './nudge';
+import { describe, expect, it } from 'bun:test';
+
 import { DEFAULT_COMPACTION_CONFIG } from '../types';
+import { decideNudge, usageBand } from './nudge';
 
 const config = {
   ...DEFAULT_COMPACTION_CONFIG,
@@ -33,7 +34,13 @@ describe('decideNudge', () => {
       usableInput: 600000,
       foldableTokens: 50000,
       config,
-      state: { lastAt: Date.now(), lastGrowthRef: 'm00010', lastBand: first.band, lastTokens: 300000, lastKind: 'soft' },
+      state: {
+        lastAt: Date.now(),
+        lastGrowthRef: 'm00010',
+        lastBand: first.band,
+        lastTokens: 300000,
+        lastKind: 'soft',
+      },
     });
     expect(second.kind).toBe('none');
   });
@@ -49,7 +56,13 @@ describe('decideNudge', () => {
       usableInput: 600000,
       foldableTokens: 0,
       config,
-      state: { lastAt: Date.now(), lastGrowthRef: 'm00010', lastBand: 9, lastTokens: 580000, lastKind: 'emergency' },
+      state: {
+        lastAt: Date.now(),
+        lastGrowthRef: 'm00010',
+        lastBand: 9,
+        lastTokens: 580000,
+        lastKind: 'emergency',
+      },
     });
     expect(d.kind).toBe('emergency');
   });

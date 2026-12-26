@@ -9,12 +9,18 @@
 //   function_call_output  → {call_id, output}
 // turn_context / event_msg 不参与对话重建（event_msg 是 UI 事件副本，与 response_item 重复）。
 
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+
 import type { AgentMessage } from '../../contracts';
-import type { ExternalSessionMeta, ExternalSourceId, ExternalTranscript, SessionAdapter } from './types';
 import { asArray, asObject, asString, makeTitle, parseJsonLines } from './json';
+import type {
+  ExternalSessionMeta,
+  ExternalSourceId,
+  ExternalTranscript,
+  SessionAdapter,
+} from './types';
 
 /** Codex 注入的上下文块（开发指令/环境上下文）不属于用户对话，导入时剔除 */
 const INJECTED_PREFIXES = ['<user_instructions>', '<environment_context>', '# AGENTS.md'];
@@ -101,7 +107,10 @@ export class CodexAdapter implements SessionAdapter {
         if (entry.isDir) {
           walk(join(absDir, entry.name), rel, depth + 1);
         } else if (entry.name.startsWith('rollout-') && entry.name.endsWith('.jsonl')) {
-          out.push({ sourceId: rel.slice(0, -'.jsonl'.length), filePath: join(absDir, entry.name) });
+          out.push({
+            sourceId: rel.slice(0, -'.jsonl'.length),
+            filePath: join(absDir, entry.name),
+          });
         }
       }
     };
@@ -111,7 +120,8 @@ export class CodexAdapter implements SessionAdapter {
 
   /** sourceId → 绝对路径（拒绝路径穿越） */
   private resolveSourceId(sourceId: string): string | null {
-    if (sourceId.includes('..') || sourceId.startsWith('/') || sourceId.startsWith('\\')) return null;
+    if (sourceId.includes('..') || sourceId.startsWith('/') || sourceId.startsWith('\\'))
+      return null;
     const filePath = join(this.sessionsDir, `${sourceId}.jsonl`);
     if (!existsSync(filePath)) return null;
     try {
@@ -170,7 +180,7 @@ export class CodexAdapter implements SessionAdapter {
           const texts = asArray(payload.content)
             .map((entry) => {
               const block = asObject(entry);
-              return block ? asString(block.text) ?? '' : '';
+              return block ? (asString(block.text) ?? '') : '';
             })
             .filter((t) => t.length > 0);
           const text = texts.join('\n\n');
@@ -202,7 +212,7 @@ export class CodexAdapter implements SessionAdapter {
           const parts = asArray(payload.summary)
             .map((entry) => {
               const block = asObject(entry);
-              return block ? asString(block.text) ?? '' : '';
+              return block ? (asString(block.text) ?? '') : '';
             })
             .filter((t) => t.length > 0);
           if (parts.length > 0) pendingThinking.push(parts.join('\n'));
@@ -218,13 +228,15 @@ export class CodexAdapter implements SessionAdapter {
             return;
           }
           const argsText =
-            typeof args === 'string' ? args : (() => {
-              try {
-                return JSON.stringify(args ?? {});
-              } catch {
-                return '{}';
-              }
-            })();
+            typeof args === 'string'
+              ? args
+              : (() => {
+                  try {
+                    return JSON.stringify(args ?? {});
+                  } catch {
+                    return '{}';
+                  }
+                })();
           if (buildMessages) {
             messages.push({
               role: 'assistant',

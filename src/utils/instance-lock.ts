@@ -19,6 +19,7 @@ import {
   writeSync,
 } from 'node:fs';
 import { dirname } from 'node:path';
+
 import { inspectPid, type PidInfo, type PidInspection } from './pid';
 
 /** 锁文件内容（向前兼容：version 不为 1 时按未知格式处理） */
@@ -44,7 +45,7 @@ export interface InstanceLockHandle {
   release(): void;
 }
 
-export interface AcquireInstanceLockOptions {
+interface AcquireInstanceLockOptions {
   lockPath: string;
   /** 等待旧实例退出的最长时间（dev --watch 重启需要给旧进程收尾窗口） */
   waitMs?: number;
@@ -59,7 +60,7 @@ export interface AcquireInstanceLockOptions {
 const RETRY_INTERVAL_MS = 100;
 
 function sleep(ms: number): Promise<void> {
-  return new Promise(resolve => setTimeout(resolve, ms));
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /**
@@ -81,11 +82,17 @@ function readLockInfo(lockPath: string): InstanceLockInfo | null {
   try {
     const raw = readFileSync(lockPath, 'utf8');
     const parsed = JSON.parse(raw) as Partial<InstanceLockInfo>;
-    if (parsed && typeof parsed.pid === 'number' && Number.isInteger(parsed.pid) && parsed.pid > 0) {
+    if (
+      parsed &&
+      typeof parsed.pid === 'number' &&
+      Number.isInteger(parsed.pid) &&
+      parsed.pid > 0
+    ) {
       return {
         version: 1,
         pid: parsed.pid,
-        startedAt: typeof parsed.startedAt === 'string' ? parsed.startedAt : new Date(0).toISOString(),
+        startedAt:
+          typeof parsed.startedAt === 'string' ? parsed.startedAt : new Date(0).toISOString(),
         ...(typeof parsed.imageName === 'string' ? { imageName: parsed.imageName } : {}),
         ...(typeof parsed.execPath === 'string' ? { execPath: parsed.execPath } : {}),
         ...(typeof parsed.port === 'number' ? { port: parsed.port } : {}),
@@ -147,7 +154,9 @@ function quarantineLock(lockPath: string): void {
  * 获取数据目录单实例锁。
  * @throws InstanceLockError 已有活着的 MOSS 实例占用该 dataDir
  */
-export async function acquireInstanceLock(opts: AcquireInstanceLockOptions): Promise<InstanceLockHandle> {
+export async function acquireInstanceLock(
+  opts: AcquireInstanceLockOptions,
+): Promise<InstanceLockHandle> {
   const { lockPath, waitMs = 0, probeTimeoutMs = 800 } = opts;
   const inspect = opts.inspect ?? inspectPid;
   const probeHealth = opts.probeHealth ?? probeMossHealth;

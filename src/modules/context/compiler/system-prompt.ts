@@ -9,12 +9,13 @@
 // 迁移自 agent/context.ts（loadBasePrompt/buildSystemPrompt），并输出分段结构
 //（供 WebUI「系统」标签页折叠栏展示）。
 
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+
 import type { Environment } from '../../../core/types';
-import type { SystemSection } from '../types';
 import { seedBuiltinAgentPrompts } from '../../tools/shared/agent-seed';
 import { estimateTextTokens } from '../budgeter/estimator';
+import type { SystemSection } from '../types';
 
 /** always 用户规则段（rules 引擎注入；规则集变更 = 新缓存周期，与 skill 切换同级） */
 export interface RulesSectionInput {
@@ -73,7 +74,7 @@ function readContextDoctrine(env: Environment): { text: string; fingerprint: str
     typeof env.packageRoot === 'string' && env.packageRoot !== ''
       ? join(env.packageRoot, 'agent', 'prompt', 'context', 'doctrine.md')
       : '',
-  ].filter(p => p !== '');
+  ].filter((p) => p !== '');
   for (const file of candidates) {
     try {
       if (!existsSync(file)) continue;
@@ -125,7 +126,10 @@ function promptDirMtime(userDir: string): number {
  * 顺序：system/soul → identity → 其他 *.md（字母序）→ 用户规则。
  * @param rulesSection rules 引擎注入的 always 规则段（可选）
  */
-export function loadSystemPromptSegments(env: Environment, rulesSection?: RulesSectionInput | null): SystemSection[] {
+export function loadSystemPromptSegments(
+  env: Environment,
+  rulesSection?: RulesSectionInput | null,
+): SystemSection[] {
   seedBuiltinAgentPrompts(env);
   const userDir = join(env.dataDir, 'agent', 'prompt', 'main');
   const cacheKey = userDir;
@@ -164,9 +168,9 @@ export function loadSystemPromptSegments(env: Environment, rulesSection?: RulesS
   let others: string[] = [];
   try {
     others = readdirSync(userDir)
-      .filter(e => e.endsWith('.md'))
-      .map(e => e.replace(/\.md$/i, ''))
-      .filter(baseName => !CANDIDATE_NAMES.has(baseName))
+      .filter((e) => e.endsWith('.md'))
+      .map((e) => e.replace(/\.md$/i, ''))
+      .filter((baseName) => !CANDIDATE_NAMES.has(baseName))
       .sort((a, b) => a.localeCompare(b));
   } catch {
     others = [];
@@ -211,7 +215,7 @@ export function loadSystemPromptSegments(env: Environment, rulesSection?: RulesS
     rulesFingerprint,
     doctrineFingerprint: doctrine.fingerprint,
     segments,
-    joined: segments.map(s => s.content).join('\n\n---\n\n'),
+    joined: segments.map((s) => s.content).join('\n\n---\n\n'),
   };
   return segments;
 }
@@ -232,13 +236,13 @@ export function buildStaticSystemPrompt(
   const mtime = promptDirMtime(userDir);
   const rulesFingerprint = rulesSection?.fingerprint ?? '';
   const doctrine = readContextDoctrine(env);
-  if (
-    !(promptCache &&
-      promptCache.key === userDir &&
-      promptCache.mtimeMs === mtime &&
-      promptCache.rulesFingerprint === rulesFingerprint &&
-      promptCache.doctrineFingerprint === doctrine.fingerprint)
-  ) {
+  if (!(
+    promptCache &&
+    promptCache.key === userDir &&
+    promptCache.mtimeMs === mtime &&
+    promptCache.rulesFingerprint === rulesFingerprint &&
+    promptCache.doctrineFingerprint === doctrine.fingerprint
+  )) {
     loadSystemPromptSegments(env, rulesSection);
   }
   const parts = [promptCache?.joined ?? ''];
@@ -277,7 +281,7 @@ export function getSystemSections(
       });
     }
   }
-  return segments.map(s => ({ ...s, tokens: estimateTextTokens(s.content) }));
+  return segments.map((s) => ({ ...s, tokens: estimateTextTokens(s.content) }));
 }
 
 /** 使提示词缓存失效（测试/提示词文件被路由写回时调用） */

@@ -1,10 +1,12 @@
 // src/modules/im/provisioning.test.ts
 // 扫码接入状态机单测：注入假 fetch 与假 QQ 连接器，不依赖真实网络与手机。
 
-import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+import { afterEach, describe, expect, test } from 'bun:test';
+
 import type { Logger } from '../../core/types';
 import type { ImController } from './controller';
 import { ImProvisioningManager } from './provisioning';
@@ -83,11 +85,11 @@ function fakeController(): FakeController {
   const qqArgs: QqCreateArgs[] = [];
   const emptyStatus: ImStatusSnapshot = { bots: [], totals: { configured: 0, connected: 0 } };
   const controller: Pick<ImController, 'createWechatBot' | 'createQqBot' | 'status'> = {
-    createWechatBot: async input => {
+    createWechatBot: async (input) => {
       wechatArgs.push(input);
       return botSnapshot('wechat-ilink', 'wx_test');
     },
-    createQqBot: async input => {
+    createQqBot: async (input) => {
       qqArgs.push(input);
       return botSnapshot('qq-official', 'qq_test');
     },
@@ -130,7 +132,13 @@ describe('微信扫码状态机', () => {
       { qrcode: 'qr-token', qrcode_img_content: 'https://liteapp.weixin.qq.com/qr?x=1' },
       { status: 'wait' },
       { status: 'need_verifycode' },
-      { status: 'confirmed', bot_token: 'token-1', ilink_bot_id: 'bot-1', ilink_user_id: 'user-1', baseurl: 'https://ilinkai.weixin.qq.com/' },
+      {
+        status: 'confirmed',
+        bot_token: 'token-1',
+        ilink_bot_id: 'bot-1',
+        ilink_user_id: 'user-1',
+        baseurl: 'https://ilinkai.weixin.qq.com/',
+      },
     ];
     const fetchJson = async (): Promise<unknown> => {
       const next = responses.shift();
@@ -150,12 +158,14 @@ describe('微信扫码状态机', () => {
       return snapshot?.status === 'connected' ? snapshot : undefined;
     });
     expect(connected.bot?.botId).toBe('wx_test');
-    expect(fake.wechatArgs).toEqual([{
-      botToken: 'token-1',
-      botId: 'bot-1',
-      ownerUserId: 'user-1',
-      baseUrl: 'https://ilinkai.weixin.qq.com/',
-    }]);
+    expect(fake.wechatArgs).toEqual([
+      {
+        botToken: 'token-1',
+        botId: 'bot-1',
+        ownerUserId: 'user-1',
+        baseUrl: 'https://ilinkai.weixin.qq.com/',
+      },
+    ]);
     await manager.close();
   });
 
@@ -211,7 +221,11 @@ describe('QQ 扫码回调', () => {
       logger: fakeLogger(),
       startQrConnect: (nextCallbacks) => {
         captured.callbacks = nextCallbacks;
-        setTimeout(() => nextCallbacks.onQrDisplayed?.('https://q.qq.com/qqbot/openclaw/connect.html?task_id=1'), 0);
+        setTimeout(
+          () =>
+            nextCallbacks.onQrDisplayed?.('https://q.qq.com/qqbot/openclaw/connect.html?task_id=1'),
+          0,
+        );
         return () => {
           disposed = true;
         };
@@ -228,13 +242,17 @@ describe('QQ 扫码回调', () => {
     expect(refreshed?.status).toBe('pending');
     expect(refreshed?.qrRevision).toBe(2);
 
-    captured.callbacks?.onSuccess([{ appId: '1024', appSecret: 'secret-1', userOpenid: 'openid-1' }]);
+    captured.callbacks?.onSuccess([
+      { appId: '1024', appSecret: 'secret-1', userOpenid: 'openid-1' },
+    ]);
     const connected = await waitFor(() => {
       const snapshot = qqManager.get(started.loginId);
       return snapshot?.status === 'connected' ? snapshot : undefined;
     });
     expect(connected.bot?.botId).toBe('qq_test');
-    expect(fake.qqArgs).toEqual([{ appId: '1024', appSecret: 'secret-1', ownerUserOpenid: 'openid-1' }]);
+    expect(fake.qqArgs).toEqual([
+      { appId: '1024', appSecret: 'secret-1', ownerUserOpenid: 'openid-1' },
+    ]);
     expect(disposed).toBe(true);
     await qqManager.close();
   });
@@ -245,7 +263,7 @@ describe('QQ 扫码回调', () => {
       controller: fake.controller,
       store: new ImBotStore(tempDir(), fakeLogger()),
       logger: fakeLogger(),
-      startQrConnect: nextCallbacks => {
+      startQrConnect: (nextCallbacks) => {
         setTimeout(() => nextCallbacks.onFailure(new Error('用户拒绝授权')), 0);
         return () => undefined;
       },
@@ -260,8 +278,12 @@ describe('QQ 扫码回调', () => {
       controller: fake.controller,
       store: new ImBotStore(tempDir(), fakeLogger()),
       logger: fakeLogger(),
-      startQrConnect: nextCallbacks => {
-        setTimeout(() => nextCallbacks.onQrDisplayed?.('https://q.qq.com/qqbot/openclaw/connect.html?task_id=x'), 0);
+      startQrConnect: (nextCallbacks) => {
+        setTimeout(
+          () =>
+            nextCallbacks.onQrDisplayed?.('https://q.qq.com/qqbot/openclaw/connect.html?task_id=x'),
+          0,
+        );
         return () => undefined;
       },
     });

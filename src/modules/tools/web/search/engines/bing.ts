@@ -1,16 +1,17 @@
-// tools/web/search/engines/bing.ts
+// src/modules/tools/web/search/engines/bing.ts
 // Bing（cn.bing.com）抓取与解析：
 // - 完整浏览器头 + _EDGE_V/_EDGE_S Cookie（http-client 注入）
 // - /ck/a?u=a1... 是 base64url 跳转链，必须本地解码，否则结果全是 bing 内链
 // - 翻页越界时 Bing 会静默返回第一页，用 sb_count 与「本页是否全重复」双重判定 exhausted
 
 import * as cheerio from 'cheerio';
+
 import { engineRequest, markChallenge } from '../http-client';
 import type { EnginePage, Freshness, RawResult } from '../types';
 import { EngineRequestError } from '../types';
 import { clip, epochDayNumber, extractDate, normalizeSpace } from './common';
 
-export const BING_PAGE_SIZE = 10;
+const BING_PAGE_SIZE = 10;
 const BING_HOME = 'https://cn.bing.com/';
 
 const BOT_KEYWORDS = [
@@ -44,7 +45,11 @@ function bingTimeFilter(freshness: Freshness): string | null {
 }
 
 /** 构造 Bing 搜索 URL（导出供单测） */
-export function buildBingUrl(query: string, page: number, freshness: Freshness = 'noLimit'): string {
+export function buildBingUrl(
+  query: string,
+  page: number,
+  freshness: Freshness = 'noLimit',
+): string {
   const url = new URL('https://cn.bing.com/search');
   url.searchParams.set('q', query);
   url.searchParams.set('first', String(1 + page * BING_PAGE_SIZE));
@@ -67,7 +72,11 @@ export function decodeBingUrl(rawUrl: string): string {
   let resolved = trimmed;
   if (resolved.startsWith('//')) resolved = `https:${resolved}`;
   if (resolved.startsWith('/')) {
-    if (resolved.startsWith('/search') || resolved.startsWith('/ck/a') || resolved.startsWith('/newtabredir')) {
+    if (
+      resolved.startsWith('/search') ||
+      resolved.startsWith('/ck/a') ||
+      resolved.startsWith('/newtabredir')
+    ) {
       return '';
     }
     resolved = `https://cn.bing.com${resolved}`;
@@ -90,7 +99,10 @@ export function decodeBingUrl(rawUrl: string): string {
       }
       return '';
     }
-    if (host.endsWith('bing.com') && (path.startsWith('/search') || path.startsWith('/newtabredir'))) {
+    if (
+      host.endsWith('bing.com') &&
+      (path.startsWith('/search') || path.startsWith('/newtabredir'))
+    ) {
       return '';
     }
     for (const param of ['utm_source', 'utm_medium', 'utm_campaign', 'ref', 'source']) {
@@ -103,7 +115,7 @@ export function decodeBingUrl(rawUrl: string): string {
 }
 
 /** 结果总数（`span.sb_count`），拿不到返回 null */
-export function parseBingResultCount(html: string): number | null {
+function parseBingResultCount(html: string): number | null {
   const $ = cheerio.load(html);
   const text = normalizeSpace($('#b_results .sb_count, span.sb_count').first().text());
   const matched = /(\d[\d,]*)/.exec(text);
@@ -120,22 +132,36 @@ function assertBingNotBlocked(html: string): void {
   const normalized = html.toLowerCase();
   const title = normalizeSpace($('title').first().text()).toLowerCase();
   const hit = BOT_KEYWORDS.filter((keyword) => normalized.includes(keyword));
-  const hasCaptchaUi = $([
-    'iframe[src*="captcha"]',
-    '[id*="captcha"]',
-    '[class*="captcha"]',
-    'form[action*="validate"]',
-    'input[name*="captcha"]',
-    '#b_captcha',
-    '.b_captcha',
-  ].join(',')).length > 0;
-  const titleSignal = ['captcha', 'verify you are human', 'access denied', 'too many requests', '验证码', '人机验证', '请验证']
-    .some((keyword) => title.includes(keyword));
+  const hasCaptchaUi =
+    $(
+      [
+        'iframe[src*="captcha"]',
+        '[id*="captcha"]',
+        '[class*="captcha"]',
+        'form[action*="validate"]',
+        'input[name*="captcha"]',
+        '#b_captcha',
+        '.b_captcha',
+      ].join(','),
+    ).length > 0;
+  const titleSignal = [
+    'captcha',
+    'verify you are human',
+    'access denied',
+    'too many requests',
+    '验证码',
+    '人机验证',
+    '请验证',
+  ].some((keyword) => title.includes(keyword));
 
   if (hasCaptchaUi || titleSignal || hit.length >= 2) {
-    throw new EngineRequestError('bing', `Bing 返回验证/反爬页面（命中: ${hit.join(', ') || 'captcha'}）`, {
-      challenge: true,
-    });
+    throw new EngineRequestError(
+      'bing',
+      `Bing 返回验证/反爬页面（命中: ${hit.join(', ') || 'captcha'}）`,
+      {
+        challenge: true,
+      },
+    );
   }
 }
 
@@ -171,11 +197,12 @@ export function parseBingResults(html: string): RawResult[] {
       // 按优先级逐个尝试：Bing 卡片的 b_tpcn/a.tilk 在 h2 之前，统一 find 会被站点图标链接抢占
       const h2 = element.find('h2').first();
       const h2Link = h2.find('a[href]').first();
-      const titleLink = h2Link.length > 0
-        ? h2Link
-        : element.find('.b_title a[href]').first().length > 0
-          ? element.find('.b_title a[href]').first()
-          : element.find('a.tilk[href]').first();
+      const titleLink =
+        h2Link.length > 0
+          ? h2Link
+          : element.find('.b_title a[href]').first().length > 0
+            ? element.find('.b_title a[href]').first()
+            : element.find('a.tilk[href]').first();
       const url = decodeBingUrl(
         titleLink.attr('href') || titleLink.attr('redirecturl') || titleLink.attr('data-h') || '',
       );
@@ -187,17 +214,18 @@ export function parseBingResults(html: string): RawResult[] {
         normalizeSpace(titleLink.text());
       if (!title) return;
 
-      const snippet = normalizeSpace(
-        element.find('.b_caption p').first().text() ||
-        element.find('.b_caption').first().text() ||
-        element.find('.b_snippet, .b_lineclamp2, .b_lineclamp3').first().text(),
-      ) || normalizeSpace(element.text()).replace(title, '').trim();
+      const snippet =
+        normalizeSpace(
+          element.find('.b_caption p').first().text() ||
+            element.find('.b_caption').first().text() ||
+            element.find('.b_snippet, .b_lineclamp2, .b_lineclamp3').first().text(),
+        ) || normalizeSpace(element.text()).replace(title, '').trim();
 
       const sourceText = normalizeSpace(
         element.find('.tptt').first().text() ||
-        element.find('a.tilk').first().attr('aria-label') ||
-        element.find('.b_attribution cite').first().text() ||
-        element.find('cite').first().text(),
+          element.find('a.tilk').first().attr('aria-label') ||
+          element.find('.b_attribution cite').first().text() ||
+          element.find('cite').first().text(),
       );
       let source = sourceText;
       if (!source) {
@@ -228,10 +256,13 @@ export function parseBingResults(html: string): RawResult[] {
     $('#b_results a[href], #b_topw a[href], .b_algo a[href], .b_ans a[href]').each((_, node) => {
       if (results.length >= 20) return false;
       const link = $(node);
-      const url = decodeBingUrl(link.attr('href') || link.attr('redirecturl') || link.attr('data-h') || '');
+      const url = decodeBingUrl(
+        link.attr('href') || link.attr('redirecturl') || link.attr('data-h') || '',
+      );
       if (!url || seen.has(url)) return;
       const container = link.closest('li, .b_algo, .b_ans');
-      const title = normalizeSpace(container.find('h2, h3, .b_title, .tptt').first().text()) ||
+      const title =
+        normalizeSpace(container.find('h2, h3, .b_title, .tptt').first().text()) ||
         normalizeSpace(link.text());
       if (!title) return;
       seen.add(url);
@@ -248,7 +279,7 @@ export function parseBingResults(html: string): RawResult[] {
   return results;
 }
 
-export interface BingSearchOptions {
+interface BingSearchOptions {
   freshness: Freshness;
   timeoutMs: number;
   signal?: AbortSignal;

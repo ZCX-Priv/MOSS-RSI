@@ -11,6 +11,11 @@
 // 注意：完全体不是安全沙箱，等同本机运行任意 TypeScript；沙箱模式的参数遮蔽（fetch/Bun/Function/globalThis）
 // 只提高门槛，真正的边界是外层 run_code 的用户确认与嵌套工具的逐次 safety 决策。
 
+import { createRequire } from 'node:module';
+import { isAbsolute, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+import { isPtcForbiddenTool } from '../forbidden';
 import {
   buildUiSpec,
   createDisabledUiNamespace,
@@ -18,21 +23,17 @@ import {
   type UiNamespace,
 } from '../ui/builder';
 import type { UIDiagnostic } from '../ui/spec';
-import { createRequire } from 'node:module';
-import { isAbsolute, join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import {
   byteLength,
-  encodeFrame,
-  MAX_FRAME_BYTES,
-  parseFrameLine,
   type ChildToHost,
   type CodeValue,
+  encodeFrame,
   type HostToChild,
+  MAX_FRAME_BYTES,
+  parseFrameLine,
   type RunLimits,
 } from './protocol';
 import { findJsonViolation, sanitizeForJson } from './sanitize';
-import { isPtcForbiddenTool } from '../forbidden';
 import { calibrateWrapperExtraLines, PROGRAM_SOURCE_URL, rewriteRuntimeStack } from './stack';
 import { formatSourceExcerpt, locateChunkFailure, scanStructure } from './syntax';
 import { ToolCallError } from './value';
@@ -146,7 +147,9 @@ function closestToolNames(input: string, allowed: Set<string>): string[] {
 }
 
 /** 构造 tools Proxy：属性访问时校验 allowlist，调用时发 call 帧并等待宿主结果。 */
-function createToolsProxy(allowlist: string[]): Record<string, (args?: unknown) => Promise<CodeValue>> {
+function createToolsProxy(
+  allowlist: string[],
+): Record<string, (args?: unknown) => Promise<CodeValue>> {
   const allowed = new Set(allowlist);
   return new Proxy(Object.create(null) as Record<string, (args?: unknown) => Promise<CodeValue>>, {
     get(_target, prop) {
@@ -189,7 +192,10 @@ function createToolsProxy(allowlist: string[]): Record<string, (args?: unknown) 
 }
 
 /** console → 日志帧；不直接写 stdout，避免污染控制通道。 */
-function createConsoleShim(): Record<'log' | 'info' | 'warn' | 'error' | 'debug', (...args: unknown[]) => void> {
+function createConsoleShim(): Record<
+  'log' | 'info' | 'warn' | 'error' | 'debug',
+  (...args: unknown[]) => void
+> {
   const emit = (args: unknown[]): void => {
     const text = args.map(formatLogArg).join(' ');
     void writeFrame({ v: 1, type: 'log', text });
@@ -259,7 +265,11 @@ function createRequireFromCwd(cwd: string): PtcRequire {
 function isModuleNotFoundError(err: unknown, id: string): boolean {
   if (!err || typeof err !== 'object') return false;
   const value = err as { code?: unknown; message?: unknown };
-  return value.code === 'MODULE_NOT_FOUND' && typeof value.message === 'string' && value.message.includes(id);
+  return (
+    value.code === 'MODULE_NOT_FOUND' &&
+    typeof value.message === 'string' &&
+    value.message.includes(id)
+  );
 }
 
 /** 完全体：动态导入相对路径以 cwd 为基准，包名走 Bun.resolveSync。 */
@@ -485,7 +495,8 @@ async function executeRun(frame: Extract<HostToChild, { type: 'run' }>): Promise
         sandboxNow,
       );
     } catch (err) {
-      const rawStack = err instanceof Error ? (err.stack ?? `${err.name}: ${err.message}`) : String(err);
+      const rawStack =
+        err instanceof Error ? (err.stack ?? `${err.name}: ${err.message}`) : String(err);
       const message = rewriteRuntimeStack(rawStack, js, frame.program, WRAPPER_EXTRA_LINES);
       await writeFrame({ v: 1, type: 'error', kind: 'exception', message });
       return;
@@ -577,7 +588,9 @@ function codeOverview(program: string): string {
   if (lines.length <= 60) {
     return lines.map((text, index) => `${String(index + 1).padStart(width)} | ${text}`).join('\n');
   }
-  const head = lines.slice(0, 30).map((text, index) => `${String(index + 1).padStart(width)} | ${text}`);
+  const head = lines
+    .slice(0, 30)
+    .map((text, index) => `${String(index + 1).padStart(width)} | ${text}`);
   const tail = lines
     .slice(-10)
     .map((text, index) => `${String(lines.length - 10 + index + 1).padStart(width)} | ${text}`);
@@ -591,7 +604,10 @@ function buildTranspileFailure(program: string, err: unknown): string {
     new Bun.Transpiler({ loader: 'ts' }).transformSync(wrapProgram(candidate));
   });
   if (located) {
-    const head = located.chunk.split(/\r\n|\r|\n/).slice(0, 8).join('\n');
+    const head = located.chunk
+      .split(/\r\n|\r|\n/)
+      .slice(0, 8)
+      .join('\n');
     return [
       `TypeScript 解析失败：第 ${located.line} 行起的语句无法解析`,
       formatSourceExcerpt(program, located.line, 1),
@@ -612,7 +628,9 @@ function buildCompileFailure(program: string, err: unknown): string {
   const detail = err instanceof Error ? err.message : String(err);
   const located = locateChunkFailure(program, (candidate) => {
     const js = new Bun.Transpiler({ loader: 'ts' }).transformSync(wrapProgram(candidate));
-    new Function(`"use strict";\n${js}\nreturn __moss_run_program_2026__;\n//# sourceURL=moss-compile.js`);
+    new Function(
+      `"use strict";\n${js}\nreturn __moss_run_program_2026__;\n//# sourceURL=moss-compile.js`,
+    );
   });
   if (located) {
     return [

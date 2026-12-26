@@ -1,6 +1,6 @@
 {
   "name": "@solo-thinker/moss",
-  "version": "1.2.0",
+  "version": "2.0.0",
   "description": "MOSS - 微内核 + 模块化架构的 AI Agent 应用",
   "type": "module",
   "bin": {
@@ -13,29 +13,29 @@
     "skills/",
     "mcps/",
     "agent/",
-    "browser-extension/"
+    "browser-extension/",
+    "electron-dist/",
+    "electron/assets/",
+    "scripts/install-ui.mjs"
   ],
   "scripts": {
     "dev": "node scripts/dev.mjs",
-    "dev:direct": "node scripts/dev.mjs",
-    "postinstall": "node scripts/install-webui.mjs",
+    "dev:gui": "node scripts/dev-gui.mjs --ui=gui",
+    "dev:serverui": "node scripts/dev-gui.mjs --ui=webui",
+    "dev:tui": "node UI/TUI/scripts/dev.mjs",
     "build": "node scripts/build.mjs",
-    "build:ui": "cd webui && npm run build",
-    "build:backend": "bun build src/main.ts --outdir dist --target bun --format esm --minify-syntax --minify-whitespace --minify-identifiers --splitting --external sherpa-onnx-node --external sharp --external @tencent-connect/qqbot-nodejs --external @tencent-connect/qqbot-connector",
-    "start": "bun dist/main.js start --foreground",
-    "start:daemon": "bun dist/main.js start",
-    "bench:startup": "node scripts/bench-startup.mjs",
-    "check:closure": "node scripts/check-startup-closure.mjs",
-    "stop": "bun src/main.ts stop",
-    "status": "bun src/main.ts status",
-    "restart": "bun src/main.ts restart",
-    "update": "bun src/main.ts update",
-    "version": "bun src/main.ts version",
-    "typecheck": "tsc --noEmit",
-    "test": "bun test --path-ignore-patterns \"研究/**\" --path-ignore-patterns \"webui/**\"",
-    "test:terminal": "bun test src/modules/tools/terminal",
-    "test:watch": "bun test --watch --path-ignore-patterns \"研究/**\" --path-ignore-patterns \"webui/**\"",
-    "prepublishOnly": "npm run build"
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "style:check": "node scripts/check-style.mjs",
+    "typecheck": "tsc --noEmit && npm --prefix UI/WebUI run typecheck && npm --prefix UI/TUI run typecheck && npm --prefix UI/ServerUI run typecheck && tsc -p electron/tsconfig.json --noEmit",
+    "test": "bun test --path-ignore-patterns \"研究/**\" --path-ignore-patterns \"UI/**\"",
+    "test:watch": "bun test --watch --path-ignore-patterns \"研究/**\" --path-ignore-patterns \"UI/**\"",
+    "verify": "npm run format:check && npm run lint && npm run style:check && npm run typecheck && node scripts/build.mjs --no-package && node dist/tui/index.mjs --selftest",
+    "docs:openapi": "node scripts/generate-openapi.mjs",
+    "postinstall": "node scripts/install-ui.mjs",
+    "prepublishOnly": "node scripts/build.mjs --no-package"
   },
   "dependencies": {
     "@e965/xlsx": "^0.20.3",
@@ -48,6 +48,7 @@
     "cfb": "^1.2.2",
     "cheerio": "^1.2.0",
     "cron-parser": "^5.10.3",
+    "electron": "^43.1.0",
     "iconv-lite": "^0.7.3",
     "jszip": "^3.10.2",
     "mammoth": "^1.13.0",
@@ -65,7 +66,13 @@
   "devDependencies": {
     "@types/unbzip2-stream": "^1.4.3",
     "bun-types": "^1.4.4",
-    "typescript": "~5.9.3"
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
+    "eslint-plugin-simple-import-sort": "^14.0.0",
+    "prettier": "^3.10.3",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.77.0"
   },
   "overrides": {
     "@hono/node-server": "^2.1.5",

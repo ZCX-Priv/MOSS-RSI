@@ -16,4 +16,6 @@
 | safety | 权限模式、风险分级、危险命令、保护路径 | `safety/best-practices.md` |
 | musicxml | 生成、预览与播放 MusicXML 乐谱 | `musicxml/best-practices.md` |
 
-检索方式：优先 `documents(action="list")` 看主题，`documents(action="search", query="...")` 找关键词，`documents(action="read", path="browser/best-practices.md")` 读全文。
+检索与维护：优先 `documents(action="list")` 看主题，`documents(action="search", query="...")` 找关键词，`documents(action="read", path="browser/best-practices.md")` 读全文。
+
+发现文档与实际不符时直接修正：小幅修改用 `action="patch"`（oldText→newText），补充经验用 `action="append"`，整篇重写用 `action="write"`（覆盖前先 read）；`action="delete"` 仅在用户明确要求时使用，且不要删除本 INDEX.md。写入位置自动解析（工作台 documents 优先，否则 `~/.moss/agent/documents`），不要写安装包内目录。

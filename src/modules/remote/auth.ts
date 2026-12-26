@@ -11,6 +11,7 @@
 import { createHash, randomInt } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+
 import type { RemoteScope } from './types';
 
 /** cookie 名（登录成功后种下，SPA 的 API/WS 请求自动携带） */
@@ -41,12 +42,12 @@ export function generatePin(): string {
 // 登录速率限制（三层）
 // ---------------------------------------------------------------------------
 
-export interface RateLimitStatus {
+interface RateLimitStatus {
   locked: boolean;
   retryAfter: number;
 }
 
-export interface RateLimitOptions {
+interface RateLimitOptions {
   /** 失败计数滑动窗口（ms） */
   windowMs: number;
   /** 窗口内失败阈值 → 触发单 IP 锁 */
@@ -59,7 +60,7 @@ export interface RateLimitOptions {
   globalLockMs: number;
 }
 
-export const DEFAULT_RATE_LIMIT: RateLimitOptions = {
+const DEFAULT_RATE_LIMIT: RateLimitOptions = {
   windowMs: 60_000,
   maxFailures: 5,
   lockMs: 60_000,
@@ -266,7 +267,9 @@ export class RemoteAuth {
 
   private async loadSettings(): Promise<void> {
     try {
-      const raw = JSON.parse(await readFile(this.settingsPath(), 'utf8')) as Partial<PersistedSettings>;
+      const raw = JSON.parse(
+        await readFile(this.settingsPath(), 'utf8'),
+      ) as Partial<PersistedSettings>;
       this.settings = {
         lanCustomized: Boolean(raw.lanCustomized),
         publicCustomized: Boolean(raw.publicCustomized),

@@ -7,9 +7,11 @@
 // 热重载：watch 目录（单层），文件增删改即时重载/移除，广播 resources:changed。
 // 与 skill（~/.moss/skills/，持久内容型）区分：command 是一次性注入的提示词模板。
 
-import { t } from '../../../core/i18n';
-import { watch, type FSWatcher } from 'node:fs';
+import * as nodeFs from 'node:fs';
+import { type FSWatcher, watch } from 'node:fs';
 import { join } from 'node:path';
+
+import { t } from '../../../core/i18n';
 import type { ConfigService, Environment, EventBus, Logger } from '../../../core/types';
 import { splitFrontMatter } from '../shared/frontmatter';
 
@@ -36,7 +38,7 @@ export interface Command {
  *   unchanged —— 语义内容未变（touch/幽灵事件），无需重复通知
  *   conflict  —— 同名的另一个来源已占用，保留先注册者
  */
-export type CommandReloadResult = 'reloaded' | 'unchanged' | 'conflict';
+type CommandReloadResult = 'reloaded' | 'unchanged' | 'conflict';
 
 export interface CommandRegistry {
   register(cmd: Command): void;
@@ -137,9 +139,6 @@ class CommandRegistryImpl implements CommandRegistry {
 // 同步 fs 封装（初始化路径避免异步复杂性；Bun 与 Node 均提供）
 // ============================================================================
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const nodeFs = require('node:fs') as any;
-
 function readdirSync(dir: string): string[] {
   return nodeFs.readdirSync(dir) as string[];
 }
@@ -148,8 +147,8 @@ function statSync(path: string): { isDirectory(): boolean; isFile(): boolean } {
   return nodeFs.statSync(path) as { isDirectory(): boolean; isFile(): boolean };
 }
 
-function readFileSync(path: string, encoding: string): string {
-  return nodeFs.readFileSync(path, encoding) as string;
+function readFileSync(path: string, encoding: BufferEncoding): string {
+  return nodeFs.readFileSync(path, encoding);
 }
 
 function fileExists(path: string): boolean {
@@ -176,7 +175,8 @@ export function parseCommandFile(filePath: string): Command | null {
     typeof frontMatter['argument-hint'] === 'string' && frontMatter['argument-hint']
       ? (frontMatter['argument-hint'] as string)
       : undefined;
-  const icon = typeof frontMatter.icon === 'string' && frontMatter.icon ? frontMatter.icon : undefined;
+  const icon =
+    typeof frontMatter.icon === 'string' && frontMatter.icon ? frontMatter.icon : undefined;
   return {
     name,
     description,
@@ -225,7 +225,7 @@ export function createCommandRegistry(
   // 加载与热重载监听延迟到空闲（启动路径只返回空注册表；斜杠命令不影响首条对话）
   setTimeout(() => {
     loadCommandsFromDirSync(reg, dir, logger);
-    startWatch(reg, dir, logger, eventBus).catch(err => {
+    startWatch(reg, dir, logger, eventBus).catch((err) => {
       logger.debug(t('tools.commandDirWatchUnavailable'), {
         error: err instanceof Error ? err.message : String(err),
       });

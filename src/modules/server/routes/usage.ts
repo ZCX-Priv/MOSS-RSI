@@ -9,19 +9,20 @@
 // 性能：进程内 mtime/size 缓存 + ~/.moss/cache/usage-index.json 磁盘索引 + 5s 聚合 TTL。
 // 接口永不 5xx（任何采集失败按空数据返回）。
 
-import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
-import type { Environment } from '../../../core/types';
-import { mkdirSync, watch, type FSWatcher } from 'node:fs';
-import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { type FSWatcher, mkdirSync, watch } from 'node:fs';
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, join, relative } from 'node:path';
+
+import type { Environment } from '../../../core/types';
+import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
 
 // ============================================================================
 // 对外类型
 // ============================================================================
 
-export type UsageRange = 'today' | '7d' | '30d' | 'all';
+type UsageRange = 'today' | '7d' | '30d' | 'all';
 
-export interface UsageTallyStat {
+interface UsageTallyStat {
   name: string;
   count: number;
   /** 出现过该名称的会话数 */
@@ -30,7 +31,7 @@ export interface UsageTallyStat {
   lastAt: string;
 }
 
-export interface UsageSessionRow {
+interface UsageSessionRow {
   id: string;
   title: string;
   groupId: string;
@@ -56,7 +57,7 @@ export interface UsageSessionRow {
   activeDays: string[];
 }
 
-export interface UsageOverview {
+interface UsageOverview {
   range: UsageRange;
   generatedAt: string;
   totals: {
@@ -237,7 +238,21 @@ function rangeStartOf(range: UsageRange): number | null {
 
 /** shell 内建/占位命令：不作为「程序」统计 */
 const SHELL_BUILTINS = new Set([
-  'cd', 'set', 'export', 'pwd', 'echo', 'pushd', 'popd', 'if', 'for', 'while', 'foreach', 'rem', 'cls', 'clear', 'source',
+  'cd',
+  'set',
+  'export',
+  'pwd',
+  'echo',
+  'pushd',
+  'popd',
+  'if',
+  'for',
+  'while',
+  'foreach',
+  'rem',
+  'cls',
+  'clear',
+  'source',
 ]);
 
 /**
@@ -246,12 +261,16 @@ const SHELL_BUILTINS = new Set([
  */
 function programOf(command: string): string | null {
   for (const segment of command.split(/[\r\n;]+|&&|\|\||\|/)) {
-    const head = segment.trim().split(/\s+/).find((token) => token !== '');
+    const head = segment
+      .trim()
+      .split(/\s+/)
+      .find((token) => token !== '');
     if (!head) continue;
     let name = head.replace(/^["']+|["']+$/g, '');
     name = basename(name.replace(/\\/g, '/'));
     name = name.replace(/\.(exe|cmd|bat|ps1|com)$/i, '');
-    if (name === '' || name.startsWith('$') || name.startsWith('@') || name === '&' || name === '.') continue;
+    if (name === '' || name.startsWith('$') || name.startsWith('@') || name === '&' || name === '.')
+      continue;
     if (SHELL_BUILTINS.has(name.toLowerCase())) continue;
     return name;
   }
@@ -278,7 +297,7 @@ function isUserMessage(msg: Record<string, unknown>): boolean {
 
 /**
  * 用户可见正文：剥离尾部命令/技能注入块。
- * 注入块格式见 webui/src/lib/inject-block.ts：`<正文>\n\n<<<MOSS-INJECT>>>\n<模板>`
+ * 注入块格式见 UI/WebUI/src/lib/inject-block.ts：`<正文>\n\n<<<MOSS-INJECT>>>\n<模板>`
  * （模板里可能含 `/xxx` 文本，不能参与技能 token 提取）
  */
 function visibleUserContent(content: string): string {
@@ -311,7 +330,9 @@ function skillTokensOf(text: string, skillNames: ReadonlySet<string>): string[] 
 /** 已安装技能名集合（~/.moss/skills 下的目录名与单文件 .md 名） */
 async function loadSkillNames(env: Environment): Promise<Set<string>> {
   const names = new Set<string>();
-  const entries = await readdir(join(env.dataDir, 'skills'), { withFileTypes: true }).catch(() => null);
+  const entries = await readdir(join(env.dataDir, 'skills'), { withFileTypes: true }).catch(
+    () => null,
+  );
   for (const entry of entries ?? []) {
     const name = entry.isDirectory()
       ? entry.name
@@ -628,7 +649,11 @@ async function loadTaskMeta(env: Environment): Promise<Map<string, TaskMeta>> {
     const entries = await readdir(tasksDir, { withFileTypes: true }).catch(() => null);
     for (const entry of entries ?? []) {
       if (!entry.isDirectory()) continue;
-      groupIndex.set(entry.name, { name: entry.name, dir: entry.name, hidden: entry.name === 'subagent' });
+      groupIndex.set(entry.name, {
+        name: entry.name,
+        dir: entry.name,
+        hidden: entry.name === 'subagent',
+      });
     }
   }
   // 根索引兜底（组文件缺失时仍能定位分组）
@@ -665,7 +690,11 @@ async function loadTaskMeta(env: Environment): Promise<Map<string, TaskMeta>> {
 }
 
 /** 并发受限的 map */
-async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+async function mapLimit<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
   const results: R[] = new Array(items.length);
   let cursor = 0;
   const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
@@ -726,7 +755,12 @@ function tallyStatsOf(
   counts: Map<string, { count: number; sessions: number; lastAt: string }>,
 ): UsageTallyStat[] {
   return [...counts.entries()]
-    .map(([name, value]) => ({ name, count: value.count, sessions: value.sessions, lastAt: value.lastAt }))
+    .map(([name, value]) => ({
+      name,
+      count: value.count,
+      sessions: value.sessions,
+      lastAt: value.lastAt,
+    }))
     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 }
 
@@ -761,11 +795,7 @@ function seriesWindowDays(range: UsageRange, now: Date, entries: UsageEntry[]): 
 }
 
 /** 当前范围逐日序列（请求次数 + 三段 token 构成） */
-function buildSeries(
-  entries: UsageEntry[],
-  range: UsageRange,
-  now: Date,
-): UsageOverview['series'] {
+function buildSeries(entries: UsageEntry[], range: UsageRange, now: Date): UsageOverview['series'] {
   return seriesWindowDays(range, now, entries).map((day) => {
     let requests = 0;
     let cachedTokens = 0;
@@ -790,12 +820,13 @@ function aggregate(
   now: Date,
 ): UsageOverview {
   const startMs = rangeStartOf(range);
-  const inRange = startMs === null
-    ? entries
-    : entries.filter((entry) => {
-      const t = new Date(entry.updatedAt).getTime();
-      return Number.isFinite(t) && t >= startMs;
-    });
+  const inRange =
+    startMs === null
+      ? entries
+      : entries.filter((entry) => {
+          const t = new Date(entry.updatedAt).getTime();
+          return Number.isFinite(t) && t >= startMs;
+        });
 
   const tokens = emptyTokens();
   let turns = 0;
@@ -967,7 +998,10 @@ const ALL_RANGES: UsageRange[] = ['today', '7d', '30d', 'all'];
 /** 串行化全量重建与增量更新（共享 fileCache 写路径，避免并发清理/写入竞态） */
 function serialUsageOp<T>(fn: () => Promise<T>): Promise<T> {
   const run = usageOpChain.then(fn, fn);
-  usageOpChain = run.then(() => undefined, () => undefined);
+  usageOpChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
   return run;
 }
 
@@ -1066,9 +1100,9 @@ async function flushUsageChanges(env: Environment, onChanged: () => void): Promi
 }
 
 /** 聚合变化订阅者（server 模块转发为 WS usage.changed） */
-export type UsageChangedListener = () => void;
+type UsageChangedListener = () => void;
 
-export interface UsageWatcherLogger {
+interface UsageWatcherLogger {
   warn(message: string, context?: Record<string, unknown>): void;
 }
 
@@ -1107,7 +1141,8 @@ export function startUsageWatcher(
     const base = rel.split('/').pop() ?? '';
     if (base === '' || base.startsWith('.')) return;
     if (!rel.endsWith('.json')) return;
-    if (base === 'task.json') pendingMetaChange = true; // 组元信息
+    if (base === 'task.json')
+      pendingMetaChange = true; // 组元信息
     else pendingUsagePaths.add(rel);
     schedule();
   };
@@ -1170,9 +1205,10 @@ export function warmUsageOverview(env: Environment): void {
 export function createUsageOverviewHandler(env: Environment): RouteHandler {
   return async (req: HttpRequest): Promise<HttpResponse> => {
     const rawRange = req.query.range;
-    const range: UsageRange = rawRange === 'today' || rawRange === '7d' || rawRange === '30d' || rawRange === 'all'
-      ? rawRange
-      : '7d';
+    const range: UsageRange =
+      rawRange === 'today' || rawRange === '7d' || rawRange === '30d' || rawRange === 'all'
+        ? rawRange
+        : '7d';
     const fresh = req.query.fresh === '1';
     if (fresh) {
       // 手动刷新：等待全量重建完成再返回，保证拿到最新数据（用户主动操作，不是定时扫描）

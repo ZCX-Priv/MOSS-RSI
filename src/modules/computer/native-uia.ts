@@ -25,12 +25,12 @@ export interface NativeUiaNode {
   offscreen: boolean;
 }
 
-export interface NativeUiaResult {
+interface NativeUiaResult {
   nodes: NativeUiaNode[];
   truncated: boolean;
 }
 
-export interface NativeUiaOptions {
+interface NativeUiaOptions {
   maxNodes?: number;
   maxDepth?: number;
   timeoutMs?: number;
@@ -79,7 +79,12 @@ function powershellPath(): string | null {
  * 生成 UIA 遍历脚本。
  * 输出每行为 base64(UTF-8(TSV))，避免 PowerShell 5.1 控制台编码影响中文名称。
  */
-function buildScript(hwnd: number, maxNodes: number, maxDepth: number, view: 'control' | 'raw'): string {
+function buildScript(
+  hwnd: number,
+  maxNodes: number,
+  maxDepth: number,
+  view: 'control' | 'raw',
+): string {
   return `
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
@@ -167,19 +172,11 @@ function runScript(
   opts: Required<NativeUiaOptions>,
   view: 'control' | 'raw',
 ): Promise<NativeUiaResult | null> {
-  return new Promise(resolve => {
+  return new Promise((resolve) => {
     const script = buildScript(hwnd, opts.maxNodes, opts.maxDepth, view);
     execFile(
       exe,
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Sta',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-Command',
-        script,
-      ],
+      ['-NoProfile', '-NonInteractive', '-Sta', '-ExecutionPolicy', 'Bypass', '-Command', script],
       {
         windowsHide: true,
         timeout: opts.timeoutMs,
@@ -236,7 +233,7 @@ export async function readNativeUia(
   let result = await runScript(exe, hwnd, opts, 'control');
   const hasNamedInteractive =
     result?.nodes.some(
-      node => node.name.trim().length > 0 && isInteractiveControlType(node.controlType),
+      (node) => node.name.trim().length > 0 && isInteractiveControlType(node.controlType),
     ) ?? false;
   if (!hasNamedInteractive) {
     const raw = await runScript(exe, hwnd, opts, 'raw');

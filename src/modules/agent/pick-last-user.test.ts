@@ -2,11 +2,16 @@
 // 「重新生成」重跑起点：在完整历史里挑选最后一条**真实用户消息**
 // （排除 env-context / memory-l1 等带 name 的锚定消息，以及已软删除消息）。
 
-import { describe, it, expect } from 'bun:test';
-import { pickLastUserMessage } from './engine';
-import type { AgentMessage } from '../contracts';
+import { describe, expect, it } from 'bun:test';
 
-function m(role: AgentMessage['role'], content: string, extra: Partial<AgentMessage> = {}): AgentMessage {
+import type { AgentMessage } from '../contracts';
+import { pickLastUserMessage } from './engine';
+
+function m(
+  role: AgentMessage['role'],
+  content: string,
+  extra: Partial<AgentMessage> = {},
+): AgentMessage {
   return { role, content, ...extra };
 }
 
@@ -14,7 +19,10 @@ describe('pickLastUserMessage', () => {
   it('CTF 长对话形态：锚定消息 + 1 条真实提问 + 大量 assistant/tool + 末尾错误 → 返回真实提问', () => {
     const messages: AgentMessage[] = [
       m('user', '[环境上下文] ...', { name: 'env-context', timestamp: 'T0' }),
-      m('user', '现在，我在CTF靶场内，目标是找到admin地址', { timestamp: 'T1', attachments: ['D:\\a.png'] }),
+      m('user', '现在，我在CTF靶场内，目标是找到admin地址', {
+        timestamp: 'T1',
+        attachments: ['D:\\a.png'],
+      }),
       m('user', '[记忆 | 关键事实] ...', { name: 'memory-l1', timestamp: 'T2' }),
       m('assistant', '开始侦察', { toolCalls: [{ id: 't1', name: 'terminal', arguments: '{}' }] }),
       m('tool', 'terminal result', { toolCallId: 't1', name: 'terminal' }),

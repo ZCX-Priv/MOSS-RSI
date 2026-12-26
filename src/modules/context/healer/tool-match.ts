@@ -35,7 +35,7 @@ export function editDistance(a: string, b: string): number {
 const FUZZY_MAX_DISTANCE = 2;
 const FUZZY_MIN_NAME_LENGTH = 4;
 
-export interface ToolMatchResult {
+interface ToolMatchResult {
   /** 纠正后的工具名（精确命中 = 原名）；null = 无法纠正 */
   matched: string | null;
   /** 是否发生了纠正 */
@@ -45,7 +45,7 @@ export interface ToolMatchResult {
 }
 
 /** 已知工具名集合的鸭子类型（避免直接依赖 ToolRegistry） */
-export interface KnownToolsSource {
+interface KnownToolsSource {
   listSchemas(): Array<{ name: string }>;
 }
 
@@ -62,7 +62,7 @@ export function fuzzyMatchToolName(
 ): ToolMatchResult {
   let known: string[];
   try {
-    known = source.listSchemas().map(s => s.name);
+    known = source.listSchemas().map((s) => s.name);
   } catch {
     known = [];
   }
@@ -80,11 +80,13 @@ export function fuzzyMatchToolName(
   const mcpMatch = /^mcp__([^_]+)__(.+)$/.exec(name);
   if (mcpMatch) {
     const [, server, tool] = mcpMatch;
-    const sameServer = known.filter(k => k === `mcp__${server}__${tool}` || k.startsWith(`mcp__${server}__`));
+    const sameServer = known.filter(
+      (k) => k === `mcp__${server}__${tool}` || k.startsWith(`mcp__${server}__`),
+    );
     // server 精确命中的候选里做 tool 段模糊
     const scored = sameServer
-      .map(k => ({ name: k, dist: editDistance(tool, k.slice(`mcp__${server}__`.length)) }))
-      .filter(x => x.dist <= FUZZY_MAX_DISTANCE)
+      .map((k) => ({ name: k, dist: editDistance(tool, k.slice(`mcp__${server}__`.length)) }))
+      .filter((x) => x.dist <= FUZZY_MAX_DISTANCE)
       .sort((a, b) => a.dist - b.dist);
     if (scored.length > 0 && (scored.length === 1 || scored[0].dist < scored[1].dist)) {
       return { matched: scored[0].name, corrected: true, candidates: [] };
@@ -94,20 +96,20 @@ export function fuzzyMatchToolName(
 
   // 3. 全名模糊：唯一最近邻且距离 ≤ 阈值
   const scored = known
-    .map(k => ({ name: k, dist: editDistance(name, k) }))
-    .filter(x => x.dist <= FUZZY_MAX_DISTANCE)
+    .map((k) => ({ name: k, dist: editDistance(name, k) }))
+    .filter((x) => x.dist <= FUZZY_MAX_DISTANCE)
     .sort((a, b) => a.dist - b.dist || a.name.localeCompare(b.name));
   if (scored.length > 0 && (scored.length === 1 || scored[0].dist < scored[1].dist)) {
     return { matched: scored[0].name, corrected: true, candidates: [] };
   }
-  return { matched: null, corrected: false, candidates: scored.slice(0, 3).map(x => x.name) };
+  return { matched: null, corrected: false, candidates: scored.slice(0, 3).map((x) => x.name) };
 }
 
 /** 取距离最近的候选名列表（不含距离过滤，仅排序） */
 function nearestCandidates(name: string, known: string[], count: number): string[] {
   return known
-    .map(k => ({ name: k, dist: editDistance(name, k) }))
+    .map((k) => ({ name: k, dist: editDistance(name, k) }))
     .sort((a, b) => a.dist - b.dist || a.name.localeCompare(b.name))
     .slice(0, count)
-    .map(x => x.name);
+    .map((x) => x.name);
 }

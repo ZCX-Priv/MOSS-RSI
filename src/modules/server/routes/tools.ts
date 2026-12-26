@@ -2,15 +2,15 @@
 // GET   /api/tools         - 列出所有已加载工具的完整信息（含可编辑参数定义与当前生效值）
 // PATCH /api/tools/:name  - 更新工具配置（enabled / config 段字段），写 config.tools[name]，触发热生效
 
-import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
+import { ErrorCode } from '../../../core/error-codes';
+import { getBackendLocale } from '../../../core/i18n';
 import type { ConfigService, ServiceRegistry } from '../../../core/types';
 import { ServiceNames } from '../../../core/types';
 import type { ToolRegistry } from '../../contracts';
-import { ErrorCode } from '../../../core/error-codes';
-import { getBackendLocale } from '../../../core/i18n';
 import { localizeDescription } from '../../tools/loader';
 import { compareToolNames } from '../../tools/sort';
 import type { ConfigFieldOption, ConfigFieldSchema, ToolConfigManifest } from '../../tools/types';
+import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
 
 /** 读取 config.json 中某工具的当前配置值（config 不可用时返回空对象） */
 function readStoredToolConfig(config: ConfigService, name: string): Record<string, unknown> {
@@ -23,7 +23,7 @@ function readStoredToolConfig(config: ConfigService, name: string): Record<strin
 }
 
 /** 从工具的 configManifest 构建字段定义列表（排除 enabled；requireConfirmation 由通用行为区统一呈现） */
-export function buildConfigFields(manifest: ToolConfigManifest | undefined): Array<{
+function buildConfigFields(manifest: ToolConfigManifest | undefined): Array<{
   key: string;
   type: 'boolean' | 'integer' | 'string' | 'enum';
   default: unknown;
@@ -83,7 +83,10 @@ function inferType(val: unknown): 'boolean' | 'integer' | 'string' {
 }
 
 /** GET /api/tools：返回所有已加载工具（含 disabled）的完整信息 */
-export function createListToolsHandler(services: ServiceRegistry, config: ConfigService): RouteHandler {
+export function createListToolsHandler(
+  services: ServiceRegistry,
+  config: ConfigService,
+): RouteHandler {
   return async (): Promise<HttpResponse> => {
     const registry = services.tryResolve<ToolRegistry>(ServiceNames.TOOL_REGISTRY);
     if (!registry) {
@@ -96,10 +99,7 @@ export function createListToolsHandler(services: ServiceRegistry, config: Config
       .sort((a, b) => compareToolNames(a.name, b.name))
       .map((t) => {
         const stored = readStoredToolConfig(config, t.name);
-        if (
-          (t.name === 'browser' || t.name === 'computer') &&
-          stored.controlEnabled === false
-        ) {
+        if ((t.name === 'browser' || t.name === 'computer') && stored.controlEnabled === false) {
           return null;
         }
         // 当前生效值 = defaults 深合并 config.json 覆盖值（config 优先）
@@ -127,7 +127,10 @@ export function createListToolsHandler(services: ServiceRegistry, config: Config
  * - body.config：任意已声明字段的子集（enabled / requireConfirmation / config 段字段）
  * - body.enabled：布尔（旧格式兼容，等价 config.enabled）
  */
-export function createUpdateToolHandler(services: ServiceRegistry, config: ConfigService): RouteHandler {
+export function createUpdateToolHandler(
+  services: ServiceRegistry,
+  config: ConfigService,
+): RouteHandler {
   return async (req: HttpRequest, params?: Record<string, string>): Promise<HttpResponse> => {
     const name = params?.name;
     if (!name) {
@@ -144,7 +147,10 @@ export function createUpdateToolHandler(services: ServiceRegistry, config: Confi
       if (typeof patch.enabled === 'boolean' && patch.enabled !== body.enabled) {
         return {
           status: 400,
-          body: { error: ErrorCode.TOOL_CONFIG_INVALID, message: 'Conflicting "enabled" values in body' },
+          body: {
+            error: ErrorCode.TOOL_CONFIG_INVALID,
+            message: 'Conflicting "enabled" values in body',
+          },
         };
       }
       patch.enabled = body.enabled;
@@ -162,11 +168,15 @@ export function createUpdateToolHandler(services: ServiceRegistry, config: Confi
     // 字段校验：shape 来自工具自身 configManifest（builtin/custom 统一），无声明时仅允许 enabled/requireConfirmation。
     // zod 校验器动态加载（仅 PATCH 路径触发，不进启动闭包）。
     if (tool.configManifest) {
-      const { buildConfigShape, validateToolConfigPatch } = await import('../../../core/config-schema');
+      const { buildConfigShape, validateToolConfigPatch } =
+        await import('../../../core/config-schema');
       const shape = buildConfigShape(tool.configManifest);
       const validation = validateToolConfigPatch(shape, patch);
       if (!validation.ok) {
-        return { status: 400, body: { error: ErrorCode.TOOL_CONFIG_INVALID, message: validation.error } };
+        return {
+          status: 400,
+          body: { error: ErrorCode.TOOL_CONFIG_INVALID, message: validation.error },
+        };
       }
     }
 

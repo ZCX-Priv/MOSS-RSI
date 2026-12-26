@@ -1,6 +1,7 @@
 // src/modules/terminal/output-digest.test.ts
 // 输出精简单测：进度条归一、重复行折叠、错误块保留、成功静默窗口。
 import { describe, expect, it } from 'bun:test';
+
 import { digestCommandOutput, normalizeOutput } from './output-digest';
 
 describe('normalizeOutput', () => {

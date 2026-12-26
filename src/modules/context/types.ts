@@ -119,12 +119,12 @@ export interface HealerConfig {
   schemaFix: boolean;
 }
 
-export interface ContextTelemetryConfig {
+interface ContextTelemetryConfig {
   enabled: boolean;
 }
 
 /** 规则引擎配置（rules 模块消费） */
-export interface RulesConfig {
+interface RulesConfig {
   enabled: boolean;
   /** always 规则段 token 预算（超出告警遥测） */
   maxAlwaysTokens: number;
@@ -133,14 +133,14 @@ export interface RulesConfig {
 }
 
 /** 钩子引擎配置（hooks 模块消费） */
-export interface HooksConfig {
+interface HooksConfig {
   enabled: boolean;
   /** 默认执行超时 ms */
   defaultTimeout: number;
 }
 
 /** 记忆引擎配置（memory 模块消费） */
-export interface MemoryConfig {
+interface MemoryConfig {
   enabled: boolean;
   /** 蒸馏模型：'inherit' = 主模型；否则为 providers 旗下模型 id */
   distillModel: string;
@@ -237,7 +237,7 @@ export interface ContextEngineConfig {
 
 export const DEFAULT_COMPACTION_CONFIG: CompactionConfig = {
   enabled: true,
-  compactRatio: 0.80,
+  compactRatio: 0.8,
   tailKeepRatio: 0.16,
   summaryMaxTokens: 8192,
   summaryTimeoutMs: 120000,
@@ -258,7 +258,7 @@ export const DEFAULT_COMPACTION_CONFIG: CompactionConfig = {
   toolResultMaxBytes: 200 * 1024,
 };
 
-export const DEFAULT_IMAGE_OPTIMIZATION_CONFIG: ImageOptimizationConfig = {
+const DEFAULT_IMAGE_OPTIMIZATION_CONFIG: ImageOptimizationConfig = {
   enabled: true,
   maxEdgePx: 1568,
   quality: 82,
@@ -269,7 +269,7 @@ export const DEFAULT_IMAGE_OPTIMIZATION_CONFIG: ImageOptimizationConfig = {
   maxTotalImageBytes: 4 * 1024 * 1024,
 };
 
-export const DEFAULT_THINKING_REPLAY_CONFIG: ThinkingReplayConfig = {
+const DEFAULT_THINKING_REPLAY_CONFIG: ThinkingReplayConfig = {
   replayOpenAICompat: false,
 };
 
@@ -287,17 +287,17 @@ export const DEFAULT_LOCATION_CONFIG: LocationConfig = {
   cacheTtlHours: 24,
 };
 
-export const DEFAULT_HEALER_CONFIG: HealerConfig = {
+const DEFAULT_HEALER_CONFIG: HealerConfig = {
   enabled: true,
   toolNameFuzzy: true,
   schemaFix: true,
 };
 
-export const DEFAULT_CONTEXT_TELEMETRY_CONFIG: ContextTelemetryConfig = {
+const DEFAULT_CONTEXT_TELEMETRY_CONFIG: ContextTelemetryConfig = {
   enabled: true,
 };
 
-export const DEFAULT_TOOL_RESULT_SUMMARY_CONFIG: ToolResultSummaryConfig = {
+const DEFAULT_TOOL_RESULT_SUMMARY_CONFIG: ToolResultSummaryConfig = {
   enabled: false,
   model: '',
   reasoningEffort: 'off',
@@ -558,7 +558,7 @@ export interface SessionMemoryState {
 }
 
 /** 会话级真实用量累计（onTurnUsage 每次请求累加；历史会话无此字段时回退 lastRunStats/cacheHits） */
-export interface SessionUsageTotals {
+interface SessionUsageTotals {
   /** 累计输入 token（含缓存命中部分） */
   promptTokens: number;
   /** 累计输出 token */
@@ -572,7 +572,7 @@ export interface SessionUsageTotals {
 }
 
 /** 会话级按自然日累计（概览图表精确数据源；key = YYYY-MM-DD 本地日期） */
-export interface SessionDailyUsage {
+interface SessionDailyUsage {
   /** 当日输入 token（含缓存命中） */
   promptTokens: number;
   /** 当日输入中的缓存命中 token */
@@ -677,7 +677,7 @@ export interface HealResult {
 // 统计与遥测
 // ============================================================================
 
-export interface CacheHitSample {
+interface CacheHitSample {
   at: string;
   promptTokens: number;
   cachedTokens: number;

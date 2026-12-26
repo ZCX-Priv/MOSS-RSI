@@ -4,20 +4,20 @@
 // - 块 = 一次折叠的摘要 + 覆盖 refs；旧块可被新折叠合并（一级块链，不做多代分层）
 // - carrier 消息 = 发送视图中的摘要载体（role=user, name=context-block，锚定恒保留）
 
-import type { ContextBlock, ContextMessage, ContextSessionLike } from '../types';
 import { estimateTextTokens } from '../budgeter/estimator';
-import { formatRef, parseRef, isRef } from '../context-refs';
+import { isRef, parseRef } from '../context-refs';
+import type { ContextBlock, ContextMessage, ContextSessionLike } from '../types';
 
 /** carrier 消息 name 标识（view-builder 锚定；前端压缩卡片定位） */
 export const CONTEXT_BLOCK_MSG_NAME = 'context-block';
 /** 旧摘要消息 name（兼容历史；与 context-block 同语义） */
-export const LEGACY_SUMMARY_MSG_NAME = 'compaction-summary';
+const LEGACY_SUMMARY_MSG_NAME = 'compaction-summary';
 
 /** 块标签包裹 */
 const BLOCK_TAG_OPEN = '<context-block';
 const BLOCK_TAG_CLOSE = '</context-block>';
 
-export interface CreateBlockInput {
+interface CreateBlockInput {
   refs: string[];
   summary: string;
   sourceTokens: number;
@@ -26,7 +26,7 @@ export interface CreateBlockInput {
 }
 
 /** 分配块 id（b1、b2…；取现有最大序号 + 1，避免数组长度回退导致复用） */
-export function nextBlockId(session: ContextSessionLike): string {
+function nextBlockId(session: ContextSessionLike): string {
   let max = 0;
   for (const b of session.contextBlocks ?? []) {
     const m = /^b(\d+)$/.exec(b.id);
@@ -74,13 +74,10 @@ export function foldMessages(
 }
 
 /** 查找包含指定 ref 的块 */
-export function findBlockByRef(
-  session: ContextSessionLike,
-  ref: string,
-): ContextBlock | undefined {
+export function findBlockByRef(session: ContextSessionLike, ref: string): ContextBlock | undefined {
   const n = parseRef(ref);
   if (n === null) return undefined;
-  return (session.contextBlocks ?? []).find(b => b.refs.includes(ref));
+  return (session.contextBlocks ?? []).find((b) => b.refs.includes(ref));
 }
 
 /** 按 id 查找块 */
@@ -88,7 +85,7 @@ export function findBlockById(
   session: ContextSessionLike,
   blockId: string,
 ): ContextBlock | undefined {
-  return (session.contextBlocks ?? []).find(b => b.id === blockId);
+  return (session.contextBlocks ?? []).find((b) => b.id === blockId);
 }
 
 /** 块覆盖的 ref 文本范围（m00012-m00040；单条 m00012） */
@@ -114,9 +111,9 @@ export function removeCoveredBlocks(
   if (!session.contextBlocks || session.contextBlocks.length === 0) return [];
   const refSet = new Set(refs);
   const removed: ContextBlock[] = [];
-  session.contextBlocks = session.contextBlocks.filter(b => {
+  session.contextBlocks = session.contextBlocks.filter((b) => {
     if (excludeBlockId && b.id === excludeBlockId) return true;
-    if (b.refs.some(r => refSet.has(r))) {
+    if (b.refs.some((r) => refSet.has(r))) {
       removed.push(b);
       return false;
     }
@@ -171,32 +168,6 @@ export function carrierInsertIndex(session: ContextSessionLike, refs: readonly s
   const sorted = [...refs].sort((a, b) => (parseRef(a) ?? 0) - (parseRef(b) ?? 0));
   const lastRef = sorted[sorted.length - 1];
   if (!isRef(lastRef)) return session.messages.length;
-  const idx = session.messages.findIndex(m => m.ref === lastRef);
+  const idx = session.messages.findIndex((m) => m.ref === lastRef);
   return idx < 0 ? session.messages.length : idx + 1;
-}
-
-/** 块 ID 的 ref 文本（用于日志/工具返回） */
-export function blockRangeLabel(block: ContextBlock): string {
-  const range = blockRefsRange(block);
-  return range === '' ? block.id : `${block.id}(${range})`;
-}
-
-/** 摘要标签（压缩提示词合并旧摘要时识别） */
-export function isCarrierContent(content: string): boolean {
-  return content.includes(BLOCK_TAG_OPEN) || content.includes('<compaction-summary>');
-}
-
-/** 兼容导出：旧摘要标签 */
-export const LEGACY_SUMMARY_TAG_OPEN = '<compaction-summary>';
-
-/** 生成 ref 列表文本（日志） */
-export function refsLabel(refs: readonly string[]): string {
-  if (refs.length === 0) return '';
-  const sorted = [...refs].sort((a, b) => (parseRef(a) ?? 0) - (parseRef(b) ?? 0));
-  return sorted[0] === sorted[sorted.length - 1] ? sorted[0] : `${sorted[0]}-${sorted[sorted.length - 1]}`;
-}
-
-/** 确保块引用的 ref 都存在（防止脏数据） */
-export function sanitizeBlockRefs(refs: readonly string[]): string[] {
-  return refs.filter(isRef).map(r => formatRef(parseRef(r) ?? 0));
 }

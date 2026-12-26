@@ -1,9 +1,9 @@
 // src/modules/server/routes/search.ts
 // GET /api/search?q=xxx —— 搜索任务标题 + 会话消息内容
 
-import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
 import type { ServiceRegistry } from '../../../core/types';
 import type { AgentEngine } from '../../contracts';
+import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
 
 type AgentEngineWithSearch = AgentEngine & {
   searchAll?: (query: string) => {

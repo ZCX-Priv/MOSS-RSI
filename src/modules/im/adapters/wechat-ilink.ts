@@ -4,6 +4,10 @@
 // 协议：notifystart → getupdates（长轮询）→ sendmessage；notifystop 下线。
 
 import { createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
+
+import { APP_VERSION } from '../../../core/app-version';
+import { DEFAULT_BOT_NAME } from '../identity';
+import { segmentsToText } from '../segments';
 import type {
   ImAdapterContext,
   ImChannelAdapter,
@@ -13,8 +17,6 @@ import type {
   ImReplyTarget,
   ImSegment,
 } from '../types';
-import { segmentsToText } from '../segments';
-import { DEFAULT_BOT_NAME } from '../identity';
 import { asRecord, errorText, fetchBuffer, fetchJson, HttpError, sleep, str } from './util';
 
 const DEFAULT_BASE_URL = 'https://ilinkai.weixin.qq.com/';
@@ -34,7 +36,7 @@ interface WechatTypingEntry {
 }
 
 function baseInfo(): Record<string, string> {
-  return { channel_version: PROTOCOL_VERSION, bot_agent: 'MOSS/1.2.0' };
+  return { channel_version: PROTOCOL_VERSION, bot_agent: `MOSS/${APP_VERSION}` };
 }
 
 function commonHeaders(): Record<string, string> {
@@ -72,21 +74,27 @@ function rejectedCode(value: Record<string, unknown> | null): string {
   return '';
 }
 
-function rejectionMessage(value: Record<string, unknown> | null, code: string, prefix: string): string {
+function rejectionMessage(
+  value: Record<string, unknown> | null,
+  code: string,
+  prefix: string,
+): string {
   return `${prefix}：${str(value?.errmsg) || `错误码 ${code}`}`;
 }
 
 /** 仅网络错误、超时与 408/425/429/5xx 可重试（启动通知） */
 function retryableStartError(error: unknown): boolean {
   if (error instanceof HttpError) {
-    return error.status === 408 || error.status === 425 || error.status === 429 || error.status >= 500;
+    return (
+      error.status === 408 || error.status === 425 || error.status === 429 || error.status >= 500
+    );
   }
   if (error instanceof Error && error.name === 'AbortError') return true;
   return error instanceof TypeError;
 }
 
 function backoffMs(failures: number): number {
-  return Math.min(30_000, 1_000 * (2 ** Math.min(failures - 1, 4)));
+  return Math.min(30_000, 1_000 * 2 ** Math.min(failures - 1, 4));
 }
 
 /** iLink 媒体密钥：aeskey 十六进制，或 media.aes_key 的 base64 */
@@ -107,7 +115,8 @@ function parseMediaKey(item: Record<string, unknown>): Buffer | null {
 function mediaUrlOf(item: Record<string, unknown>): string | null {
   const media = asRecord(item.media);
   const query = str(media?.encrypt_query_param);
-  if (query) return `${WEIXIN_CDN_BASE_URL}/download?encrypted_query_param=${encodeURIComponent(query)}`;
+  if (query)
+    return `${WEIXIN_CDN_BASE_URL}/download?encrypted_query_param=${encodeURIComponent(query)}`;
   const full = str(media?.full_url);
   return full || null;
 }
@@ -145,7 +154,7 @@ function segmentsFromItems(items: unknown): ImSegment[] {
         const media: ImMediaRef = {
           kind: 'image',
           name: 'image',
-          load: async signal => {
+          load: async (signal) => {
             const ciphertext = await fetchBuffer(url, { signal });
             return decryptAesEcb(ciphertext, key);
           },
@@ -165,7 +174,7 @@ function segmentsFromItems(items: unknown): ImSegment[] {
           kind: 'file',
           name,
           ...(Number.isFinite(declared) && declared > 0 ? { size: declared } : {}),
-          load: async signal => {
+          load: async (signal) => {
             const ciphertext = await fetchBuffer(url, { signal });
             return decryptAesEcb(ciphertext, key);
           },
@@ -357,7 +366,11 @@ export function createAdapter(ctx: ImAdapterContext): ImChannelAdapter {
         const response = asRecord(
           await fetchJson(
             `${baseUrl}ilink/bot/msg/notifystart`,
-            { method: 'POST', headers: authHeaders(token), body: JSON.stringify({ base_info: baseInfo() }) },
+            {
+              method: 'POST',
+              headers: authHeaders(token),
+              body: JSON.stringify({ base_info: baseInfo() }),
+            },
             NOTIFY_TIMEOUT_MS,
           ),
         );
@@ -388,7 +401,11 @@ export function createAdapter(ctx: ImAdapterContext): ImChannelAdapter {
       const response = asRecord(
         await fetchJson(
           `${baseUrl}ilink/bot/msg/notifystop`,
-          { method: 'POST', headers: authHeaders(token), body: JSON.stringify({ base_info: baseInfo() }) },
+          {
+            method: 'POST',
+            headers: authHeaders(token),
+            body: JSON.stringify({ base_info: baseInfo() }),
+          },
           NOTIFY_TIMEOUT_MS,
         ),
       );
@@ -445,13 +462,16 @@ export function createAdapter(ctx: ImAdapterContext): ImChannelAdapter {
           if (!senderId) continue;
           // 机器人自身身份的消息绝不能再喂给 agent（否则会形成自问自答死循环）
           if (senderId === bot.platformId || senderId === str(bot.credentials.botId)) continue;
-          const platformMessageId = str(message.message_id) || str(message.msg_id) || str(message.client_id);
+          const platformMessageId =
+            str(message.message_id) || str(message.msg_id) || str(message.client_id);
           // 平台未提供消息 id 时不能用 randomUUID（重投递会导致去重失效、同一条消息跑两次）；
           // 用「上一游标 + 批次下标 + 原始消息哈希」生成稳定 id：同一批次重放得到同一个 id。
-          const messageId = platformMessageId || `wx_${previousCursor}_${index}_${createHash('sha1')
-            .update(JSON.stringify(message))
-            .digest('hex')
-            .slice(0, 12)}`;
+          const messageId =
+            platformMessageId ||
+            `wx_${previousCursor}_${index}_${createHash('sha1')
+              .update(JSON.stringify(message))
+              .digest('hex')
+              .slice(0, 12)}`;
           const segments = segmentsFromItems(message.item_list);
           if (segments.length === 0) continue;
           const text = segmentsToText(segments);
@@ -511,7 +531,9 @@ export function createAdapter(ctx: ImAdapterContext): ImChannelAdapter {
       typingClosed = true;
       for (const [toUserId, entry] of typingEntries) {
         if (entry.timer) clearTimeout(entry.timer);
-        void sendTypingStatus(toUserId, entry.ticket, 2, TYPING_STOP_TIMEOUT_MS, false).catch(() => undefined);
+        void sendTypingStatus(toUserId, entry.ticket, 2, TYPING_STOP_TIMEOUT_MS, false).catch(
+          () => undefined,
+        );
       }
       typingEntries.clear();
       typingQueues.clear();

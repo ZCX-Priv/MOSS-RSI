@@ -11,9 +11,21 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
+
 import { t } from '../../core/i18n';
 import type { ConfigService, Environment, EventBus, Logger } from '../../core/types';
 import { McpClient, type McpToolInfo, type McpToolResult, type ServerConfig } from '../mcp/client';
+import { type InstallerProxy, startInstallerProxy } from './install-proxy';
+import {
+  type ComputerDirs,
+  ensureComputerDirs,
+  getComputerDirs,
+  newLivePath,
+  newScreenshotPath,
+  pruneComputerFiles,
+  pruneLiveAfterCapture,
+  resolveCuaDriverPath,
+} from './paths';
 import type {
   ComputerActivity,
   ComputerCallOptions,
@@ -43,32 +55,16 @@ import {
   isNativeWindowEnumerationAvailable,
   isTransientWindowClass,
   listNativeWindows,
-  setCursorPosition as setNativeCursorPosition,
   type NativeWindowInfo,
+  setCursorPosition as setNativeCursorPosition,
 } from './win32';
-import {
-  ensureComputerDirs,
-  getComputerDirs,
-  newLivePath,
-  newScreenshotPath,
-  pruneComputerFiles,
-  pruneLiveAfterCapture,
-  resolveCuaDriverPath,
-  type ComputerDirs,
-} from './paths';
-import { startInstallerProxy, type InstallerProxy } from './install-proxy';
 
 const CONNECT_TIMEOUT_MS = 15_000;
 const VERSION_TIMEOUT_MS = 5_000;
 const INSTALL_TIMEOUT_MS = 300_000;
 const MAX_ACTIVITIES = 50;
 /** 需要前台投递/抢焦点的动作：用户正在操作时让路 */
-const USER_PRIORITY_TOOLS = new Set([
-  'bring_to_front',
-  'focus',
-  'run_steps',
-  'run_script',
-]);
+const USER_PRIORITY_TOOLS = new Set(['bring_to_front', 'focus', 'run_steps', 'run_script']);
 /** 会话复活（start_session）超时：失败即轮换标签，不拖住截图 */
 const SESSION_REVIVE_TIMEOUT_MS = 8_000;
 /** 面板会话预热超时（best-effort，不阻塞连接） */
@@ -313,7 +309,7 @@ function isStaleWindowErrorMessage(message: string): boolean {
   );
 }
 
-export interface ComputerServiceDeps {
+interface ComputerServiceDeps {
   logger: Logger;
   config: ConfigService;
   env: Environment;
@@ -383,10 +379,7 @@ export class ComputerServiceImpl implements ComputerService {
     { pid: number; windowId: number; title?: string; className?: string; at: number }
   >();
   /** 自动目标解析缓存：避免一次动作前后两次 EnumWindows 造成目标抖动 */
-  private readonly resolveCache = new Map<
-    string,
-    { at: number; target: ComputerWindowTarget }
-  >();
+  private readonly resolveCache = new Map<string, { at: number; target: ComputerWindowTarget }>();
   /** cua 已登记窗口 id：原生浮层能否直接当 window_id 用（按 pid 缓存） */
   private readonly cuaWindowIdsCache = new Map<number, { at: number; ids: Set<number> }>();
 
@@ -474,9 +467,11 @@ export class ComputerServiceImpl implements ComputerService {
       try {
         await client.disconnect();
       } catch (err) {
-        this.logger.warn(t('computer.disconnectFailed', {
-          error: err instanceof Error ? err.message : String(err),
-        }));
+        this.logger.warn(
+          t('computer.disconnectFailed', {
+            error: err instanceof Error ? err.message : String(err),
+          }),
+        );
       }
     }
   }
@@ -487,9 +482,11 @@ export class ComputerServiceImpl implements ComputerService {
     try {
       await this.ensureConnected();
     } catch (err) {
-      this.logger.warn(t('computer.connectFailed', {
-        error: err instanceof Error ? err.message : String(err),
-      }));
+      this.logger.warn(
+        t('computer.connectFailed', {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      );
     }
     this.emitStatus();
   }
@@ -606,7 +603,7 @@ export class ComputerServiceImpl implements ComputerService {
 
       this.client = client;
       this.tools = client.getTools();
-      this.toolMap = new Map(this.tools.map(tool => [tool.name, tool]));
+      this.toolMap = new Map(this.tools.map((tool) => [tool.name, tool]));
       this.connection = 'connected';
       this.error = null;
       this.nextConnectAt = 0;
@@ -640,7 +637,10 @@ export class ComputerServiceImpl implements ComputerService {
       this.connection = 'error';
       this.error = message;
       this.consecutiveConnectFailures += 1;
-      const backoff = Math.min(30_000, 5_000 * 2 ** Math.max(0, this.consecutiveConnectFailures - 1));
+      const backoff = Math.min(
+        30_000,
+        5_000 * 2 ** Math.max(0, this.consecutiveConnectFailures - 1),
+      );
       this.nextConnectAt = Date.now() + backoff;
       this.emitStatus();
       throw new Error(t('computer.connectFailedWithReason', { message }));
@@ -697,7 +697,8 @@ export class ComputerServiceImpl implements ComputerService {
       const tools = this.config.getAppConfig().tools as Record<string, Record<string, unknown>>;
       const cfg = tools.computer ?? {};
       return {
-        enabled: typeof cfg.respectUserInput === 'boolean' ? cfg.respectUserInput : defaults.enabled,
+        enabled:
+          typeof cfg.respectUserInput === 'boolean' ? cfg.respectUserInput : defaults.enabled,
         graceMs:
           typeof cfg.userInputGraceMs === 'number' && cfg.userInputGraceMs >= 0
             ? cfg.userInputGraceMs
@@ -745,7 +746,7 @@ export class ComputerServiceImpl implements ComputerService {
   }
 
   listToolNames(): string[] {
-    return this.tools.map(tool => tool.name);
+    return this.tools.map((tool) => tool.name);
   }
 
   supportsTool(name: string): boolean {
@@ -771,9 +772,7 @@ export class ComputerServiceImpl implements ComputerService {
     // 用户优先守卫：用户正在操作键鼠时，前台/聚焦类动作先等待让路。
     const priority = this.userPriorityConfig();
     const foregroundSensitive =
-      source !== 'panel' &&
-      priority.enabled &&
-      this.isForegroundSensitive(tool, args);
+      source !== 'panel' && priority.enabled && this.isForegroundSensitive(tool, args);
     if (foregroundSensitive) {
       const idleOk = await this.waitForUserIdle({
         graceMs: priority.graceMs,
@@ -983,7 +982,7 @@ export class ComputerServiceImpl implements ComputerService {
       const windows = await this.listProcessWindows(pid);
       const fallback = windows
         .filter(
-          item =>
+          (item) =>
             item.visible &&
             !item.minimized &&
             item.windowId !== windowId &&
@@ -1044,7 +1043,7 @@ export class ComputerServiceImpl implements ComputerService {
 
   getActivities(sessionId?: string): ComputerActivity[] {
     const list = sessionId
-      ? this.activities.filter(item => item.sessionId === sessionId)
+      ? this.activities.filter((item) => item.sessionId === sessionId)
       : this.activities;
     return list.slice().sort((a, b) => b.ts - a.ts);
   }
@@ -1079,7 +1078,7 @@ export class ComputerServiceImpl implements ComputerService {
     const cached = this.cuaWindowIdsCache.get(pid);
     if (cached && Date.now() - cached.at <= CUA_WINDOW_IDS_TTL_MS) return cached.ids;
     const windows = await this.listCuaWindows(pid, false);
-    const ids = new Set(windows.map(item => item.windowId));
+    const ids = new Set(windows.map((item) => item.windowId));
     if (this.cuaWindowIdsCache.size > 100) this.cuaWindowIdsCache.clear();
     this.cuaWindowIdsCache.set(pid, { at: Date.now(), ids });
     return ids;
@@ -1119,29 +1118,26 @@ export class ComputerServiceImpl implements ComputerService {
     const usable = all.filter(isUsableProcessWindow);
     if (usable.length === 0) {
       const fallback =
-        requestedWindowId ?? all.find(item => item.visible)?.windowId ?? requestedWindowId ?? 0;
+        requestedWindowId ?? all.find((item) => item.visible)?.windowId ?? requestedWindowId ?? 0;
       return { windowId: fallback, isOverlay: false, source };
     }
 
     const sorted = usable.slice().sort((a, b) => a.zOrder - b.zOrder);
-    const byId = new Map(sorted.map(item => [item.windowId, item]));
+    const byId = new Map(sorted.map((item) => [item.windowId, item]));
     const main = sorted.reduce(
       (best, item) => (windowArea(item.bounds) > windowArea(best.bounds) ? item : best),
       sorted[0],
     );
-    const requested =
-      requestedWindowId !== undefined ? byId.get(requestedWindowId) : undefined;
+    const requested = requestedWindowId !== undefined ? byId.get(requestedWindowId) : undefined;
 
     const foreground =
       foregroundNative && foregroundNative.pid === pid && isUsableProcessWindow(foregroundNative)
-        ? byId.get(foregroundNative.windowId) ?? foregroundNative
+        ? (byId.get(foregroundNative.windowId) ?? foregroundNative)
         : undefined;
 
     const active = opts.sessionId ? this.getActiveTarget(opts.sessionId) : null;
-    const activeWindow =
-      active && active.pid === pid ? byId.get(active.windowId) : undefined;
-    const anchored =
-      opts.anchorWindowId !== undefined ? byId.get(opts.anchorWindowId) : undefined;
+    const activeWindow = active && active.pid === pid ? byId.get(active.windowId) : undefined;
+    const anchored = opts.anchorWindowId !== undefined ? byId.get(opts.anchorWindowId) : undefined;
 
     // 调用方可能直接把「原生浮层 HWND」当 window_id 传进来（例如沿用 list_windows 的补充行）。
     // 这类窗口驱动未登记：不能作为锚点/动作目标，改用它 owner 或主窗口作文本锚点，浮层走原生观察。
@@ -1168,7 +1164,7 @@ export class ComputerServiceImpl implements ComputerService {
 
     // 浮层候选：结构条件是必要条件（WS_POPUP / owner 链 / 标准对话框 / last-active popup），
     // 面积只作上限保护。普通同级顶层窗口（如 Qt5QWindowIcon）不再被面积规则误判。
-    const overlayCandidates = sorted.filter(item => {
+    const overlayCandidates = sorted.filter((item) => {
       if (item.windowId === anchor.windowId) return false;
       if (!rectsIntersect(item.bounds, anchor.bounds)) return false;
       const area = windowArea(item.bounds);
@@ -1182,18 +1178,16 @@ export class ComputerServiceImpl implements ComputerService {
     });
 
     const lastPopupOverlay = lastPopup
-      ? overlayCandidates.find(item => item.windowId === lastPopup.hwnd)
+      ? overlayCandidates.find((item) => item.windowId === lastPopup.hwnd)
       : undefined;
     const requestedOverlay =
-      requested && overlayCandidates.some(item => item.windowId === requested.windowId)
+      requested && overlayCandidates.some((item) => item.windowId === requested.windowId)
         ? requested
         : undefined;
     const foregroundOverlay = foreground
-      ? overlayCandidates.find(item => item.windowId === foreground.windowId)
+      ? overlayCandidates.find((item) => item.windowId === foreground.windowId)
       : undefined;
-    const zFrontOverlay = overlayCandidates
-      .slice()
-      .sort((a, b) => a.zOrder - b.zOrder)[0];
+    const zFrontOverlay = overlayCandidates.slice().sort((a, b) => a.zOrder - b.zOrder)[0];
     const primaryOverlay =
       requestedNativeOverlay ??
       lastPopupOverlay ??
@@ -1206,10 +1200,10 @@ export class ComputerServiceImpl implements ComputerService {
     const secondaryCandidates = primaryOverlay
       ? sorted
           .filter(
-            item =>
+            (item) =>
               item.windowId !== anchor.windowId &&
               item.windowId !== primaryOverlay.windowId &&
-              !overlayCandidates.some(candidate => candidate.windowId === item.windowId) &&
+              !overlayCandidates.some((candidate) => candidate.windowId === item.windowId) &&
               rectsIntersect(item.bounds, primaryOverlay.bounds) &&
               windowArea(item.bounds) > 6000 &&
               windowArea(item.bounds) < anchorArea,
@@ -1222,7 +1216,7 @@ export class ComputerServiceImpl implements ComputerService {
       ? [
           primaryOverlay,
           ...overlayCandidates
-            .filter(item => item.windowId !== primaryOverlay.windowId)
+            .filter((item) => item.windowId !== primaryOverlay.windowId)
             .sort((a, b) => a.zOrder - b.zOrder),
           ...secondaryCandidates,
         ].slice(0, MAX_OVERLAY_CANDIDATES)
@@ -1232,7 +1226,7 @@ export class ComputerServiceImpl implements ComputerService {
     if (primaryOverlay && source === 'native') {
       cuaWindowIds = await this.getCuaWindowIds(pid);
     }
-    const overlays: ComputerOverlayWindow[] = orderedCandidates.map(item => ({
+    const overlays: ComputerOverlayWindow[] = orderedCandidates.map((item) => ({
       windowId: item.windowId,
       ...(item.className ? { className: item.className } : {}),
       ...(item.title ? { title: item.title } : {}),
@@ -1244,7 +1238,7 @@ export class ComputerServiceImpl implements ComputerService {
     // 只有驱动登记过的浮层才能切 window_id；否则保持锚点，浮层走原生观察
     const target =
       overlay && overlay.addressable && byId.has(overlay.windowId)
-        ? byId.get(overlay.windowId) ?? anchor
+        ? (byId.get(overlay.windowId) ?? anchor)
         : anchor;
     const result: ComputerWindowTarget = {
       windowId: target.windowId,
@@ -1280,7 +1274,7 @@ export class ComputerServiceImpl implements ComputerService {
     if (active) {
       const windows = await this.listProcessWindows(active.pid);
       const current = windows.find(
-        item => item.windowId === active.windowId && item.visible && !item.minimized,
+        (item) => item.windowId === active.windowId && item.visible && !item.minimized,
       );
       if (current && !isMossSelfWindow(current)) {
         const target = await this.resolveWindowTarget(active.pid, active.windowId, {
@@ -1308,10 +1302,7 @@ export class ComputerServiceImpl implements ComputerService {
   }
 
   /** cua list_windows 回退：只能拿到常规顶层窗口（无原生枚举时使用） */
-  private async listCuaWindows(
-    pid: number,
-    onScreenOnly = true,
-  ): Promise<ComputerProcessWindow[]> {
+  private async listCuaWindows(pid: number, onScreenOnly = true): Promise<ComputerProcessWindow[]> {
     try {
       const raw = await this.callTool(
         'list_windows',
@@ -1353,7 +1344,7 @@ export class ComputerServiceImpl implements ComputerService {
             zOrder: zIndex ?? index,
           };
         })
-        .filter(item => item.windowId >= 0);
+        .filter((item) => item.windowId >= 0);
     } catch {
       return [];
     }
@@ -1421,7 +1412,8 @@ export class ComputerServiceImpl implements ComputerService {
 
     try {
       const hwnd = await bring(focusId);
-      const focused = hwnd === focusId || (typeof hwnd === 'number' && hwnd !== 0 && !target.isOverlay);
+      const focused =
+        hwnd === focusId || (typeof hwnd === 'number' && hwnd !== 0 && !target.isOverlay);
       if (focused) {
         this.lastFocusKey = key;
         this.lastFocusAt = Date.now();
@@ -1498,7 +1490,11 @@ export class ComputerServiceImpl implements ComputerService {
     excludeWindowId?: number,
   ): Promise<number | undefined> {
     try {
-      const raw = await this.callTool('list_windows', { pid }, { source: 'panel', timeoutMs: 8_000 });
+      const raw = await this.callTool(
+        'list_windows',
+        { pid },
+        { source: 'panel', timeoutMs: 8_000 },
+      );
       if (raw.isError) return undefined;
       let list: unknown = raw.structured;
       if (!Array.isArray(list)) {
@@ -1512,14 +1508,14 @@ export class ComputerServiceImpl implements ComputerService {
       if (!Array.isArray(list)) return undefined;
       const candidates = list
         .filter(isObject)
-        .map(item => ({
+        .map((item) => ({
           windowId: pickHwnd(item, ['window_id', 'windowId', 'id']),
           onScreen: pickBoolean(item, ['is_on_screen', 'onScreen']),
           minimized: pickBoolean(item, ['minimized']),
           zIndex: pickNumber(item, ['z_index', 'zIndex']),
         }))
         .filter(
-          item =>
+          (item) =>
             typeof item.windowId === 'number' &&
             item.windowId !== excludeWindowId &&
             item.minimized !== true &&
@@ -1536,7 +1532,9 @@ export class ComputerServiceImpl implements ComputerService {
   async setControlEnabled(enabled: boolean): Promise<ComputerStatus> {
     this.controlEnabled = enabled;
     try {
-      await this.config.updateAppConfig({ tools: { computer: { controlEnabled: enabled } } } as never);
+      await this.config.updateAppConfig({
+        tools: { computer: { controlEnabled: enabled } },
+      } as never);
     } catch {
       // 配置写入失败不阻断当前会话内的开关
     }
@@ -1553,9 +1551,11 @@ export class ComputerServiceImpl implements ComputerService {
         try {
           await client.disconnect();
         } catch (err) {
-          this.logger.warn(t('computer.disconnectFailed', {
-            error: err instanceof Error ? err.message : String(err),
-          }));
+          this.logger.warn(
+            t('computer.disconnectFailed', {
+              error: err instanceof Error ? err.message : String(err),
+            }),
+          );
         }
       }
       this.emitStatus();
@@ -1635,7 +1635,9 @@ export class ComputerServiceImpl implements ComputerService {
       output:
         status.error ??
         status.message ??
-        (status.phase === 'done' ? t('computer.installDone') : t('computer.installFailedWithReason', { message: 'unknown' })),
+        (status.phase === 'done'
+          ? t('computer.installDone')
+          : t('computer.installFailedWithReason', { message: 'unknown' })),
     };
   }
 
@@ -1723,7 +1725,9 @@ export class ComputerServiceImpl implements ComputerService {
                     ),
                   )
                 : this.installStatus.percent,
-            message: progress.asset ? t('computer.installDownloadingAsset', { asset: progress.asset }) : t('computer.installPhaseDownloading'),
+            message: progress.asset
+              ? t('computer.installDownloadingAsset', { asset: progress.asset })
+              : t('computer.installPhaseDownloading'),
           };
           this.emitStatus();
         });
@@ -1757,7 +1761,7 @@ export class ComputerServiceImpl implements ComputerService {
         },
       );
 
-      const timeout = new Promise<'timeout'>(resolvePromise => {
+      const timeout = new Promise<'timeout'>((resolvePromise) => {
         timer = setTimeout(() => {
           try {
             proc.kill();
@@ -1789,7 +1793,9 @@ export class ComputerServiceImpl implements ComputerService {
         throw new Error(t('computer.installTimeout'));
       }
       if (raced.code !== 0) {
-        throw new Error(`${t('computer.installFailed', { code: raced.code })}\n${truncate(raced.output)}`);
+        throw new Error(
+          `${t('computer.installFailed', { code: raced.code })}\n${truncate(raced.output)}`,
+        );
       }
 
       this.driverPath = resolveCuaDriverPath(this.env);
@@ -1808,7 +1814,9 @@ export class ComputerServiceImpl implements ComputerService {
 
       this.controlEnabled = true;
       try {
-        await this.config.updateAppConfig({ tools: { computer: { controlEnabled: true } } } as never);
+        await this.config.updateAppConfig({
+          tools: { computer: { controlEnabled: true } },
+        } as never);
       } catch {
         // 配置写入失败不阻断安装结果
       }
@@ -1850,7 +1858,9 @@ export class ComputerServiceImpl implements ComputerService {
   /** cua 工具 schema 是否声明 session 字段 */
   private schemaHasSession(tool: string): boolean {
     const schema = this.getToolSchema(tool) as McpInputSchemaLike | null;
-    return !!schema?.properties && Object.prototype.hasOwnProperty.call(schema.properties, 'session');
+    return (
+      !!schema?.properties && Object.prototype.hasOwnProperty.call(schema.properties, 'session')
+    );
   }
 
   /** MOSS 会话 id → 稳定 cua 会话标签（末段为调色板序号，保证颜色跟随主题色） */
@@ -1938,8 +1948,8 @@ export class ComputerServiceImpl implements ComputerService {
   /** 结果中的文本部分（用于错误识别与结构化兜底解析） */
   private rawText(raw: McpToolResult): string {
     return raw.content
-      .filter(part => part.type === 'text')
-      .map(part => (part.type === 'text' ? part.text : ''))
+      .filter((part) => part.type === 'text')
+      .map((part) => (part.type === 'text' ? part.text : ''))
       .join('\n');
   }
 
@@ -2030,11 +2040,15 @@ export class ComputerServiceImpl implements ComputerService {
   async checkHealth(): Promise<ComputerHealth | null> {
     if (this.connection !== 'connected' || !this.toolMap.has('health_report')) return null;
     try {
-      const { raw } = await this.invokeWithRetry('health_report', {}, {
-        source: 'panel',
-        sessionLabel: PANEL_SESSION,
-        timeoutMs: 8_000,
-      });
+      const { raw } = await this.invokeWithRetry(
+        'health_report',
+        {},
+        {
+          source: 'panel',
+          sessionLabel: PANEL_SESSION,
+          timeoutMs: 8_000,
+        },
+      );
       const structured = raw.structured ?? parseJsonObject(this.rawText(raw));
       const health = this.parseHealth(structured);
       this.lastHealthAt = Date.now();
@@ -2110,9 +2124,11 @@ export class ComputerServiceImpl implements ComputerService {
       writeFileSync(path, Buffer.from(data, 'base64'));
       return { data, mimeType: mime, path };
     } catch (err) {
-      this.logger.warn(t('computer.saveImageFailed', {
-        error: err instanceof Error ? err.message : String(err),
-      }));
+      this.logger.warn(
+        t('computer.saveImageFailed', {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      );
       return null;
     }
   }
@@ -2141,15 +2157,15 @@ export class ComputerServiceImpl implements ComputerService {
         // 文件尚未创建
       }
       if (Date.now() >= deadline) return false;
-      await new Promise(resolvePromise => setTimeout(resolvePromise, 50));
+      await new Promise((resolvePromise) => setTimeout(resolvePromise, 50));
     }
   }
 
   /** 截图文件缺失时记录可诊断信息（不把路径/内容暴露给模型） */
   private logScreenshotFailure(tool: string, path: string, raw: McpToolResult): void {
     const text = raw.content
-      .filter(part => part.type === 'text')
-      .map(part => (part.type === 'text' ? part.text : ''))
+      .filter((part) => part.type === 'text')
+      .map((part) => (part.type === 'text' ? part.text : ''))
       .join('\n')
       .slice(0, 1000);
     this.logger.warn(t('computer.screenshotFailed'), {
@@ -2163,8 +2179,8 @@ export class ComputerServiceImpl implements ComputerService {
   /** cua 工具错误 → 可读错误文本（code + message），供面板/工具直接展示 */
   private cuaErrorMessage(raw: McpToolResult): string {
     const text = raw.content
-      .filter(part => part.type === 'text')
-      .map(part => (part.type === 'text' ? part.text : ''))
+      .filter((part) => part.type === 'text')
+      .map((part) => (part.type === 'text' ? part.text : ''))
       .join('\n')
       .trim();
     const code = pickString(raw.structured, ['code']);
@@ -2198,7 +2214,7 @@ export class ComputerServiceImpl implements ComputerService {
 
   /** 读取主显示器尺寸（失败返回 null，不影响连接；连接期间不触发重连以免自我等待） */
   private async readScreenSize(client: McpClient): Promise<ComputerScreenInfo | null> {
-    if (!client.getTools().some(tool => tool.name === 'get_screen_size')) return null;
+    if (!client.getTools().some((tool) => tool.name === 'get_screen_size')) return null;
     try {
       const raw = await client.callTool(
         'get_screen_size',
@@ -2214,9 +2230,11 @@ export class ComputerServiceImpl implements ComputerService {
         return { width, height, scale };
       }
     } catch (err) {
-      this.logger.debug(t('computer.screenSizeFailed', {
-        error: err instanceof Error ? err.message : String(err),
-      }));
+      this.logger.debug(
+        t('computer.screenSizeFailed', {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      );
     }
     return null;
   }
@@ -2230,7 +2248,7 @@ export class ComputerServiceImpl implements ComputerService {
         stderr: 'pipe',
         windowsHide: true,
       });
-      const timeout = new Promise<null>(resolvePromise => {
+      const timeout = new Promise<null>((resolvePromise) => {
         timer = setTimeout(() => {
           try {
             proc.kill();

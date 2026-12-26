@@ -2,8 +2,9 @@
 // 环境检测：平台、架构、路径解析。
 
 import { existsSync, readFileSync } from 'node:fs';
-import { homedir, platform, arch } from 'node:os';
+import { arch, homedir, platform } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+
 import type { Environment, Platform } from './types';
 
 /**

@@ -8,12 +8,12 @@
 // - 单次失败不重试（瞬时错误除外）：空结果/截断 → 抛错，由调用方放弃本轮压缩
 
 import type { Environment } from '../../../core/types';
-import type { CompactionConfig, ContextMessage } from '../types';
 import type { LLMRouter } from '../../contracts';
 import type { UnifiedMessage, UnifiedRequest, UnifiedResponse } from '../../llm/types';
-import { loadPromptFile, renderTemplate } from '../prompt-loader';
+import { estimateMessagesTokens, estimateTextTokens } from '../budgeter/estimator';
 import { sanitizeMessages } from '../healer/pair-sanitize';
-import { estimateTextTokens, estimateMessagesTokens } from '../budgeter/estimator';
+import { loadPromptFile, renderTemplate } from '../prompt-loader';
+import type { CompactionConfig, ContextMessage } from '../types';
 
 /** 手动压缩附加焦点的引导语前缀 */
 const FOCUS_PREFIX = '\n\n本次压缩的附加焦点（优先保留以下内容）：';
@@ -28,7 +28,7 @@ const MESSAGE_TAIL_RATIO = 0.2;
  * 加载压缩指令（agent/prompt/compact/compaction.md；缺失则抛错，调用方放弃本轮压缩）。
  * @param focus 手动压缩时的附加焦点文本（可空）
  */
-export function loadCompactionInstruction(env: Environment, focus?: string): string {
+function loadCompactionInstruction(env: Environment, focus?: string): string {
   const template = loadPromptFile(env, 'compact/compaction.md');
   if (template.trim() === '') {
     throw new Error('compaction prompt missing (compaction.md)');
@@ -44,7 +44,7 @@ const MERGE_INSTRUCTION = `以上是待合并的已有摘要。请把它们合�
 - 不要输出“以下是合并结果”等元话语，只输出结构化简报。
 ${'{FOCUS}'}`;
 
-export interface SummarizeInput {
+interface SummarizeInput {
   env: Environment;
   config: CompactionConfig;
   llm: LLMRouter;
@@ -78,7 +78,7 @@ export function sanitizeCompactionRegion(region: readonly ContextMessage[]): Con
 }
 
 function sleep(ms: number): Promise<void> {
-  return new Promise(resolve => setTimeout(resolve, ms));
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /** 摘要超时（配置可能来自旧配置文件，运行时兜底） */
@@ -94,7 +94,7 @@ function isTransientSummaryError(err: unknown): boolean {
   if (typeof status === 'number') {
     return status === 408 || status === 429 || status >= 500;
   }
-  if (err instanceof TypeError) return true; // fetch failed
+  if (err instanceof TypeError) return true; // 获取失败
   const msg = err instanceof Error ? err.message : String(err);
   return /ECONNRESET|ETIMEDOUT|socket hang up|aborted|timeout|fetch failed/i.test(msg);
 }
@@ -136,11 +136,11 @@ async function completeSummaryWithTimeout(
 
 /** 被压缩区消息 → UnifiedMessage（与视图构建相同的转换口径） */
 function regionToUnifiedMessages(region: readonly ContextMessage[]): UnifiedMessage[] {
-  return region.map(m => ({
+  return region.map((m) => ({
     role: m.role,
     content: m.content,
     toolCallId: m.toolCallId,
-    toolCalls: m.toolCalls?.map(tc => ({
+    toolCalls: m.toolCalls?.map((tc) => ({
       id: tc.id,
       type: 'function' as const,
       function: { name: tc.name, arguments: tc.arguments },
@@ -164,7 +164,7 @@ function clampMessageForSummary(m: ContextMessage, budgetTokens: number): Contex
 }
 
 /** 按消息边界把 region 切成若干片，每片估算 ≤ budgetTokens */
-export function splitRegionByBudget(
+function splitRegionByBudget(
   region: readonly ContextMessage[],
   budgetTokens: number,
 ): ContextMessage[][] {
@@ -230,10 +230,11 @@ async function mergeSummaries(
   instruction: string,
 ): Promise<string> {
   const { config, llm, summaryModelId } = input;
-  const text = summaries
-    .map((s, i) => `--- 摘要片段 ${i + 1} ---\n${s.trim()}`)
-    .join('\n\n');
-  const mergeInstruction = MERGE_INSTRUCTION.replace('{FOCUS}', instruction ? `\n\n${instruction}` : '');
+  const text = summaries.map((s, i) => `--- 摘要片段 ${i + 1} ---\n${s.trim()}`).join('\n\n');
+  const mergeInstruction = MERGE_INSTRUCTION.replace(
+    '{FOCUS}',
+    instruction ? `\n\n${instruction}` : '',
+  );
   const response = await completeSummaryWithTimeout(
     llm,
     {
@@ -271,7 +272,9 @@ export async function summarizeRegion(input: SummarizeInput): Promise<string> {
     input.maxInputTokens ?? config.maxSummaryInputTokens ?? 200_000,
   );
   const fixedTokens =
-    estimateTextTokens(staticSystemPrompt) + estimateTextTokens(instruction) + SUMMARY_PROTOCOL_MARGIN;
+    estimateTextTokens(staticSystemPrompt) +
+    estimateTextTokens(instruction) +
+    SUMMARY_PROTOCOL_MARGIN;
   const budget = maxInput - fixedTokens;
   if (budget < 2000) {
     throw new SummarizeError(
@@ -279,7 +282,7 @@ export async function summarizeRegion(input: SummarizeInput): Promise<string> {
     );
   }
 
-  const priors = (priorSummaries ?? []).map(s => s.trim()).filter(s => s !== '');
+  const priors = (priorSummaries ?? []).map((s) => s.trim()).filter((s) => s !== '');
   const regionTokens = estimateMessagesTokens(region);
 
   // 无需分片：单次摘要（含 priorSummaries 合并进指令尾部）
@@ -299,7 +302,9 @@ export async function summarizeRegion(input: SummarizeInput): Promise<string> {
 
   // 合并摘要：片摘要总量通常远小于 maxInput；极端情况下再做一层压缩合并
   const mergedInputTokens =
-    estimateTextTokens(partSummaries.join('\n\n')) + estimateTextTokens(instruction) + SUMMARY_PROTOCOL_MARGIN;
+    estimateTextTokens(partSummaries.join('\n\n')) +
+    estimateTextTokens(instruction) +
+    SUMMARY_PROTOCOL_MARGIN;
   if (mergedInputTokens <= maxInput) {
     return await mergeSummaries(input, partSummaries, instruction);
   }
@@ -323,9 +328,4 @@ export async function summarizeRegion(input: SummarizeInput): Promise<string> {
     merged.push(await mergeSummaries(input, g, instruction));
   }
   return merged.length === 1 ? merged[0] : await mergeSummaries(input, merged, instruction);
-}
-
-/** 摘要请求的输入 token 估算（测试/遥测用） */
-export function estimateSummaryRequestTokens(staticSystemPrompt: string, region: ContextMessage[]): number {
-  return estimateTextTokens(staticSystemPrompt) + estimateMessagesTokens(region) + SUMMARY_PROTOCOL_MARGIN;
 }

@@ -5,12 +5,12 @@
 // PUT    /api/model-archives/:modelId     —— 保存/覆盖档案（第二页手工编辑）
 // DELETE /api/model-archives/:modelId     —— 删除档案
 
-import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
+import { findModelInProviders } from '../../../core/provider-utils';
 import type { ConfigService, ServiceRegistry } from '../../../core/types';
 import { ServiceNames } from '../../../core/types';
-import { findModelInProviders } from '../../../core/provider-utils';
 import { normalizeArchiveText } from '../../model-archive/store';
 import type { ModelArchiveService } from '../../model-archive/types';
+import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
 
 function resolveService(services: ServiceRegistry): ModelArchiveService | null {
   return services.tryResolve<ModelArchiveService>(ServiceNames.MODEL_ARCHIVE);

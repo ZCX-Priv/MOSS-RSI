@@ -1,10 +1,11 @@
-// tools/web/search/engines.test.ts
+// src/modules/tools/web/search/engines.test.ts
 // 三引擎解析器与 URL 构造单测（纯 fixture，不联网）。
 
-import { describe, it, expect } from 'bun:test';
-import { decodeBingUrl, parseBingResults, buildBingUrl } from './engines/bing';
-import { parseBaiduResults, buildBaiduUrl } from './engines/baidu';
-import { parseSogouResults, buildSogouUrl } from './engines/sogou';
+import { describe, expect, it } from 'bun:test';
+
+import { buildBaiduUrl, parseBaiduResults } from './engines/baidu';
+import { buildBingUrl, decodeBingUrl, parseBingResults } from './engines/bing';
+import { buildSogouUrl, parseSogouResults } from './engines/sogou';
 import { EngineRequestError } from './types';
 
 const BING_HTML = `
@@ -115,7 +116,9 @@ describe('Baidu', () => {
   });
 
   it('安全验证页抛 challenge', () => {
-    expect(() => parseBaiduResults('<html><body>百度安全验证</body></html>')).toThrow(EngineRequestError);
+    expect(() => parseBaiduResults('<html><body>百度安全验证</body></html>')).toThrow(
+      EngineRequestError,
+    );
   });
 
   it('URL 构造含 tn/pn/rn/gpc', () => {
@@ -143,7 +146,9 @@ describe('Sogou', () => {
   });
 
   it('验证码/反爬页抛 challenge', () => {
-    expect(() => parseSogouResults('<html><body>antispider</body></html>')).toThrow(EngineRequestError);
+    expect(() => parseSogouResults('<html><body>antispider</body></html>')).toThrow(
+      EngineRequestError,
+    );
   });
 
   it('URL 构造 page 从 1 开始，含 s_from/tsn', () => {

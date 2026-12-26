@@ -1,4 +1,4 @@
-// read/handlers/video.ts
+// src/modules/tools/read/handlers/video.ts
 // 视频文件读取：不做解码/首帧，仅返回「基础文件信息 + 容器元数据」供 LLM 了解视频概况。
 //
 // 纯 JS、有界 IO（全程 openSync + readSync 偏移读取，绝不整读文件）：
@@ -11,20 +11,47 @@
 
 import { closeSync, openSync, readSync, statSync } from 'node:fs';
 import { extname } from 'node:path';
+
 import type { ToolResult } from '../../types';
 
 /** 视频扩展名（与 shared/analysis-dir.ts 的 VIDEO_ASSET_EXTS 语义一致） */
 const VIDEO_EXTS = new Set([
-  'mp4', 'm4v', 'mov', 'qt', 'avi', 'wmv', 'asf', 'mkv', 'webm', 'flv',
-  '3gp', '3g2', 'mpeg', 'mpg', 'ogv', 'rmvb',
+  'mp4',
+  'm4v',
+  'mov',
+  'qt',
+  'avi',
+  'wmv',
+  'asf',
+  'mkv',
+  'webm',
+  'flv',
+  '3gp',
+  '3g2',
+  'mpeg',
+  'mpg',
+  'ogv',
+  'rmvb',
 ]);
 
 /** 扩展名 → MIME */
 const MIME_BY_EXT: Record<string, string> = {
-  mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', qt: 'video/quicktime',
-  avi: 'video/x-msvideo', wmv: 'video/x-ms-wmv', asf: 'video/x-ms-asf', mkv: 'video/x-matroska',
-  webm: 'video/webm', flv: 'video/x-flv', '3gp': 'video/3gpp', '3g2': 'video/3gpp2',
-  mpeg: 'video/mpeg', mpg: 'video/mpeg', ogv: 'video/ogg', rmvb: 'application/vnd.rn-realmedia-vbr',
+  mp4: 'video/mp4',
+  m4v: 'video/mp4',
+  mov: 'video/quicktime',
+  qt: 'video/quicktime',
+  avi: 'video/x-msvideo',
+  wmv: 'video/x-ms-wmv',
+  asf: 'video/x-ms-asf',
+  mkv: 'video/x-matroska',
+  webm: 'video/webm',
+  flv: 'video/x-flv',
+  '3gp': 'video/3gpp',
+  '3g2': 'video/3gpp2',
+  mpeg: 'video/mpeg',
+  mpg: 'video/mpeg',
+  ogv: 'video/ogg',
+  rmvb: 'application/vnd.rn-realmedia-vbr',
 };
 
 /** moov / 单个 box 解析允许读取的最大字节数（防超大容器撑爆内存） */
@@ -79,7 +106,12 @@ interface IsoBox {
 }
 
 /** 遍历 [start, end) 区间内的同级 box（基于 fd 偏移读取 box 头） */
-function* iterIsoBoxes(fd: number, start: number, end: number, fileSize: number): Generator<IsoBox> {
+function* iterIsoBoxes(
+  fd: number,
+  start: number,
+  end: number,
+  fileSize: number,
+): Generator<IsoBox> {
   let off = start;
   while (off + 8 <= end) {
     const head = readRange(fd, off, 16, fileSize);
@@ -150,7 +182,10 @@ function parseMvhd(moov: Buffer, box: IsoBox): number | undefined {
 }
 
 /** 解析单个 trak：返回 handler 类型与（视频轨的）编码/宽高 */
-function parseTrak(moov: Buffer, trak: IsoBox): {
+function parseTrak(
+  moov: Buffer,
+  trak: IsoBox,
+): {
   handler: string;
   codec?: string;
   width?: number;
@@ -169,7 +204,9 @@ function parseTrak(moov: Buffer, trak: IsoBox): {
       handler = moov.toString('latin1', hdlr.dataStart + 8, hdlr.dataStart + 12);
     }
 
-    const result: { handler: string; codec?: string; width?: number; height?: number } = { handler };
+    const result: { handler: string; codec?: string; width?: number; height?: number } = {
+      handler,
+    };
 
     const minf = findIsoBox(mdiaChildren, 'minf');
     const stbl = minf ? findIsoBox(listIsoBoxes(moov, minf.dataStart, minf.dataEnd), 'stbl') : null;
@@ -375,7 +412,8 @@ function parseMatroska(fd: number, fileSize: number): VideoMeta | null {
     }
   }
 
-  if (durationTicks > 0 && timecodeScale > 0) meta.durationSec = (durationTicks * timecodeScale) / 1e9;
+  if (durationTicks > 0 && timecodeScale > 0)
+    meta.durationSec = (durationTicks * timecodeScale) / 1e9;
   meta.width = width;
   meta.height = height;
   meta.codec = codec;
@@ -423,7 +461,14 @@ export function readVideo(path: string): ToolResult {
     let fd: number | null = null;
     try {
       fd = openSync(path, 'r');
-      if (ext === 'mp4' || ext === 'm4v' || ext === 'mov' || ext === 'qt' || ext === '3gp' || ext === '3g2') {
+      if (
+        ext === 'mp4' ||
+        ext === 'm4v' ||
+        ext === 'mov' ||
+        ext === 'qt' ||
+        ext === '3gp' ||
+        ext === '3g2'
+      ) {
         meta = parseIsoBmff(fd, size);
       } else if (ext === 'webm' || ext === 'mkv') {
         meta = parseMatroska(fd, size);
@@ -456,7 +501,9 @@ export function readVideo(path: string): ToolResult {
     if (meta.width && meta.height) lines.push(`- resolution: ${meta.width}x${meta.height}`);
     if (meta.codec) lines.push(`- video codec: ${meta.codec}`);
     if (meta.tracks) {
-      lines.push(`- tracks: video=${meta.tracks.video}, audio=${meta.tracks.audio}, other=${meta.tracks.other}`);
+      lines.push(
+        `- tracks: video=${meta.tracks.video}, audio=${meta.tracks.audio}, other=${meta.tracks.other}`,
+      );
     }
   } else {
     lines.push('- note: container metadata not parsed (unsupported or unreadable container)');

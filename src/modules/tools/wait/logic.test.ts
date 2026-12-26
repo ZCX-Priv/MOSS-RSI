@@ -3,13 +3,14 @@
 // 不依赖任何服务实例；执行入口的服务编排由人工/集成验证覆盖。
 
 import { describe, expect, test } from 'bun:test';
+
 import {
-  WAIT_LIMITS,
   judgeConditions,
   normalizeConditions,
   parseDuration,
   parseUntil,
   resolveWindow,
+  WAIT_LIMITS,
 } from './logic';
 
 describe('parseDuration', () => {
@@ -104,7 +105,10 @@ describe('normalizeConditions', () => {
 
   test('终端与工具条件的默认会话', () => {
     const r = normalizeConditions(
-      [{ kind: 'terminal', terminalId: 't1' }, { kind: 'tool', toolCallId: 'tc1' }],
+      [
+        { kind: 'terminal', terminalId: 't1' },
+        { kind: 'tool', toolCallId: 'tc1' },
+      ],
       defaults,
     );
     expect(r.ok).toBe(true);

@@ -13,7 +13,7 @@ import { ServiceNames } from '../../core/types';
 import { computeBindHost } from '../server/index';
 import type { ServerInstance } from '../server/types';
 import type { HttpRequest, HttpResponse, Route } from '../server/types';
-import { RemoteAuth, isValidPin } from './auth';
+import { isValidPin, RemoteAuth } from './auth';
 import { RemoteGuard } from './guard';
 import { RemoteService } from './service';
 import type { RemotePasswordsView, RemoteStatusSnapshot } from './types';
@@ -22,7 +22,6 @@ import type { RemotePasswordsView, RemoteStatusSnapshot } from './types';
 const REBIND_DELAY_MS = 300;
 
 class RemoteModule implements Module {
-
   private ctx!: ModuleContext;
   private auth!: RemoteAuth;
   private service!: RemoteService;
@@ -35,7 +34,6 @@ class RemoteModule implements Module {
     this.auth = new RemoteAuth(remoteDir);
     // 密码/令牌读取与隧道恢复移到 warmup：启动路径只注册门卫与路由，
     // 远程关闭（默认）时无任何请求依赖已加载的密码。
-
 
     // server 模块先于 remote 初始化（kernel 固定顺序），直接 resolve
     this.server = ctx.services.resolve<ServerInstance>(ServiceNames.SERVER_INSTANCE);
@@ -77,13 +75,11 @@ class RemoteModule implements Module {
       });
     }
     // cloudflared 子进程随 MOSS 重启被杀：恢复上次开启的隧道（网络探测/下载放后台）
-    void this.service
-      .restoreTunnelIfNeeded()
-      .catch((err: unknown) => {
-        ctx.logger.warn(t('remote.started'), {
-          error: err instanceof Error ? err.message : String(err),
-        });
+    void this.service.restoreTunnelIfNeeded().catch((err: unknown) => {
+      ctx.logger.warn(t('remote.started'), {
+        error: err instanceof Error ? err.message : String(err),
       });
+    });
   }
 
   async destroy(): Promise<void> {
@@ -98,15 +94,55 @@ class RemoteModule implements Module {
   private buildRoutes(): Route[] {
     return [
       { method: 'GET', pattern: '/api/remote/status', handler: this.handleStatus(), auth: true },
-      { method: 'POST', pattern: '/api/remote/enable', handler: this.handleSetEnabled(true), auth: true },
-      { method: 'POST', pattern: '/api/remote/disable', handler: this.handleSetEnabled(false), auth: true },
+      {
+        method: 'POST',
+        pattern: '/api/remote/enable',
+        handler: this.handleSetEnabled(true),
+        auth: true,
+      },
+      {
+        method: 'POST',
+        pattern: '/api/remote/disable',
+        handler: this.handleSetEnabled(false),
+        auth: true,
+      },
       { method: 'POST', pattern: '/api/remote/lan', handler: this.handleLanToggle(), auth: true },
-      { method: 'POST', pattern: '/api/remote/lan/password', handler: this.handleLanPassword(), auth: true },
-      { method: 'POST', pattern: '/api/remote/lan-ip', handler: this.handleLanIpOverride(), auth: true },
-      { method: 'POST', pattern: '/api/remote/tunnel/start', handler: this.handleTunnelStart(), auth: true },
-      { method: 'POST', pattern: '/api/remote/tunnel/stop', handler: this.handleTunnelStop(), auth: true },
-      { method: 'POST', pattern: '/api/remote/tunnel/password', handler: this.handleTunnelPassword(), auth: true },
-      { method: 'GET', pattern: '/api/remote/passwords', handler: this.handlePasswords(), auth: true },
+      {
+        method: 'POST',
+        pattern: '/api/remote/lan/password',
+        handler: this.handleLanPassword(),
+        auth: true,
+      },
+      {
+        method: 'POST',
+        pattern: '/api/remote/lan-ip',
+        handler: this.handleLanIpOverride(),
+        auth: true,
+      },
+      {
+        method: 'POST',
+        pattern: '/api/remote/tunnel/start',
+        handler: this.handleTunnelStart(),
+        auth: true,
+      },
+      {
+        method: 'POST',
+        pattern: '/api/remote/tunnel/stop',
+        handler: this.handleTunnelStop(),
+        auth: true,
+      },
+      {
+        method: 'POST',
+        pattern: '/api/remote/tunnel/password',
+        handler: this.handleTunnelPassword(),
+        auth: true,
+      },
+      {
+        method: 'GET',
+        pattern: '/api/remote/passwords',
+        handler: this.handlePasswords(),
+        auth: true,
+      },
     ];
   }
 
@@ -137,7 +173,11 @@ class RemoteModule implements Module {
         this.service.stopTunnel();
       }
       // 绑定规则与启动时同源（computeBindHost）：dev 未开远程→回环；开启→0.0.0.0
-      const hostname = computeBindHost({ remote: { enabled }, security: cfg.security, server: cfg.server });
+      const hostname = computeBindHost({
+        remote: { enabled },
+        security: cfg.security,
+        server: cfg.server,
+      });
       this.scheduleRebind(hostname);
       this.ctx.logger.info(t(enabled ? 'remote.enabled' : 'remote.disabled'), { hostname });
       return { status: 200, body: { rebound: true, enabled, hostname } };
@@ -288,11 +328,14 @@ class RemoteModule implements Module {
         .then(() => {
           this.ctx.logger.info(t('remote.rebound', { hostname }));
         })
-        .catch(err => {
+        .catch((err) => {
           // rebind 失败时 server 内部已按原 hostname 回滚
-          this.ctx.logger.error(t('remote.rebindFailed', {
-            error: err instanceof Error ? err.message : String(err),
-          }), { hostname });
+          this.ctx.logger.error(
+            t('remote.rebindFailed', {
+              error: err instanceof Error ? err.message : String(err),
+            }),
+            { hostname },
+          );
         });
     }, REBIND_DELAY_MS);
   }

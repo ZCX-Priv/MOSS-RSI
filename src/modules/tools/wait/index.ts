@@ -10,19 +10,19 @@
 // 条件判定依赖四个服务：server.instance（会话运行态）、agent.engine（会话存在性/工具调用状态）、
 // terminal.service（命令忙闲）、agent.bus（智能体运行状态）。目标在启动时校验，已结束的目标视为已满足。
 
-import type { ToolContext, ToolResult } from '../types';
-import { errorResult } from '../types';
 import { ServiceNames } from '../../../core/types';
+import type { AgentBus, AgentBusMember } from '../../agent-bus/types';
 import type { ServerInstanceLike } from '../../contracts';
 import type { TerminalService } from '../../terminal/types';
-import type { AgentBus, AgentBusMember } from '../../agent-bus/types';
+import type { ToolContext, ToolResult } from '../types';
+import { errorResult } from '../types';
 import {
-  WAIT_LIMITS,
   judgeConditions,
   normalizeConditions,
-  resolveWindow,
   type NormalizedCondition,
   type ResolvedWindow,
+  resolveWindow,
+  WAIT_LIMITS,
   type WaitMatch,
   type WaitTimeInput,
 } from './logic';
@@ -30,7 +30,9 @@ import {
 /** agent 引擎中 wait 需要的最小能力（结构类型，避免跨模块强依赖） */
 interface AgentEngineLike {
   getTask?: (id: string) => unknown;
-  getLiveDraft?: (sessionId: string) => { toolCalls?: Array<{ id: string; status: string }> } | null;
+  getLiveDraft?: (
+    sessionId: string,
+  ) => { toolCalls?: Array<{ id: string; status: string }> } | null;
 }
 
 interface WaitParams {
@@ -110,7 +112,11 @@ function findAgentMember(
  * 启动校验：目标存在、条件结构合法、禁止自等。
  * 返回 null 表示通过；返回字符串表示错误原因。
  */
-function validateTargets(conditions: NormalizedCondition[], ctx: ToolContext, deps: Deps): string | null {
+function validateTargets(
+  conditions: NormalizedCondition[],
+  ctx: ToolContext,
+  deps: Deps,
+): string | null {
   if (conditions.length === 0) return null;
 
   const needsSession = conditions.some((c) => c.kind === 'session' || c.kind === 'tool');
@@ -122,7 +128,10 @@ function validateTargets(conditions: NormalizedCondition[], ctx: ToolContext, de
       return '会话存储服务不可用（agent.engine 未暴露 getTask）';
     }
   }
-  if (conditions.some((c) => c.kind === 'tool') && (!deps.engine || typeof deps.engine.getLiveDraft !== 'function')) {
+  if (
+    conditions.some((c) => c.kind === 'tool') &&
+    (!deps.engine || typeof deps.engine.getLiveDraft !== 'function')
+  ) {
     return '工具调用状态服务不可用（agent.engine 未暴露 getLiveDraft）';
   }
 
@@ -170,7 +179,7 @@ function validateTargets(conditions: NormalizedCondition[], ctx: ToolContext, de
       continue;
     }
 
-    // tool
+    // 工具
     if (c.sessionId === ctx.sessionId && c.toolCallId === ctx.toolCallId) {
       return `conditions[${i}] 不能等待当前工具调用自身（会死锁）`;
     }
@@ -183,7 +192,11 @@ function validateTargets(conditions: NormalizedCondition[], ctx: ToolContext, de
 }
 
 /** 逐条件评估当前状态 */
-function evaluateConditions(conditions: NormalizedCondition[], ctx: ToolContext, deps: Deps): ConditionState[] {
+function evaluateConditions(
+  conditions: NormalizedCondition[],
+  ctx: ToolContext,
+  deps: Deps,
+): ConditionState[] {
   return conditions.map((c, index) => {
     if (c.kind === 'agent') {
       const target = [c.agentId, c.sessionId].filter(Boolean).join('/');
@@ -192,7 +205,13 @@ function evaluateConditions(conditions: NormalizedCondition[], ctx: ToolContext,
       }
       const member = findAgentMember(deps.bus, resolveRoot(ctx, deps), c);
       if (!member) {
-        return { index, kind: c.kind, target, satisfied: true, detail: '智能体已结束（总线中不存在）' };
+        return {
+          index,
+          kind: c.kind,
+          target,
+          satisfied: true,
+          detail: '智能体已结束（总线中不存在）',
+        };
       }
       const running = member.status === 'running';
       return {
@@ -283,11 +302,14 @@ function buildResult(
   defaultLimitMs: number,
 ): ToolResult {
   const elapsedMs = Math.max(0, now - startedAt);
-  const outcomeLabel = outcome === 'satisfied' ? '已满足' : outcome === 'timedOut' ? '已超时' : '已中止';
+  const outcomeLabel =
+    outcome === 'satisfied' ? '已满足' : outcome === 'timedOut' ? '已超时' : '已中止';
   const lines: string[] = [`等待结果：${outcomeLabel}（耗时 ${formatSeconds(elapsedMs)}s）`];
 
   if (timeGiven) {
-    lines.push(`时间条件：${timeDone ? '已到达' : '未到达'}（目标 ${new Date(window.endAt).toISOString()}）`);
+    lines.push(
+      `时间条件：${timeDone ? '已到达' : '未到达'}（目标 ${new Date(window.endAt).toISOString()}）`,
+    );
   } else if (states.length > 0) {
     lines.push(`等待窗口：未指定时间，使用默认上限 ${(defaultLimitMs / 60_000).toFixed(0)} 分钟`);
   }
@@ -327,10 +349,25 @@ export default {
   async execute(params: unknown, ctx: ToolContext): Promise<ToolResult> {
     const p = (params ?? {}) as WaitParams;
     const cfg = ctx.toolConfig ?? {};
-    const defaultTimeoutMs = readInt(cfg.defaultTimeoutMs, DEFAULTS.defaultTimeoutMs, 1_000, WAIT_LIMITS.maxDurationMs);
-    const maxTimeoutMs = readInt(cfg.maxTimeoutMs, DEFAULTS.maxTimeoutMs, 1_000, WAIT_LIMITS.maxDurationMs);
+    const defaultTimeoutMs = readInt(
+      cfg.defaultTimeoutMs,
+      DEFAULTS.defaultTimeoutMs,
+      1_000,
+      WAIT_LIMITS.maxDurationMs,
+    );
+    const maxTimeoutMs = readInt(
+      cfg.maxTimeoutMs,
+      DEFAULTS.maxTimeoutMs,
+      1_000,
+      WAIT_LIMITS.maxDurationMs,
+    );
     const pollIntervalMs = readInt(cfg.pollIntervalMs, DEFAULTS.pollIntervalMs, 100, 10_000);
-    const progressIntervalMs = readInt(cfg.progressIntervalMs, DEFAULTS.progressIntervalMs, 1_000, 600_000);
+    const progressIntervalMs = readInt(
+      cfg.progressIntervalMs,
+      DEFAULTS.progressIntervalMs,
+      1_000,
+      600_000,
+    );
     const maxConditions = readInt(cfg.maxConditions, DEFAULTS.maxConditions, 1, 64);
     const match: WaitMatch = p.match === 'any' ? 'any' : 'all';
     const quiet = p.quiet === true;
@@ -339,7 +376,10 @@ export default {
       (typeof p.time?.duration === 'string' && p.time.duration.trim() !== '') ||
       (typeof p.time?.until === 'string' && p.time.until.trim() !== '');
 
-    const normalized = normalizeConditions(p.conditions, { sessionId: ctx.sessionId, maxConditions });
+    const normalized = normalizeConditions(p.conditions, {
+      sessionId: ctx.sessionId,
+      maxConditions,
+    });
     if (!normalized.ok) return errorResult(normalized.error);
     const conditions = normalized.value;
 
@@ -355,7 +395,10 @@ export default {
     const timePast = timeGiven && window.endAt <= startedAt;
     // 硬上限（30 分钟）与条件等待的兜底截止
     const hardEndAt = startedAt + WAIT_LIMITS.maxDurationMs;
-    const condDeadline = Math.min(timePast || !timeGiven ? startedAt + defaultTimeoutMs : window.endAt, hardEndAt);
+    const condDeadline = Math.min(
+      timePast || !timeGiven ? startedAt + defaultTimeoutMs : window.endAt,
+      hardEndAt,
+    );
 
     const deps = resolveDeps(ctx);
     const invalid = validateTargets(conditions, ctx, deps);
@@ -366,28 +409,81 @@ export default {
     while (true) {
       const now = Date.now();
       const states = evaluateConditions(conditions, ctx, deps);
-      const condDone = judgeConditions(states.map((s) => s.satisfied), match);
+      const condDone = judgeConditions(
+        states.map((s) => s.satisfied),
+        match,
+      );
       const timeDone = timeGiven ? timePast || now >= window.endAt : true;
 
       if (ctx.signal?.aborted) {
-        return buildResult('aborted', startedAt, now, match, window, timeGiven, timeDone, states, defaultTimeoutMs);
+        return buildResult(
+          'aborted',
+          startedAt,
+          now,
+          match,
+          window,
+          timeGiven,
+          timeDone,
+          states,
+          defaultTimeoutMs,
+        );
       }
 
       if (conditions.length === 0) {
         if (timeDone) {
-          return buildResult('satisfied', startedAt, now, match, window, timeGiven, timeDone, states, defaultTimeoutMs);
+          return buildResult(
+            'satisfied',
+            startedAt,
+            now,
+            match,
+            window,
+            timeGiven,
+            timeDone,
+            states,
+            defaultTimeoutMs,
+          );
         }
       } else if (condDone && timeDone) {
-        return buildResult('satisfied', startedAt, now, match, window, timeGiven, timeDone, states, defaultTimeoutMs);
+        return buildResult(
+          'satisfied',
+          startedAt,
+          now,
+          match,
+          window,
+          timeGiven,
+          timeDone,
+          states,
+          defaultTimeoutMs,
+        );
       }
 
       const deadline = conditions.length === 0 ? window.endAt : condDeadline;
       if (now >= Math.min(deadline, hardEndAt)) {
         if (conditions.length === 0) {
           // 兜底：纯时间窗口已到（正常路径已在上方返回）
-          return buildResult('satisfied', startedAt, now, match, window, timeGiven, timeDone, states, defaultTimeoutMs);
+          return buildResult(
+            'satisfied',
+            startedAt,
+            now,
+            match,
+            window,
+            timeGiven,
+            timeDone,
+            states,
+            defaultTimeoutMs,
+          );
         }
-        return buildResult('timedOut', startedAt, now, match, window, timeGiven, timeDone, states, defaultTimeoutMs);
+        return buildResult(
+          'timedOut',
+          startedAt,
+          now,
+          match,
+          window,
+          timeGiven,
+          timeDone,
+          states,
+          defaultTimeoutMs,
+        );
       }
 
       if (!quiet && now - lastProgress >= progressIntervalMs) {

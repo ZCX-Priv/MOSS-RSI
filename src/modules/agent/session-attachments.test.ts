@@ -4,11 +4,13 @@
 //   2. 新 SessionStore 实例从同一 dataDir 重新加载 → 字段往返不丢（模拟进程重启）
 //   3. 无附件时该字段不写入（保持旧数据紧凑）
 
-import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
-import { mkdtempSync, rmSync, readFileSync, existsSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Logger, Environment } from '../../core/types';
+
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+
+import type { Environment, Logger } from '../../core/types';
 import { SessionStore } from './session';
 
 const logger: Logger = {

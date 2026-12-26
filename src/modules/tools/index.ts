@@ -3,31 +3,29 @@
 // 工具从 tools 目录的「tool.json + index.ts」结构加载，新增工具只需加目录。
 // 支持配置热重载（enabled 变更即时生效）和文件级增量热重载（tool.json/index.ts 变更即时生效）。
 
-import { t } from '../../core/i18n';
-import type { Module, ModuleContext, } from '../../core/types';
-import { ServiceNames } from '../../core/types';
+import { existsSync, type FSWatcher, mkdirSync, readdirSync, statSync, watch } from 'node:fs';
 import { join } from 'node:path';
-import { existsSync, statSync, watch, mkdirSync, readdirSync, type FSWatcher } from 'node:fs';
-import { ToolRegistryImpl } from './registry';
-import { createSkillRegistry } from './shared/skill-registry';
-import { createWorkspaceRegistry } from './shared/workspace-registry';
-import { createCommandRegistry } from './use_command/registry';
-import { builtinToolNames } from './manifest';
+
+import { t } from '../../core/i18n';
+import type { Module, ModuleContext } from '../../core/types';
+import { ServiceNames } from '../../core/types';
 import {
   loadToolDescriptorsFromDir,
   loadToolDescriptorsFromPrebuilt,
   loadToolFromDir,
   resolveBuiltinDir,
 } from './loader';
-import type { Tool } from './types';
+import { builtinToolNames } from './manifest';
+import { ToolRegistryImpl } from './registry';
 import type { SkillRegistry } from './shared/skill-registry';
-import type { WorkspaceRegistry } from './shared/workspace-registry';
+import { createSkillRegistry } from './shared/skill-registry';
+import { createWorkspaceRegistry } from './shared/workspace-registry';
+import type { Tool } from './types';
+import { createCommandRegistry } from './use_command/registry';
 
 class ToolsModule implements Module {
-
   private registry: ToolRegistryImpl | null = null;
   private skillRegistry: SkillRegistry | null = null;
-  private workspaceRegistry: WorkspaceRegistry | null = null;
   /** 已加载的内置工具（含 disabled 的，供 config 热重载启用时直接注册） */
   private loadedBuiltinTools: Tool[] = [];
   private builtinWatcher?: FSWatcher;
@@ -36,13 +34,11 @@ class ToolsModule implements Module {
   private toolSignatures = new Map<string, Map<string, string>>();
 
   async initialize(ctx: ModuleContext): Promise<void> {
-
     this.registry = new ToolRegistryImpl(ctx.logger, ctx.config);
     // 技能/命令注册表立即返回：技能播种与文件扫描在 warmup 后台执行
     const skillRegistry = createSkillRegistry(ctx.env, ctx.logger, ctx.eventBus, ctx.config);
     this.skillRegistry = skillRegistry;
     const workspaceRegistry = createWorkspaceRegistry(ctx.env, ctx.logger);
-    this.workspaceRegistry = workspaceRegistry;
     const commandRegistry = createCommandRegistry(ctx.env, ctx.logger, ctx.eventBus);
 
     // 1. 加载并注册内置工具（生产读预生成清单，一次 IO；按 config 过滤启用状态）
@@ -141,7 +137,9 @@ class ToolsModule implements Module {
     for (const tool of tools) {
       // 不允许覆盖内置工具
       if (builtinToolNames().has(tool.name)) {
-        ctx.logger.warn(t('tools.customConflictsBuiltin', { name: tool.name, dir: tool.sourceDir ?? '' }));
+        ctx.logger.warn(
+          t('tools.customConflictsBuiltin', { name: tool.name, dir: tool.sourceDir ?? '' }),
+        );
         continue;
       }
       this.registry!.register(tool);
@@ -162,7 +160,7 @@ class ToolsModule implements Module {
       pendingFullReload = false;
       if (needFull) {
         // filename 不可得（Windows recursive watch 偶发 null/Buffer）：全量重载兜底
-        this.fullReload(builtinDir, ctx, 'builtin').catch(err => {
+        this.fullReload(builtinDir, ctx, 'builtin').catch((err) => {
           ctx.logger.error(t('tools.builtinReloadFailed'), {
             error: err instanceof Error ? err.message : String(err),
           });
@@ -170,7 +168,7 @@ class ToolsModule implements Module {
         return;
       }
       for (const filename of files) {
-        this.reloadToolByFilename(builtinDir, filename, ctx, 'builtin').catch(err => {
+        this.reloadToolByFilename(builtinDir, filename, ctx, 'builtin').catch((err) => {
           ctx.logger.error(t('tools.builtinReloadFailed'), {
             error: err instanceof Error ? err.message : String(err),
           });
@@ -205,7 +203,7 @@ class ToolsModule implements Module {
       const needFull = pendingFullReload;
       pendingFullReload = false;
       if (needFull) {
-        this.fullReload(customDir, ctx, 'custom').catch(err => {
+        this.fullReload(customDir, ctx, 'custom').catch((err) => {
           ctx.logger.error(t('tools.customReloadFailed'), {
             error: err instanceof Error ? err.message : String(err),
           });
@@ -213,7 +211,7 @@ class ToolsModule implements Module {
         return;
       }
       for (const filename of files) {
-        this.reloadToolByFilename(customDir, filename, ctx, 'custom').catch(err => {
+        this.reloadToolByFilename(customDir, filename, ctx, 'custom').catch((err) => {
           ctx.logger.error(t('tools.customReloadFailed'), {
             error: err instanceof Error ? err.message : String(err),
           });
@@ -363,7 +361,9 @@ class ToolsModule implements Module {
     // 自定义工具不允许覆盖内置工具
     if (source === 'custom' && builtinToolNames().has(tool.name)) {
       this.registry.removeBySourceDir(toolDir);
-      ctx.logger.warn(t('tools.customConflictsBuiltinRemoved', { name: tool.name }), { dir: toolDir });
+      ctx.logger.warn(t('tools.customConflictsBuiltinRemoved', { name: tool.name }), {
+        dir: toolDir,
+      });
       this.notifyToolChanged(ctx, tool.name);
       return;
     }
@@ -375,7 +375,7 @@ class ToolsModule implements Module {
 
     // 如果是内置工具热重载，同步更新 loadedBuiltinTools 缓存
     if (source === 'builtin') {
-      const idx = this.loadedBuiltinTools.findIndex(t => t.sourceDir === toolDir);
+      const idx = this.loadedBuiltinTools.findIndex((t) => t.sourceDir === toolDir);
       if (idx >= 0) {
         this.loadedBuiltinTools[idx] = tool;
       } else {
@@ -390,7 +390,11 @@ class ToolsModule implements Module {
   }
 
   /** 全量重载某个来源的所有工具（回退方案） */
-  private async fullReload(rootDir: string, ctx: ModuleContext, source: 'builtin' | 'custom'): Promise<void> {
+  private async fullReload(
+    rootDir: string,
+    ctx: ModuleContext,
+    source: 'builtin' | 'custom',
+  ): Promise<void> {
     if (!this.registry) return;
     this.toolSignatures.clear();
 
@@ -402,7 +406,12 @@ class ToolsModule implements Module {
         }
       }
       // 重新加载
-      this.loadedBuiltinTools = await loadToolDescriptorsFromDir(rootDir, ctx.env, ctx.logger, 'builtin');
+      this.loadedBuiltinTools = await loadToolDescriptorsFromDir(
+        rootDir,
+        ctx.env,
+        ctx.logger,
+        'builtin',
+      );
       for (const tool of this.loadedBuiltinTools) {
         this.registry.register(tool);
       }

@@ -22,15 +22,8 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "verbatimModuleSyntax": false,
-    "types": ["bun-types"],
-    "baseUrl": ".",
-    "paths": {
-      "@core/*": ["src/core/*"],
-      "@plugins/*": ["plugins/*"],
-      "@utils/*": ["src/utils/*"],
-      "@cli/*": ["src/cli/*"]
-    }
+    "types": ["bun-types"]
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["node_modules", "dist", "webui"]
+  "exclude": ["node_modules", "dist", "UI"]
 }

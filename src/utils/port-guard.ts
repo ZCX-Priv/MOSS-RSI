@@ -20,7 +20,7 @@ import type { Logger } from '../core/types';
 import { killProcess, type PidInfo } from './pid';
 
 /** Windows 单进程信息（仅冲突时查询一次/进程） */
-export interface ProcessInfo {
+interface ProcessInfo {
   pid: number;
   parentPid: number;
   name: string;
@@ -29,7 +29,7 @@ export interface ProcessInfo {
   createdAt?: string;
 }
 
-export interface StartupPortResult {
+interface StartupPortResult {
   /** 最终使用的端口 */
   port: number;
   /** 是否发生端口漂移（配置端口不可用） */
@@ -38,7 +38,7 @@ export interface StartupPortResult {
   reclaimedPid?: number;
 }
 
-export interface StartupPortOptions {
+interface StartupPortOptions {
   configuredPort: number;
   host: string;
   autoPort: boolean;
@@ -60,7 +60,7 @@ export class LiveMossPortError extends Error {
 }
 
 /** 端口被非 MOSS 占用，且配置禁止 autoPort（上层必须失败并提示用户） */
-export class PortOccupiedError extends Error {
+class PortOccupiedError extends Error {
   readonly port: number;
   readonly ownerPid: number | null;
   constructor(port: number, ownerPid: number | null, detail: string) {
@@ -119,8 +119,7 @@ export function parseProcessInfoJson(raw: string): ProcessInfo | null {
 /** 查询单个 PID 的进程信息；Windows 专用，失败返回 null */
 function queryProcessInfo(pid: number): ProcessInfo | null {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const result = (Bun as any).spawnSync({
+    const result = Bun.spawnSync({
       cmd: [
         'powershell',
         '-NoProfile',
@@ -143,8 +142,7 @@ function queryProcessInfo(pid: number): ProcessInfo | null {
 function findListeningPid(port: number): number | null {
   if (process.platform !== 'win32') return null;
   try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const result = (Bun as any).spawnSync({
+    const result = Bun.spawnSync({
       cmd: ['netstat', '-ano', '-p', 'TCP'],
       stdout: 'pipe',
       stderr: 'pipe',
@@ -181,7 +179,8 @@ function looksLikeMoss(info: ProcessInfo, packageRoot: string): boolean {
   if (!isRuntimeImage(info.name)) return false;
   const cmd = info.commandLine.toLowerCase();
   if (!cmd) return false;
-  if (cmd.includes('src/main.ts') || cmd.includes('dist/server.js') || cmd.includes('moss')) return true;
+  if (cmd.includes('src/main.ts') || cmd.includes('dist/server.js') || cmd.includes('moss'))
+    return true;
   const root = packageRoot.trim().toLowerCase();
   return root.length > 0 && cmd.includes(root);
 }
@@ -276,11 +275,7 @@ export async function resolveStartupPort(opts: StartupPortOptions): Promise<Star
   }
 
   if (!looksLikeMoss(info, opts.packageRoot)) {
-    return switchOrFail(
-      opts,
-      `占用者是 ${info.name || '未知进程'}（非 MOSS）`,
-      ownerPid,
-    );
+    return switchOrFail(opts, `占用者是 ${info.name || '未知进程'}（非 MOSS）`, ownerPid);
   }
 
   // 是 MOSS：先确认是否健康存活；刚启动的实例给足健康检查时间，绝不误杀。
@@ -297,7 +292,11 @@ export async function resolveStartupPort(opts: StartupPortOptions): Promise<Star
     }
     // 仍不健康且启动不足 15s：出于“不自杀刚启动 MOSS”的硬约束，不 kill；
     // 交给 autoPort/失败路径，避免误杀正在初始化、暂时无法响应 health 的实例。
-    return switchOrFail(opts, `MOSS PID ${ownerPid} 启动不足 15s 且 health 未就绪，保守不回收`, ownerPid);
+    return switchOrFail(
+      opts,
+      `MOSS PID ${ownerPid} 启动不足 15s 且 health 未就绪，保守不回收`,
+      ownerPid,
+    );
   }
 
   // 老 MOSS 且不健康 = 残留：精确 kill 并等待端口释放。

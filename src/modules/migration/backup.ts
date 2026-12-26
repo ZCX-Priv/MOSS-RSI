@@ -5,11 +5,12 @@
 //   - 本文件只做「文件与 zip」的搬运和会话 JSON 的还原；
 //   - 会话热写入（engine.importSessions）与配置合并（config 服务）由 index.ts 编排。
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { AppConfig, ApiConfig } from '../../core/types';
-import type { Session } from '../agent/session';
+
 import { ErrorCode } from '../../core/error-codes';
+import type { ApiConfig, AppConfig } from '../../core/types';
+import type { Session } from '../agent/session';
 import { MigrationError } from './errors';
 import {
   BACKUP_API_FILE,
@@ -17,17 +18,17 @@ import {
   BACKUP_DIRS,
   BACKUP_FILES,
   BACKUP_SUBDIRS,
+  type BackupManifest,
   DATA_PREFIX,
   MANIFEST_ENTRY,
   MANIFEST_FORMAT_VERSION,
-  SKIP_DIR_NAMES,
   parseManifest,
   sanitizeApiConfig,
   sanitizeAppConfig,
-  type BackupManifest,
+  SKIP_DIR_NAMES,
 } from './manifest';
 
-export interface BackupEntry {
+interface BackupEntry {
   /** zip 内路径（data/<相对 ~/.moss 的路径> 或 manifest.json） */
   path: string;
   data: Uint8Array;
@@ -107,7 +108,10 @@ export function collectBackupEntries(opts: {
   });
   out.push({
     path: `${DATA_PREFIX}${BACKUP_API_FILE}`,
-    data: Buffer.from(JSON.stringify(sanitizeApiConfig(opts.apiConfig, opts.includeSecrets), null, 2), 'utf8'),
+    data: Buffer.from(
+      JSON.stringify(sanitizeApiConfig(opts.apiConfig, opts.includeSecrets), null, 2),
+      'utf8',
+    ),
   });
 
   return out;
@@ -132,10 +136,13 @@ export function countBackupEntries(entries: BackupEntry[]): Record<string, numbe
     else if (rel.startsWith('commands/')) counts.commands++;
     else if (rel.startsWith('memory/')) counts.memories++;
     else if (rel.startsWith('todo/')) counts.todos++;
-    else if (rel.startsWith('tasks/') && !rel.endsWith('/task.json') && rel.endsWith('.json')) counts.sessions++;
+    else if (rel.startsWith('tasks/') && !rel.endsWith('/task.json') && rel.endsWith('.json'))
+      counts.sessions++;
     else if (rel === 'task.json') {
       try {
-        const parsed = JSON.parse(Buffer.from(entry.data).toString('utf8')) as { groups?: unknown[] };
+        const parsed = JSON.parse(Buffer.from(entry.data).toString('utf8')) as {
+          groups?: unknown[];
+        };
         counts.groups = Array.isArray(parsed.groups) ? parsed.groups.length : 0;
       } catch {
         counts.groups = 0;
@@ -150,7 +157,10 @@ export function countBackupEntries(entries: BackupEntry[]): Record<string, numbe
 // ============================================================================
 
 /** 生成 zip 字节（DEFLATE 压缩） */
-export async function zipEntries(entries: BackupEntry[], manifest: BackupManifest): Promise<Uint8Array> {
+export async function zipEntries(
+  entries: BackupEntry[],
+  manifest: BackupManifest,
+): Promise<Uint8Array> {
   const JSZip = (await import('jszip')).default;
   const zip = new JSZip();
   zip.file(MANIFEST_ENTRY, JSON.stringify(manifest, null, 2));
@@ -296,7 +306,9 @@ function parseSessionJson(raw: string): Session | null {
     createdAt: typeof obj.createdAt === 'string' ? obj.createdAt : new Date().toISOString(),
     updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : new Date().toISOString(),
     totalTokens: typeof obj.totalTokens === 'number' ? obj.totalTokens : 0,
-    contextFiles: Array.isArray(obj.contextFiles) ? (obj.contextFiles as Session['contextFiles']) : [],
+    contextFiles: Array.isArray(obj.contextFiles)
+      ? (obj.contextFiles as Session['contextFiles'])
+      : [],
     ...(typeof obj.lastCwd === 'string' ? { lastCwd: obj.lastCwd } : {}),
     ...(typeof obj.msgSeq === 'number' ? { msgSeq: obj.msgSeq } : {}),
     ...(typeof obj.permissionMode === 'string'
@@ -339,7 +351,8 @@ export function parseBackupSessions(entries: BackupEntry[]): BackupSessionItem[]
     const dir = rel.slice('tasks/'.length, -'/task.json'.length);
     try {
       const list = JSON.parse(Buffer.from(entry.data).toString('utf8')) as unknown;
-      if (Array.isArray(list)) groupTasks.set(dir, list as Array<{ id?: unknown; title?: unknown }>);
+      if (Array.isArray(list))
+        groupTasks.set(dir, list as Array<{ id?: unknown; title?: unknown }>);
     } catch {
       // 组元信息损坏不影响会话本体
     }
@@ -354,16 +367,16 @@ export function parseBackupSessions(entries: BackupEntry[]): BackupSessionItem[]
 
     const dir = rel.slice('tasks/'.length, rel.lastIndexOf('/'));
     const groupId =
-      (typeof index[session.id]?.groupId === 'string' ? (index[session.id].groupId as string) : undefined) ??
-      (groups.find((g) => (typeof g.dir === 'string' ? g.dir : typeof g.id === 'string' ? g.id : '') === dir)
-        ?.id as string | undefined);
+      (typeof index[session.id]?.groupId === 'string'
+        ? (index[session.id].groupId as string)
+        : undefined) ??
+      (groups.find(
+        (g) => (typeof g.dir === 'string' ? g.dir : typeof g.id === 'string' ? g.id : '') === dir,
+      )?.id as string | undefined);
     const group = groups.find((g) => g.id === groupId);
     const groupName = typeof group?.name === 'string' ? group.name : '默认任务';
 
-    const taskTitle = groupTasks
-      .get(dir)
-      ?.find((t) => t.id === session.id)
-      ?.title;
+    const taskTitle = groupTasks.get(dir)?.find((t) => t.id === session.id)?.title;
     const title =
       typeof taskTitle === 'string' && taskTitle.trim()
         ? taskTitle.trim()

@@ -5,6 +5,7 @@
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+
 import type { Environment } from '../../core/types';
 
 /** 提示词子目录（相对 ~/.moss/agent 与包内 agent/） */
@@ -91,10 +92,7 @@ export function ensureContextPrompts(env: Environment): void {
 }
 
 /** 替换模板变量 {{VAR}}（未识别的占位符原样保留） */
-export function renderTemplate(
-  template: string,
-  vars: Record<string, string>,
-): string {
+export function renderTemplate(template: string, vars: Record<string, string>): string {
   return template.replace(/\{\{(\w+)\}\}/g, (match, key: string) =>
     Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : match,
   );

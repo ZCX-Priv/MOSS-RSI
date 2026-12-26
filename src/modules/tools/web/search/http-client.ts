@@ -1,4 +1,4 @@
-// tools/web/search/http-client.ts
+// src/modules/tools/web/search/http-client.ts
 // 搜索引擎 HTTP 加固层：浏览器头 / CookieJar / 限速 / 冷却熔断 / 单次重试 / 代理。
 //
 // 设计依据（真机实测）：
@@ -42,8 +42,10 @@ const COOLDOWN = {
 /** 每引擎固定一个 UA（与 Cookie 保持一致） */
 const USER_AGENTS: Record<EngineName, string> = {
   bing: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36',
-  baidu: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
-  sogou: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+  baidu:
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
+  sogou:
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
 };
 
 const SEC_CH_UA: Record<EngineName, string> = {
@@ -70,9 +72,10 @@ class CookieJar {
   /** 合并 Set-Cookie（支持 Bun 的 getSetCookie；不支持时退回单条 set-cookie） */
   mergeFrom(response: Response): void {
     const headers = response.headers as Headers & { getSetCookie?: () => string[] };
-    const list = typeof headers.getSetCookie === 'function'
-      ? headers.getSetCookie()
-      : [headers.get('set-cookie') ?? ''];
+    const list =
+      typeof headers.getSetCookie === 'function'
+        ? headers.getSetCookie()
+        : [headers.get('set-cookie') ?? ''];
     for (const raw of list) {
       if (!raw) continue;
       const pair = raw.split(';', 1)[0]?.trim();
@@ -142,10 +145,7 @@ function getSession(engine: EngineName): EngineSession {
   if (engine === 'bing') {
     // SearXNG 同款：_EDGE_V/_EDGE_S 是 Bing 的客户端标识 Cookie，可显著降低验证页概率
     cookies.put('_EDGE_V', '1');
-    cookies.put(
-      '_EDGE_S',
-      `F=1&SID=${randomHex(32)}&mkt=zh-cn&ui=zh-cn`,
-    );
+    cookies.put('_EDGE_S', `F=1&SID=${randomHex(32)}&mkt=zh-cn&ui=zh-cn`);
   }
 
   session = {
@@ -163,7 +163,9 @@ function getSession(engine: EngineName): EngineSession {
 }
 
 /** 冷却状态（编排器据此跳过引擎） */
-export function getEngineCooldown(engine: EngineName): { remainingMs: number; reason: string } | null {
+export function getEngineCooldown(
+  engine: EngineName,
+): { remainingMs: number; reason: string } | null {
   const session = getSession(engine);
   const remainingMs = session.cooldownUntil - Date.now();
   if (remainingMs <= 0) return null;
@@ -171,7 +173,7 @@ export function getEngineCooldown(engine: EngineName): { remainingMs: number; re
 }
 
 /** 标记引擎成功：清除冷却与失败计数 */
-export function markEngineSuccess(engine: EngineName): void {
+function markEngineSuccess(engine: EngineName): void {
   const session = getSession(engine);
   session.cooldownUntil = 0;
   session.cooldownReason = '';
@@ -179,7 +181,7 @@ export function markEngineSuccess(engine: EngineName): void {
 }
 
 /** 主动设置冷却（引擎解析器识别到验证码页时调用） */
-export function setEngineCooldown(engine: EngineName, ms: number, reason: string): void {
+function setEngineCooldown(engine: EngineName, ms: number, reason: string): void {
   const session = getSession(engine);
   session.cooldownUntil = Math.max(session.cooldownUntil, Date.now() + ms);
   session.cooldownReason = reason;
@@ -195,7 +197,7 @@ function sleep(ms: number): Promise<void> {
 }
 
 /** 代理地址：工具配置优先，其次环境变量 */
-export function resolveProxyUrl(explicit?: string): string | undefined {
+function resolveProxyUrl(explicit?: string): string | undefined {
   const candidates = [
     explicit,
     process.env.HTTPS_PROXY,
@@ -218,7 +220,7 @@ export function resolveProxyUrl(explicit?: string): string | undefined {
   return undefined;
 }
 
-export interface EngineRequestOptions {
+interface EngineRequestOptions {
   engine: EngineName;
   url: string;
   /** 页面来源；第 0 页用站点首页，翻页用上一页搜索 URL */
@@ -302,7 +304,10 @@ function isAbortError(error: unknown): boolean {
 export async function warmUpEngine(
   engine: EngineName,
   url: string,
-  options: Omit<EngineRequestOptions, 'url' | 'site'> & { site?: 'none' | 'same-origin'; force?: boolean },
+  options: Omit<EngineRequestOptions, 'url' | 'site'> & {
+    site?: 'none' | 'same-origin';
+    force?: boolean;
+  },
 ): Promise<void> {
   const session = getSession(engine);
   if (!options.force && Date.now() - session.lastWarmupAt < WARMUP_TTL_MS) return;
@@ -376,10 +381,16 @@ export async function engineRequest(options: EngineRequestOptions): Promise<Resp
         await sleep(300 + Math.floor(Math.random() * 300));
         continue;
       }
-      setEngineCooldown(options.engine, COOLDOWN.network, isAbortError(error) ? '请求超时' : '网络错误');
+      setEngineCooldown(
+        options.engine,
+        COOLDOWN.network,
+        isAbortError(error) ? '请求超时' : '网络错误',
+      );
       throw new EngineRequestError(
         options.engine,
-        isAbortError(error) ? `请求超时（${timeoutMs}ms）` : `网络错误：${error instanceof Error ? error.message : String(error)}`,
+        isAbortError(error)
+          ? `请求超时（${timeoutMs}ms）`
+          : `网络错误：${error instanceof Error ? error.message : String(error)}`,
         { cooldownMs: COOLDOWN.network },
       );
     }
@@ -388,14 +399,20 @@ export async function engineRequest(options: EngineRequestOptions): Promise<Resp
 
     if (response.status === 403) {
       setEngineCooldown(options.engine, COOLDOWN.forbidden, 'HTTP 403');
-      throw new EngineRequestError(options.engine, 'HTTP 403（被拒绝访问）', { cooldownMs: COOLDOWN.forbidden });
+      throw new EngineRequestError(options.engine, 'HTTP 403（被拒绝访问）', {
+        cooldownMs: COOLDOWN.forbidden,
+      });
     }
     if (response.status === 429) {
       const waitMs = parseRetryAfterMs(response) ?? COOLDOWN.rateLimited;
       setEngineCooldown(options.engine, waitMs, 'HTTP 429 限流');
-      throw new EngineRequestError(options.engine, `HTTP 429（请求过于频繁，需等待 ${Math.ceil(waitMs / 1000)}s）`, {
-        cooldownMs: waitMs,
-      });
+      throw new EngineRequestError(
+        options.engine,
+        `HTTP 429（请求过于频繁，需等待 ${Math.ceil(waitMs / 1000)}s）`,
+        {
+          cooldownMs: waitMs,
+        },
+      );
     }
     if (response.status >= 500) {
       if (attempt === 0) {

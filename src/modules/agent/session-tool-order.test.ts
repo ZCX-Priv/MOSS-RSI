@@ -2,9 +2,10 @@
 // 中断工具结果顺序修复：assistant(tool_calls) → user → tool 必须收敛为
 // assistant → tool → user，否则发送视图 sanitize 会丢弃结果、摘要请求 HTTP 400。
 
-import { describe, test, expect } from 'bun:test';
-import { repairToolPairOrder } from './session';
+import { describe, expect, test } from 'bun:test';
+
 import type { AgentMessage } from '../contracts';
+import { repairToolPairOrder } from './session';
 
 function pair(): AgentMessage[] {
   return [
@@ -48,8 +49,16 @@ describe('repairToolPairOrder', () => {
 
   test('多个 assistant 的工具结果按所属关系归位', () => {
     const messages: AgentMessage[] = [
-      { role: 'assistant', content: 'a1', toolCalls: [{ id: 'c1', name: 'read', arguments: '{}' }] },
-      { role: 'assistant', content: 'a2', toolCalls: [{ id: 'c2', name: 'read', arguments: '{}' }] },
+      {
+        role: 'assistant',
+        content: 'a1',
+        toolCalls: [{ id: 'c1', name: 'read', arguments: '{}' }],
+      },
+      {
+        role: 'assistant',
+        content: 'a2',
+        toolCalls: [{ id: 'c2', name: 'read', arguments: '{}' }],
+      },
       { role: 'tool', content: 'r2', toolCallId: 'c2' },
       { role: 'tool', content: 'r1', toolCallId: 'c1' },
     ];

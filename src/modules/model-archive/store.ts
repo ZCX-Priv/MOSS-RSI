@@ -6,12 +6,13 @@
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { atomicWriteFile } from '../../utils/fs-atomic';
+
 import type { Environment, Logger } from '../../core/types';
+import { atomicWriteFile } from '../../utils/fs-atomic';
 import type { ModelArchive, ModelArchiveSummary } from './types';
 
 /** 档案目录名（保持用户给定拼写） */
-export const ARCHIVE_DIR_NAME = 'model-archieves';
+const ARCHIVE_DIR_NAME = 'model-archieves';
 
 /** 旧版 front-matter（仅用于兼容剥离） */
 const LEGACY_FRONT_MATTER_RE = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n)?([\s\S]*)$/;
@@ -35,7 +36,10 @@ function numOrNull(value: unknown): number | null {
 /** 字符串数组归一化 */
 function strArray(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
-  return value.filter((v): v is string => typeof v === 'string').map((v) => v.trim()).filter(Boolean);
+  return value
+    .filter((v): v is string => typeof v === 'string')
+    .map((v) => v.trim())
+    .filter(Boolean);
 }
 
 /** 剥离旧版 front-matter，只保留正文（新档案不含 front-matter，原样返回） */
@@ -101,9 +105,7 @@ export function normalizeArchive(raw: unknown, fallbackId?: string): ModelArchiv
   const source = r.source === 'manual' || r.source === 'agent' ? r.source : 'ai';
   // 兼容旧版 markdown 字段：剥离 front-matter 后作为正文
   const existingMarkdown =
-    typeof r.markdown === 'string' && r.markdown.trim()
-      ? stripLegacyFrontMatter(r.markdown)
-      : '';
+    typeof r.markdown === 'string' && r.markdown.trim() ? stripLegacyFrontMatter(r.markdown) : '';
   const markdown = existingMarkdown || legacyJsonToMarkdown(r, modelId);
   if (!markdown) return null;
   return {

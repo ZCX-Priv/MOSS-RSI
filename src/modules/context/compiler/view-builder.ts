@@ -14,24 +14,21 @@
 
 import { readFileSync, statSync } from 'node:fs';
 import { extname } from 'node:path';
+
 import type { UnifiedImage, UnifiedMessage } from '../../llm/types';
-import type {
-  ContextBreakdown,
-  ContextMessage,
-  ContextSessionLike,
-} from '../types';
-import type { OptimizedImage } from './image-optimizer';
+import { isCarrierMessage } from '../blocks/store';
 import {
-  estimateTextTokens,
+  estimateImageTokens,
+  estimateMessageBytes,
   estimateMessageTokens,
   estimateTextBytes,
-  estimateMessageBytes,
-  estimateImageTokens,
+  estimateTextTokens,
 } from '../budgeter/estimator';
-import { sanitizeMessages, alignWindowBoundaries } from '../healer/pair-sanitize';
-import { ENV_CONTEXT_MSG_NAME } from './env-context';
-import { CONTEXT_BLOCK_MSG_NAME, isCarrierMessage } from '../blocks/store';
 import { isRef } from '../context-refs';
+import { alignWindowBoundaries, sanitizeMessages } from '../healer/pair-sanitize';
+import type { ContextBreakdown, ContextMessage, ContextSessionLike } from '../types';
+import { ENV_CONTEXT_MSG_NAME } from './env-context';
+import type { OptimizedImage } from './image-optimizer';
 
 /** 摘要消息 name 标识（旧格式兼容；新实现使用 context-block） */
 export const COMPACTION_SUMMARY_MSG_NAME = 'compaction-summary';
@@ -86,7 +83,7 @@ function messageImagePaths(m: ContextMessage): string[] {
  * 原图始终在磁盘上，模型需要时可再用 read 工具读取该路径。
  */
 function imageSentPlaceholder(paths: readonly string[]): string {
-  const list = paths.map(p => `- ${p}`).join('\n');
+  const list = paths.map((p) => `- ${p}`).join('\n');
   return `\n\n[图片因请求体体积控制此处以占位符替代（不再内联 base64）。原始文件仍在：\n${list}\n如需重新查看，请用 read 工具读取对应路径]`;
 }
 
@@ -151,7 +148,11 @@ function readImages(
         skipped.push(p);
         continue;
       }
-      images.push({ data: buf.toString('base64'), mimeType: IMAGE_MIME[extname(p).toLowerCase()], path: p });
+      images.push({
+        data: buf.toString('base64'),
+        mimeType: IMAGE_MIME[extname(p).toLowerCase()],
+        path: p,
+      });
     } catch {
       // 文件缺失/不可读：跳过该图
     }
@@ -240,7 +241,7 @@ export function buildRequestView(
 
   // ===== 1. 可见消息（未软删、未折叠、未压缩；触顶提示/系统错误消息纯 UI 不发 LLM） =====
   const visible = session.messages.filter(
-    m =>
+    (m) =>
       !m.deletedAt &&
       !m.foldedAt &&
       !m.compacted &&
@@ -287,14 +288,20 @@ export function buildRequestView(
 
   // ===== 3. 预算裁剪：token 尾部保留 → 图片淘汰 → 字节尾部裁剪 =====
   const systemTokens = estimateTextTokens(staticSystemPrompt);
-  const ephemeralTokens = ephemeral.reduce((s, m) => s + estimateMessageTokens(m, includeThinking), 0);
+  const ephemeralTokens = ephemeral.reduce(
+    (s, m) => s + estimateMessageTokens(m, includeThinking),
+    0,
+  );
   const tokenBudget =
     opts.budgetTokens !== undefined
       ? opts.budgetTokens - systemTokens - ephemeralTokens - 500 // 500 token 余量
       : Number.POSITIVE_INFINITY;
 
   const systemBytes = estimateTextBytes(staticSystemPrompt);
-  const ephemeralBytes = ephemeral.reduce((s, m) => s + messageBytes(m, optimized, includeThinking), 0);
+  const ephemeralBytes = ephemeral.reduce(
+    (s, m) => s + messageBytes(m, optimized, includeThinking),
+    0,
+  );
   const byteBudget =
     opts.budgetBytes !== undefined
       ? opts.budgetBytes - systemBytes - ephemeralBytes - 2048 // 2 KiB 余量（JSON 结构开销）
@@ -310,10 +317,14 @@ export function buildRequestView(
   const evictedImagePaths = new Map<ContextMessage, string[]>();
   let evictedImages = 0;
 
-  if (opts.budgetTokens !== undefined || opts.budgetBytes !== undefined || imageTotalBudget !== Number.POSITIVE_INFINITY) {
+  if (
+    opts.budgetTokens !== undefined ||
+    opts.budgetBytes !== undefined ||
+    imageTotalBudget !== Number.POSITIVE_INFINITY
+  ) {
     const anchors = prepared.filter(isAnchorMessage);
     const anchorTokens = anchors.reduce((s, m) => s + estimateMessageTokens(m, includeThinking), 0);
-    const rest = prepared.filter(m => !isAnchorMessage(m));
+    const rest = prepared.filter((m) => !isAnchorMessage(m));
     // 最后一条真实用户消息及其之后的消息恒保留（裁剪不能把用户指令裁掉）
     let lastUserInRest = -1;
     for (let i = rest.length - 1; i >= 0; i--) {
@@ -340,7 +351,7 @@ export function buildRequestView(
     tailDropped = rest.length - keptRest.length;
     windowed =
       tailDropped > 0
-        ? prepared.filter(m => isAnchorMessage(m) || keptRest.includes(m))
+        ? prepared.filter((m) => isAnchorMessage(m) || keptRest.includes(m))
         : prepared;
     if (tailDropped > 0) {
       // 开头孤立 tool 清理 + 配对对齐
@@ -351,7 +362,7 @@ export function buildRequestView(
     // （会话原文不变；模型可用 context search/decompress 或 read 回看）
     if (opts.budgetTokens !== undefined && opts.budgetTokens > 0) {
       const perMessageBudget = Math.max(2000, Math.floor(opts.budgetTokens / 8));
-      windowed = windowed.map(m => {
+      windowed = windowed.map((m) => {
         if (isAnchorMessage(m)) return m;
         if (m.role !== 'tool' && m.role !== 'assistant') return m;
         const t = estimateMessageTokens(m, includeThinking);
@@ -369,16 +380,19 @@ export function buildRequestView(
     // (B) 图片淘汰：字节超预算或图片总量超限时，按「已看过优先、旧者优先」淘汰；
     //     未看过的新图不淘汰（保护），且恒保留最新一张图片内联。
     if (opts.imageEviction?.enabled !== false) {
-      const imgBearing = windowed.filter(m => messageImagePaths(m).length > 0);
+      const imgBearing = windowed.filter((m) => messageImagePaths(m).length > 0);
       const newest = imgBearing.length > 0 ? imgBearing[imgBearing.length - 1] : undefined;
       const protectUnseen = opts.imageEviction?.protectUnseen !== false;
-      const candidates = imgBearing.filter(m => m !== newest);
-      const seenOnes = candidates.filter(m => m.imagesSentAt);
-      const unseenOnes = candidates.filter(m => !m.imagesSentAt);
+      const candidates = imgBearing.filter((m) => m !== newest);
+      const seenOnes = candidates.filter((m) => m.imagesSentAt);
+      const unseenOnes = candidates.filter((m) => !m.imagesSentAt);
       const evictOrder = protectUnseen ? seenOnes : [...seenOnes, ...unseenOnes];
 
       let inlineImgBytes = windowed.reduce((s, m) => s + messageImageBytes(m, optimized), 0);
-      let totalBytes = windowed.reduce((s, m) => s + messageBytes(m, optimized, includeThinking), 0);
+      let totalBytes = windowed.reduce(
+        (s, m) => s + messageBytes(m, optimized, includeThinking),
+        0,
+      );
 
       for (const m of evictOrder) {
         const overBytes = totalBytes > byteBudget;
@@ -395,7 +409,7 @@ export function buildRequestView(
 
       // 重建 windowed：被淘汰的消息用占位符副本替换（不动原对象，保留 originalOf 语义）
       if (evictedImagePaths.size > 0) {
-        windowed = windowed.map(m => {
+        windowed = windowed.map((m) => {
           const paths = evictedImagePaths.get(m);
           if (!paths) return m;
           return {
@@ -416,10 +430,13 @@ export function buildRequestView(
 
     // (C) 字节兜底尾部裁剪：图片淘汰后仍超字节预算 → 从头部丢消息（保留锚定与 ≥1 条普通消息）
     if (byteBudget !== Number.POSITIVE_INFINITY) {
-      const currentBytes = windowed.reduce((s, m) => s + messageBytes(m, optimized, includeThinking), 0);
+      const currentBytes = windowed.reduce(
+        (s, m) => s + messageBytes(m, optimized, includeThinking),
+        0,
+      );
       if (currentBytes > byteBudget) {
         const anchorsW = windowed.filter(isAnchorMessage);
-        const restW = windowed.filter(m => !isAnchorMessage(m));
+        const restW = windowed.filter((m) => !isAnchorMessage(m));
         let lastUserInRestW = -1;
         for (let i = restW.length - 1; i >= 0; i--) {
           if (restW[i].role === 'user' && !restW[i].name) {
@@ -431,7 +448,9 @@ export function buildRequestView(
         // 单条按 perMessageBytes 封顶计入：避免一条超大工具结果把全部历史挤掉；
         // 真实字节超限由 llm router 的发送前字节护栏做头尾截断兜底。
         const perMessageBytes = Math.max(16 * 1024, Math.floor(byteBudget / 8));
-        let usedBytes = byteBudget - anchorsW.reduce((s, m) => s + messageBytes(m, optimized, includeThinking), 0);
+        let usedBytes =
+          byteBudget -
+          anchorsW.reduce((s, m) => s + messageBytes(m, optimized, includeThinking), 0);
         for (let i = restW.length - 1; i >= 0; i--) {
           const rawB = messageBytes(restW[i], optimized, includeThinking);
           const b = Math.min(rawB, perMessageBytes);
@@ -444,7 +463,7 @@ export function buildRequestView(
         if (extraDropped > 0) {
           tailDropped += extraDropped;
           const keptSet = new Set(keptW);
-          windowed = windowed.filter(m => isAnchorMessage(m) || keptSet.has(m));
+          windowed = windowed.filter((m) => isAnchorMessage(m) || keptSet.has(m));
           windowed = alignWindowBoundaries(windowed, windowed);
         }
       }
@@ -475,7 +494,7 @@ export function buildRequestView(
   // 多模态图片在此实时读盘编码（base64 不落库，仅存在于本次请求视图）；
   // 优化结果优先（governor 预计算）；仅「尚未被淘汰」的消息真正内联图片。
   const imageMessagesToMark: ContextMessage[] = [];
-  const conversation: UnifiedMessage[] = full.map(m => {
+  const conversation: UnifiedMessage[] = full.map((m) => {
     const paths = evictedImagePaths.has(m) ? [] : messageImagePaths(m);
     // 预览视图只估算：不读盘、不 base64；图片字节已由 messageBytes/stat 计入预算。
     const { images, skipped } = opts.skipImageEncoding
@@ -494,7 +513,7 @@ export function buildRequestView(
       ...(m.thinking ? { thinking: m.thinking } : {}),
       ...(m.thinkingSignature ? { thinkingSignature: m.thinkingSignature } : {}),
       toolCallId: m.toolCallId,
-      toolCalls: m.toolCalls?.map(tc => ({
+      toolCalls: m.toolCalls?.map((tc) => ({
         id: tc.id,
         type: 'function' as const,
         function: { name: tc.name, arguments: tc.arguments },
@@ -521,8 +540,7 @@ export function buildRequestView(
       m.name === MEMORY_CONTEXT_MSG_NAME
     ) {
       memoryTokens += t;
-    }
-    else historyTokens += t;
+    } else historyTokens += t;
     // 已淘汰（占位符）的图片不计 token；未淘汰的按张数保守计价
     if (!evictedImagePaths.has(m)) imageCount += messageImagePaths(m).length;
   }
@@ -530,7 +548,8 @@ export function buildRequestView(
 
   // ===== 7. 请求体字节估算（文本 UTF-8 + 图片 base64；system 前缀计入） =====
   const bodyBytes =
-    estimateTextBytes(staticSystemPrompt) + full.reduce((s, m) => s + messageBytes(m, optimized, includeThinking), 0);
+    estimateTextBytes(staticSystemPrompt) +
+    full.reduce((s, m) => s + messageBytes(m, optimized, includeThinking), 0);
 
   return {
     messages: [{ role: 'system', content: staticSystemPrompt }, ...conversation],
@@ -542,7 +561,14 @@ export function buildRequestView(
       rules: rulesTokens,
       memory: memoryTokens,
       images: imagesTokens,
-      total: systemTokens + envTokens + summaryTokens + historyTokens + rulesTokens + memoryTokens + imagesTokens,
+      total:
+        systemTokens +
+        envTokens +
+        summaryTokens +
+        historyTokens +
+        rulesTokens +
+        memoryTokens +
+        imagesTokens,
     },
     tailDropped,
     evictedImages,

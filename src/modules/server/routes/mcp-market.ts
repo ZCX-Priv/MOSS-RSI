@@ -3,16 +3,16 @@
 //
 // 核心逻辑在 mcp/market.ts；本文件只做输入收敛、错误码映射与 HTTP 响应。
 
-import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
+import { ErrorCode } from '../../../core/error-codes';
 import type { ServiceRegistry } from '../../../core/types';
 import { ServiceNames } from '../../../core/types';
-import { ErrorCode } from '../../../core/error-codes';
 import {
-  McpMarketError,
   type McpManualInstall,
+  McpMarketError,
   type McpMarketService,
   type McpMarketSource,
 } from '../../mcp/market';
+import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
 
 function resolveMarket(services: ServiceRegistry): McpMarketService | null {
   return services.tryResolve<McpMarketService>(ServiceNames.MCP_MARKET);

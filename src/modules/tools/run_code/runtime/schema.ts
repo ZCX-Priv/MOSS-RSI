@@ -5,14 +5,14 @@
 // 并把「期望签名 + 实际入参」回给程序内的 catch，模型一次即可修正。
 // 约束：只校验明确声明的关键字；未知关键字 / 未声明字段默认放行（兼容宽松 MCP schema）。
 
-export interface ValidationOk {
+interface ValidationOk {
   ok: true;
   args: unknown;
   /** 规范化提示（如字符串化 JSON 被自动解析） */
   note?: string;
 }
 
-export interface ValidationFail {
+interface ValidationFail {
   ok: false;
   message: string;
 }
@@ -89,11 +89,7 @@ function valueLabel(value: unknown): string {
 }
 
 /** 递归校验；返回第一条可读错误，通过返回 null */
-function validateValue(
-  value: unknown,
-  schema: JsonSchemaLike,
-  path: string,
-): string | null {
+function validateValue(value: unknown, schema: JsonSchemaLike, path: string): string | null {
   if (schema.enum && Array.isArray(schema.enum) && !matchesEnum(value, schema.enum)) {
     return `${path} 必须是 ${schema.enum.map((v) => JSON.stringify(v)).join(' | ')}（收到 ${valueLabel(value)}）`;
   }
@@ -165,7 +161,10 @@ export function buildToolSignature(name: string, schema: unknown): string {
 /** 类型描述：枚举内联（最多 5 个值）、对象展开一层、数组元素类型 */
 function describeSchemaType(schema: JsonSchemaLike, depth: number): string {
   if (Array.isArray(schema.enum) && schema.enum.length > 0) {
-    const values = schema.enum.slice(0, 5).map((v) => JSON.stringify(v)).join('|');
+    const values = schema.enum
+      .slice(0, 5)
+      .map((v) => JSON.stringify(v))
+      .join('|');
     return schema.enum.length > 5 ? `${values}|…` : values;
   }
   if (Array.isArray(schema.type)) return schema.type.join('|');
@@ -312,7 +311,10 @@ function coerceArguments(
             const a = normalizeKeyName(candidate);
             return a !== normalized && levenshtein(a, normalized) <= 1;
           });
-          if (candidates.length === 1 && !Object.prototype.hasOwnProperty.call(obj, candidates[0])) {
+          if (
+            candidates.length === 1 &&
+            !Object.prototype.hasOwnProperty.call(obj, candidates[0])
+          ) {
             state.notes.push(`${path}.${rawKey} → ${candidates[0]}`);
             key = candidates[0];
           }
@@ -345,7 +347,9 @@ function coerceArguments(
     }
     const items = isSchemaObject(schema.items) ? schema.items : undefined;
     return items
-      ? (list as unknown[]).map((item, index) => coerceArguments(item, items, `${path}[${index}]`, state, depth + 1))
+      ? (list as unknown[]).map((item, index) =>
+          coerceArguments(item, items, `${path}[${index}]`, state, depth + 1),
+        )
       : list;
   }
 
@@ -400,9 +404,7 @@ export function validateToolArguments(
     return { ok: true, args };
   }
   const expectsObject =
-    schema.type === 'object' ||
-    isPlainObject(schema.properties) ||
-    Array.isArray(schema.required);
+    schema.type === 'object' || isPlainObject(schema.properties) || Array.isArray(schema.required);
   if (!expectsObject) {
     // 非对象 schema（极少数 MCP 工具）：先做宽松修复，再类型检查
     const state: NormalizeNotes = { notes: [] };
@@ -456,7 +458,12 @@ export function validateToolArguments(
     : { ok: true, args: coerced };
 }
 
-function formatError(toolName: string, error: string, args: unknown, schema: JsonSchemaLike): string {
+function formatError(
+  toolName: string,
+  error: string,
+  args: unknown,
+  schema: JsonSchemaLike,
+): string {
   const signature = buildToolSignature(toolName, schema);
   let received = '';
   try {

@@ -9,19 +9,14 @@
 // 只把真实语音送进模型，噪声/静音不解码，从根上消除「底噪被识别成日文/德语」与
 // Whisper 在静音上的重复幻觉。
 
-import { availableParallelism } from 'node:os';
-import { existsSync, readdirSync, statSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { existsSync, readdirSync, statSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Worker } from 'node:worker_threads';
 import type { WorkerOptions } from 'node:worker_threads';
-import type {
-  VoiceDecodeMode,
-  VoiceLocalEngine,
-  VoiceResult,
-  VoiceSession,
-} from './types';
+import { Worker } from 'node:worker_threads';
+
 import type {
   OfflineRecognizer as OfflineRecognizerT,
   OfflineStream,
@@ -30,12 +25,14 @@ import type {
   RecognizerResult,
   Vad as VadT,
 } from 'sherpa-onnx-node';
+
 import { normalizeAsrText, resolveLanguage } from './language';
+import type { VoiceDecodeMode, VoiceLocalEngine, VoiceResult, VoiceSession } from './types';
 
 export type SherpaModule = typeof import('sherpa-onnx-node');
 
 /** 采样率：全部本地模型统一 16kHz 单声道 */
-export const SAMPLE_RATE = 16000;
+const SAMPLE_RATE = 16000;
 
 /** 环境能量阈值（RMS），VAD 不可用时作为静音判定回退 */
 const SILENCE_RMS = 0.008;
@@ -148,7 +145,7 @@ function pickOnnx(files: string[], keyword: string): string | undefined {
 }
 
 /** 解压后解析模型所需文件（返回绝对路径） */
-export function resolveModelFiles(
+function resolveModelFiles(
   modelDir: string,
   engine: VoiceLocalEngine,
 ): { tokens: string; encoder?: string; decoder?: string; joiner?: string; model?: string } {
@@ -160,7 +157,8 @@ export function resolveModelFiles(
     const encoder = pickOnnx(files, 'encoder');
     const decoder = pickOnnx(files, 'decoder');
     const joiner = pickOnnx(files, 'joiner');
-    if (!encoder || !decoder || !joiner) throw new Error('模型缺少 transducer 三件套（encoder/decoder/joiner）');
+    if (!encoder || !decoder || !joiner)
+      throw new Error('模型缺少 transducer 三件套（encoder/decoder/joiner）');
     return { tokens, encoder, decoder, joiner };
   }
 
@@ -348,7 +346,7 @@ class OfflineSession implements VoiceSession {
   private closed = false;
 
   constructor(
-    private readonly sherpa: SherpaModule,
+    sherpa: SherpaModule,
     private readonly recognizer: OfflineRecognizerT,
     /** 同一 recognizer 的全局串行队列（多连接共享识别器时禁止并发解码） */
     private readonly queue: SerialQueue,
@@ -525,8 +523,7 @@ class OfflineSession implements VoiceSession {
     this.results = [];
     if (texts.length > 0) {
       const text = texts.join(' ');
-      const language =
-        resolveLanguage(undefined, text, this.lastLanguage) ?? this.lastLanguage;
+      const language = resolveLanguage(undefined, text, this.lastLanguage) ?? this.lastLanguage;
       return { text, isFinal: true, ...(language ? { language } : {}) };
     }
     return null;
@@ -817,7 +814,10 @@ class WorkerSession implements VoiceSession {
       this.finishResolve = resolve;
       this.finishTimer = setTimeout(() => this.settleFinish(null), 15_000);
       try {
-        this.host.worker.postMessage({ type: 'stop', sessionId: this.id } satisfies VoiceWorkerRequest);
+        this.host.worker.postMessage({
+          type: 'stop',
+          sessionId: this.id,
+        } satisfies VoiceWorkerRequest);
       } catch {
         this.settleFinish(null);
       }
@@ -830,7 +830,10 @@ class WorkerSession implements VoiceSession {
     this.settleFinish(null);
     this.host.sessions.delete(this.id);
     try {
-      this.host.worker.postMessage({ type: 'close', sessionId: this.id } satisfies VoiceWorkerRequest);
+      this.host.worker.postMessage({
+        type: 'close',
+        sessionId: this.id,
+      } satisfies VoiceWorkerRequest);
     } catch {
       // Worker 已退出：忽略
     }

@@ -19,7 +19,8 @@ const SAFE_ENV_VARS = new Set(['node_env', 'rust_log', 'lang', 'lc_all', 'tz', '
  * 绝不剥离的环境变量（二进制劫持防护）：
  * PATH / LD_* / DYLD_* 会改变解析到的可执行文件，PYTHONPATH / NODE_OPTIONS 可注入代码。
  */
-const BINARY_HIJACK_VARS = /^(path|ld_|dyld_|pythonpath|node_options|perl5lib|rubyopt|java_tool_options)/i;
+const BINARY_HIJACK_VARS =
+  /^(path|ld_|dyld_|pythonpath|node_options|perl5lib|rubyopt|java_tool_options)/i;
 
 /** 从 params 提取终端命令（仅 terminal 类工具有 command 字段） */
 function extractCommand(params: unknown): string | undefined {
@@ -59,7 +60,7 @@ export function splitCommandSegments(command: string): string[] {
  * 剥离全部前导环境变量赋值（deny/ask 匹配用）：
  * "FOO=bar Baz=qux rm -rf x" → "rm -rf x"
  */
-export function stripAllLeadingEnvVars(command: string): string {
+function stripAllLeadingEnvVars(command: string): string {
   let rest = command.trim();
   const envVarRe = /^[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s]+)\s+/;
   while (true) {
@@ -75,10 +76,13 @@ export function stripAllLeadingEnvVars(command: string): string {
  * "timeout 10 NODE_ENV=prod npm install" → "npm install"
  * 仅剥离 SAFE_WRAPPERS 前缀与 SAFE_ENV_VARS 白名单变量；劫持类变量绝不剥离。
  */
-export function stripSafeWrappers(command: string): string {
+function stripSafeWrappers(command: string): string {
   let rest = command.trim();
   let changed = true;
-  const wrapperRe = new RegExp(`^(?:${Array.from(SAFE_WRAPPERS).join('|')})(?:[ \\t]+\\S+)*[ \\t]+`, 'i');
+  const wrapperRe = new RegExp(
+    `^(?:${Array.from(SAFE_WRAPPERS).join('|')})(?:[ \\t]+\\S+)*[ \\t]+`,
+    'i',
+  );
   const envRe = /^([A-Za-z_][A-Za-z0-9_]*)=(?:"[^"]*"|'[^']*'|[^\s]+)[ \t]+/;
   while (changed) {
     changed = false;
@@ -147,7 +151,8 @@ export function matchRule(
   // 工具级规则（无 content）：工具名精确或尾部 * 通配（如 mcp__github__*）
   if (parsed.ruleContent === undefined) {
     if (parsed.toolName === toolName) return true;
-    if (parsed.toolName.endsWith('*') && toolName.startsWith(parsed.toolName.slice(0, -1))) return true;
+    if (parsed.toolName.endsWith('*') && toolName.startsWith(parsed.toolName.slice(0, -1)))
+      return true;
     return false;
   }
 
@@ -162,7 +167,8 @@ export function matchRule(
     if (isCompoundCommand(command)) {
       return parsed.ruleContent === command.trim();
     }
-    const effective = phase === 'restrictive' ? stripAllLeadingEnvVars(command) : stripSafeWrappers(command);
+    const effective =
+      phase === 'restrictive' ? stripAllLeadingEnvVars(command) : stripSafeWrappers(command);
     const normalized = effective.trim();
 
     const prefix = extractPrefix(parsed.ruleContent);
@@ -186,7 +192,8 @@ export function matchRule(
   }
   const normCwd = cwd.replace(/[\\/]+$/, '');
   for (const target of targets) {
-    const isAbs = target.startsWith('/') || target.startsWith('\\') || /^[A-Za-z]:[\\/]/.test(target);
+    const isAbs =
+      target.startsWith('/') || target.startsWith('\\') || /^[A-Za-z]:[\\/]/.test(target);
     const abs = isAbs ? target : `${normCwd}/${target}`;
     if (glob.match(abs) || glob.match(target)) return true;
   }

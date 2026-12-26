@@ -1,18 +1,25 @@
 // src/modules/server/ws-handler.ts
 // WebSocket 消息分发：处理前端 WS 消息，转发 Agent 事件到客户端。
 
-import { t } from '../../core/i18n';
 import { release } from 'node:os';
+
+import { ErrorCode } from '../../core/error-codes';
+import { t } from '../../core/i18n';
 import type { Environment, Logger, ServiceRegistry } from '../../core/types';
 import { ServiceNames } from '../../core/types';
-import type { WSMessage, WSMessageHandler, WSConnection } from './types';
-import type { AgentEngine, AgentEvent, GuidanceMessage, TerminalService, InterpreterKind } from '../contracts';
 import type { AutomationService } from '../automation';
-import type { ModelArchiveService } from '../model-archive/types';
-import { ErrorCode } from '../../core/error-codes';
+import type {
+  AgentEngine,
+  AgentEvent,
+  GuidanceMessage,
+  InterpreterKind,
+  TerminalService,
+} from '../contracts';
 import { SYSTEM_SCOPE } from '../filesys/roots';
+import type { ModelArchiveService } from '../model-archive/types';
+import { type InsightEvent, type InsightKind, runInsightDiagnose } from './insight-diagnose';
+import type { WSConnection, WSMessage, WSMessageHandler } from './types';
 import { VoiceSessionHost } from './voice-session-host';
-import { runInsightDiagnose, type InsightEvent, type InsightKind } from './insight-diagnose';
 
 /** 从语音指令 payload 读取可选 modelId（缺省用服务端默认模型） */
 function readVoiceModelId(msg: WSMessage): string | undefined {
@@ -46,7 +53,8 @@ const BATCH_INTERVAL_MS = 30;
 const BATCH_MAX_CHARS = 256 * 1024;
 
 interface BatchedEvent {
-  type: 'assistant-text' | 'assistant-thinking' | 'assistant-thinking-translation' | 'tool-call-delta';
+  type:
+    'assistant-text' | 'assistant-thinking' | 'assistant-thinking-translation' | 'tool-call-delta';
   sessionId: string;
   runId?: string;
   /** 本轮流式消息 id：合帧只能在「同一轮」内进行（跨轮 offset 空间重置，禁止合并） */
@@ -101,19 +109,21 @@ class EventBatcher {
         // 前端出现缺口后所有后续分片被按重复丢弃（回复终止的传输侧根因）。
         if (existing) this.flush();
         this.buffer.set(key, {
-          type: 'tool-call-delta', sessionId: msg.sessionId, runId, messageId, offset, total,
-          toolCallId, argumentsDelta: delta,
+          type: 'tool-call-delta',
+          sessionId: msg.sessionId,
+          runId,
+          messageId,
+          offset,
+          total,
+          toolCallId,
+          argumentsDelta: delta,
         });
       }
     } else {
-      // 't' = text, 'k' = thinking, 'tr' = thinking translation
+      // 't' = 文本，'k' = 思考，'tr' = 思考翻译
       // （同轮三类文本交替时不互相污染；译文单独成 key，避免与原文混流）
       const kind =
-        msg.type === 'assistant-text'
-          ? 't'
-          : msg.type === 'assistant-thinking'
-            ? 'k'
-            : 'tr';
+        msg.type === 'assistant-text' ? 't' : msg.type === 'assistant-thinking' ? 'k' : 'tr';
       const key = `${msg.sessionId}|${kind}`;
       const text = String(p.text ?? '');
       const existing = this.buffer.get(key);
@@ -126,7 +136,13 @@ class EventBatcher {
         // 同 key 但轮次/run 不同：先冲刷旧条目再缓冲，绝不覆盖丢片（理由同上）
         if (existing) this.flush();
         this.buffer.set(key, {
-          type: msg.type as BatchedEvent['type'], sessionId: msg.sessionId, runId, messageId, offset, total, text,
+          type: msg.type as BatchedEvent['type'],
+          sessionId: msg.sessionId,
+          runId,
+          messageId,
+          offset,
+          total,
+          text,
         });
       }
     }
@@ -549,9 +565,16 @@ export class WsHandler {
    * 已中止 run 的**非终态**事件直接丢弃，杜绝停止后的残流；终态事件必须送达，
    * 否则引导续跑的 nextRunId 交接会丢失（前端永久「响应中」）。
    */
-  private sendEvent(sessionId: string, msg: { type: string; sessionId: string; payload: Record<string, unknown> }): void {
+  private sendEvent(
+    sessionId: string,
+    msg: { type: string; sessionId: string; payload: Record<string, unknown> },
+  ): void {
     const runId = typeof msg.payload.runId === 'string' ? msg.payload.runId : undefined;
-    if (runId && this.isRunAborted(sessionId, runId) && !WsHandler.TERMINAL_EVENT_TYPES.has(msg.type)) {
+    if (
+      runId &&
+      this.isRunAborted(sessionId, runId) &&
+      !WsHandler.TERMINAL_EVENT_TYPES.has(msg.type)
+    ) {
       return;
     }
     if (this.batcher.isBatchable(msg.type)) {
@@ -592,7 +615,8 @@ export class WsHandler {
     const now = Date.now();
     if (this.recentStreamIdentities.size > 256) {
       for (const [sid, entry] of this.recentStreamIdentities) {
-        if (now - entry.at > WsHandler.STREAM_DEDUPE_WINDOW_MS) this.recentStreamIdentities.delete(sid);
+        if (now - entry.at > WsHandler.STREAM_DEDUPE_WINDOW_MS)
+          this.recentStreamIdentities.delete(sid);
       }
     }
     const prev = this.recentStreamIdentities.get(sessionId);
@@ -608,7 +632,11 @@ export class WsHandler {
   private async handleTaskStream(state: ConnectionState, msg: WSMessage): Promise<void> {
     const agent = this.services.tryResolve<AgentEngine>('agent.engine');
     if (!agent) {
-      state.conn.send({ type: 'error', sessionId: msg.sessionId, payload: { message: ErrorCode.WS_AGENT_ENGINE_UNAVAILABLE } });
+      state.conn.send({
+        type: 'error',
+        sessionId: msg.sessionId,
+        payload: { message: ErrorCode.WS_AGENT_ENGINE_UNAVAILABLE },
+      });
       return;
     }
 
@@ -629,11 +657,16 @@ export class WsHandler {
     };
 
     if (!payload.message) {
-      state.conn.send({ type: 'error', sessionId: msg.sessionId, payload: { message: ErrorCode.WS_MESSAGE_REQUIRED } });
+      state.conn.send({
+        type: 'error',
+        sessionId: msg.sessionId,
+        payload: { message: ErrorCode.WS_MESSAGE_REQUIRED },
+      });
       return;
     }
 
-    const sessionId = msg.sessionId || `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const sessionId =
+      msg.sessionId || `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     state.sessionId = sessionId;
     // 发起连接自动订阅该 session（事件按 session 路由；断连后任务继续，重连可恢复接收）
     state.subscribedSessions.add(sessionId);
@@ -679,9 +712,10 @@ export class WsHandler {
         // （终态由外层统一发送 task.aborted；即使这里漏掉，sendEvent 也会按 runId 过滤）
         if (abortController.signal.aborted) return;
         // 错误事件附带 task 元信息：前端据此把错误态同步到会话所在分组（含折叠未加载分组）
-        const task = event.type === 'error'
-          ? (agent as { getTask?: (id: string) => unknown }).getTask?.(sessionId) ?? null
-          : null;
+        const task =
+          event.type === 'error'
+            ? ((agent as { getTask?: (id: string) => unknown }).getTask?.(sessionId) ?? null)
+            : null;
         this.sendEvent(sessionId, {
           type: event.type,
           sessionId: event.sessionId,
@@ -720,7 +754,8 @@ export class WsHandler {
           // 新 run 身份先算出来：task.done 必须携带 nextRunId，前端才能在旧 run 收尾的同一刻
           // 切换到新 run（否则新 run 的流式分片会被前端旧 runId 过滤全部丢弃）。
           const runIdArr = this.guideRunIds.get(sessionId);
-          const nextRunId = runIdArr?.shift() ?? `run_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+          const nextRunId =
+            runIdArr?.shift() ?? `run_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
           if (runIdArr && runIdArr.length === 0) {
             this.guideRunIds.delete(sessionId);
           }
@@ -748,7 +783,8 @@ export class WsHandler {
         if (!abortController.signal.aborted && currentGuideMessages.length > 0) {
           const guideMsg = currentGuideMessages.shift()!;
           const runIdArr = this.guideRunIds.get(sessionId);
-          const nextRunId = runIdArr?.shift() ?? `run_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+          const nextRunId =
+            runIdArr?.shift() ?? `run_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
           if (runIdArr && runIdArr.length === 0) {
             this.guideRunIds.delete(sessionId);
           }
@@ -770,7 +806,11 @@ export class WsHandler {
         }
 
         if (abortController.signal.aborted) {
-          this.sendEvent(sessionId, { type: 'task.aborted', sessionId: result.sessionId, payload: { runId: currentRunId } });
+          this.sendEvent(sessionId, {
+            type: 'task.aborted',
+            sessionId: result.sessionId,
+            payload: { runId: currentRunId },
+          });
         } else {
           this.sendEvent(sessionId, {
             type: 'task.done',
@@ -785,12 +825,19 @@ export class WsHandler {
         break;
       } catch (err) {
         if (abortController.signal.aborted) {
-          this.sendEvent(sessionId, { type: 'task.aborted', sessionId, payload: { runId: currentRunId } });
+          this.sendEvent(sessionId, {
+            type: 'task.aborted',
+            sessionId,
+            payload: { runId: currentRunId },
+          });
         } else {
           this.sendEvent(sessionId, {
             type: 'error',
             sessionId,
-            payload: { message: err instanceof Error ? err.message : String(err), runId: currentRunId },
+            payload: {
+              message: err instanceof Error ? err.message : String(err),
+              runId: currentRunId,
+            },
           });
         }
         break;
@@ -846,7 +893,10 @@ export class WsHandler {
     if (!payload.message) return;
 
     // 幂等：同一 clientMessageId 的引导消息重复到达时忽略（避免续跑两次）
-    if (payload.clientMessageId && this.recentGuideIds.get(sessionId)?.has(payload.clientMessageId)) {
+    if (
+      payload.clientMessageId &&
+      this.recentGuideIds.get(sessionId)?.has(payload.clientMessageId)
+    ) {
       this.logger.debug('server: 忽略重复的 task.guide', { sessionId });
       return;
     }
@@ -1077,7 +1127,10 @@ export class WsHandler {
   private sessionSnapshot(sessionId: string): Record<string, unknown> {
     const agent = this.services.tryResolve<
       AgentEngine & {
-        getHistoryPage?: (id: string, opts?: { limit?: number }) => { total: number; newestIndex: number } | undefined;
+        getHistoryPage?: (
+          id: string,
+          opts?: { limit?: number },
+        ) => { total: number; newestIndex: number } | undefined;
         getLiveDraft?: (id: string) => unknown;
         getSessionLastError?: (id: string) => { message: string; at: string } | undefined;
         getRunPhase?: (id: string) => 'selecting-model' | 'responding' | undefined;
@@ -1130,19 +1183,31 @@ export class WsHandler {
 
       // WS 重连恢复 pending asks：查询该 session 的待答列表，逐条发送 ask 事件（携带完整提问载荷），
       // 前端 useWebSocket 的 ask 处理器会将其加入 store.pendingAsks。
-      const agent = this.services.tryResolve<AgentEngine & {
-        getPendingAsks?: (sessionId: string) => Array<{
-          toolCallId: string;
-          sessionId: string;
-          payload: { questions: Array<{ id: string; question: string; answerType?: string; options?: Array<{ value: string; label: string; description?: string }>; defaultAnswer?: string; formSchema?: Record<string, unknown>; attachments?: string[] }> };
-        }>;
-        getPendingConfirms?: (sessionId: string) => Array<{
-          toolCallId: string;
-          sessionId: string;
-          question: string;
-          ruleSuggestion?: string;
-        }>;
-      }>('agent.engine');
+      const agent = this.services.tryResolve<
+        AgentEngine & {
+          getPendingAsks?: (sessionId: string) => Array<{
+            toolCallId: string;
+            sessionId: string;
+            payload: {
+              questions: Array<{
+                id: string;
+                question: string;
+                answerType?: string;
+                options?: Array<{ value: string; label: string; description?: string }>;
+                defaultAnswer?: string;
+                formSchema?: Record<string, unknown>;
+                attachments?: string[];
+              }>;
+            };
+          }>;
+          getPendingConfirms?: (sessionId: string) => Array<{
+            toolCallId: string;
+            sessionId: string;
+            question: string;
+            ruleSuggestion?: string;
+          }>;
+        }
+      >('agent.engine');
       const asks = agent?.getPendingAsks?.(msg.sessionId) ?? [];
       for (const ask of asks) {
         state.conn.send({
@@ -1179,7 +1244,10 @@ export class WsHandler {
   private handleAskReply(state: ConnectionState, msg: WSMessage): void {
     const agent = this.services.tryResolve<AgentEngine>('agent.engine');
     if (!agent) {
-      state.conn.send({ type: 'error', payload: { message: ErrorCode.WS_AGENT_ENGINE_UNAVAILABLE } });
+      state.conn.send({
+        type: 'error',
+        payload: { message: ErrorCode.WS_AGENT_ENGINE_UNAVAILABLE },
+      });
       return;
     }
     const payload = (msg.payload ?? {}) as {
@@ -1207,13 +1275,19 @@ export class WsHandler {
       };
     };
     if (!payload.toolCallId || (payload.action !== 'accept' && payload.action !== 'cancel')) {
-      state.conn.send({ type: 'error', payload: { message: ErrorCode.WS_TOOLCALLID_ANSWER_REQUIRED } });
+      state.conn.send({
+        type: 'error',
+        payload: { message: ErrorCode.WS_TOOLCALLID_ANSWER_REQUIRED },
+      });
       return;
     }
     // 兼容旧前端：仅回传 answer → 归一化为 answers[0]
     const answers = payload.answers ?? (payload.answer ? [payload.answer] : undefined);
     if (payload.action === 'accept' && (!answers || answers.length === 0)) {
-      state.conn.send({ type: 'error', payload: { message: ErrorCode.WS_TOOLCALLID_ANSWER_REQUIRED } });
+      state.conn.send({
+        type: 'error',
+        payload: { message: ErrorCode.WS_TOOLCALLID_ANSWER_REQUIRED },
+      });
       return;
     }
     // 会话 ID 必填：pending ask 以 session+toolCallId 为键，缺失时不匹配任何会话
@@ -1233,19 +1307,33 @@ export class WsHandler {
       });
       return;
     }
-    state.conn.send({ type: 'tool.ask.accepted', sessionId: msg.sessionId, toolCallId: payload.toolCallId });
+    state.conn.send({
+      type: 'tool.ask.accepted',
+      sessionId: msg.sessionId,
+      toolCallId: payload.toolCallId,
+    });
   }
 
   /** 处理前端对 confirm 确认的回复 */
   private handleConfirmReply(state: ConnectionState, msg: WSMessage): void {
     const agent = this.services.tryResolve<AgentEngine>('agent.engine');
     if (!agent) {
-      state.conn.send({ type: 'error', payload: { message: ErrorCode.WS_AGENT_ENGINE_UNAVAILABLE } });
+      state.conn.send({
+        type: 'error',
+        payload: { message: ErrorCode.WS_AGENT_ENGINE_UNAVAILABLE },
+      });
       return;
     }
-    const payload = (msg.payload ?? {}) as { toolCallId?: string; ok?: boolean; remember?: 'session' | 'project' | 'global' };
+    const payload = (msg.payload ?? {}) as {
+      toolCallId?: string;
+      ok?: boolean;
+      remember?: 'session' | 'project' | 'global';
+    };
     if (!payload.toolCallId || typeof payload.ok !== 'boolean') {
-      state.conn.send({ type: 'error', payload: { message: ErrorCode.WS_TOOLCALLID_ANSWER_REQUIRED } });
+      state.conn.send({
+        type: 'error',
+        payload: { message: ErrorCode.WS_TOOLCALLID_ANSWER_REQUIRED },
+      });
       return;
     }
     const ok = msg.sessionId
@@ -1261,7 +1349,11 @@ export class WsHandler {
       });
       return;
     }
-    state.conn.send({ type: 'tool.confirm.accepted', sessionId: msg.sessionId, toolCallId: payload.toolCallId });
+    state.conn.send({
+      type: 'tool.confirm.accepted',
+      sessionId: msg.sessionId,
+      toolCallId: payload.toolCallId,
+    });
   }
 
   /**
@@ -1270,11 +1362,16 @@ export class WsHandler {
    * TaskItem.id 即 sessionId（计划假设3），前端可直接用该 id 订阅 session。
    */
   private handleTaskCreate(state: ConnectionState, msg: WSMessage): void {
-    const agent = this.services.tryResolve<AgentEngine & {
-      createTask?: (title: string, groupId?: string, id?: string) => unknown;
-    }>(ServiceNames.AGENT_ENGINE);
+    const agent = this.services.tryResolve<
+      AgentEngine & {
+        createTask?: (title: string, groupId?: string, id?: string) => unknown;
+      }
+    >(ServiceNames.AGENT_ENGINE);
     if (!agent?.createTask) {
-      state.conn.send({ type: 'error', payload: { message: ErrorCode.WS_CREATE_TASK_UNAVAILABLE } });
+      state.conn.send({
+        type: 'error',
+        payload: { message: ErrorCode.WS_CREATE_TASK_UNAVAILABLE },
+      });
       return;
     }
     const payload = (msg.payload ?? {}) as { title?: string; groupId?: string; id?: string };
@@ -1344,7 +1441,10 @@ export class WsHandler {
   private handleAutomationRun(state: ConnectionState, msg: WSMessage): void {
     const automation = this.services.tryResolve<AutomationService>(ServiceNames.AUTOMATION_SERVICE);
     if (!automation) {
-      state.conn.send({ type: 'error', payload: { message: ErrorCode.WS_AUTOMATION_SERVICE_UNAVAILABLE } });
+      state.conn.send({
+        type: 'error',
+        payload: { message: ErrorCode.WS_AUTOMATION_SERVICE_UNAVAILABLE },
+      });
       return;
     }
     const payload = (msg.payload ?? {}) as { automationId?: string };
@@ -1404,7 +1504,11 @@ export class WsHandler {
   private async handleTerminalCreate(state: ConnectionState, msg: WSMessage): Promise<void> {
     const svc = this.terminalService();
     if (!svc) {
-      state.conn.send({ type: 'error', sessionId: msg.sessionId, payload: { message: t('terminal.moduleInitialized') } });
+      state.conn.send({
+        type: 'error',
+        sessionId: msg.sessionId,
+        payload: { message: t('terminal.moduleInitialized') },
+      });
       return;
     }
     const payload = (msg.payload ?? {}) as {

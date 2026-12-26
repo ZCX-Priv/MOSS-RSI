@@ -2,11 +2,20 @@
 // 认证核心单元测试：密码生成/轮换/自定义、cookie 签发与校验（sessionKey 轮换作废）、
 // 三层登录速率限制矩阵。
 
-import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RemoteAuth, RateLimiter, isValidPin, generatePin, parseCookies, REMOTE_COOKIE } from './auth';
+
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+
+import {
+  generatePin,
+  isValidPin,
+  parseCookies,
+  RateLimiter,
+  REMOTE_COOKIE,
+  RemoteAuth,
+} from './auth';
 
 function tempDir(): string {
   return mkdtempSync(join(tmpdir(), 'moss-remote-test-'));
@@ -40,7 +49,13 @@ describe('RateLimiter（三层防护）', () => {
   let limiter: RateLimiter;
 
   beforeEach(() => {
-    limiter = new RateLimiter({ windowMs: 60_000, maxFailures: 5, lockMs: 60_000, globalMaxFailures: 50, globalLockMs: 30_000 });
+    limiter = new RateLimiter({
+      windowMs: 60_000,
+      maxFailures: 5,
+      lockMs: 60_000,
+      globalMaxFailures: 50,
+      globalLockMs: 30_000,
+    });
   });
 
   test('未失败时不锁定', () => {
@@ -65,17 +80,29 @@ describe('RateLimiter（三层防护）', () => {
   });
 
   test('窗口过期后计数重置（短窗口）', async () => {
-    const fast = new RateLimiter({ windowMs: 30, maxFailures: 3, lockMs: 10, globalMaxFailures: 1000, globalLockMs: 10 });
+    const fast = new RateLimiter({
+      windowMs: 30,
+      maxFailures: 3,
+      lockMs: 10,
+      globalMaxFailures: 1000,
+      globalLockMs: 10,
+    });
     fast.record('2.2.2.2');
     fast.record('2.2.2.2');
     fast.record('2.2.2.2');
     expect(fast.status('2.2.2.2').locked).toBe(true);
-    await new Promise(r => setTimeout(r, 60));
+    await new Promise((r) => setTimeout(r, 60));
     expect(fast.status('2.2.2.2').locked).toBe(false);
   });
 
   test('全局失败超阈值 → 全局锁（防换 IP 分布式扫描）', () => {
-    const g = new RateLimiter({ windowMs: 60_000, maxFailures: 1000, lockMs: 60_000, globalMaxFailures: 3, globalLockMs: 30_000 });
+    const g = new RateLimiter({
+      windowMs: 60_000,
+      maxFailures: 1000,
+      lockMs: 60_000,
+      globalMaxFailures: 3,
+      globalLockMs: 30_000,
+    });
     g.record('1.1.1.1');
     g.record('2.2.2.2');
     g.record('3.3.3.3');

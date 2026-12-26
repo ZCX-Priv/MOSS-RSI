@@ -5,6 +5,7 @@
 import type { ConfigService, Environment, Logger } from '../../core/types';
 import { DEFAULT_HOOKS_CONFIG } from '../context/types';
 import { HookBus } from './bus';
+import { executeHook } from './executor';
 import {
   deleteHookAnywhere,
   getHookAnywhere,
@@ -16,8 +17,14 @@ import {
   upsertHook,
   writeScript,
 } from './storage';
-import { executeHook } from './executor';
-import type { HookDispatchResult, HookEvent, HookInput, HookScope, HookUpsertInput, ScopedHookRecord } from './types';
+import type {
+  HookDispatchResult,
+  HookEvent,
+  HookInput,
+  HookScope,
+  HookUpsertInput,
+  ScopedHookRecord,
+} from './types';
 
 export interface HooksEngineServiceDeps {
   env: Environment;
@@ -68,7 +75,14 @@ export class HooksEngineServiceImpl {
     cwd: string,
     id: string,
     sampleInput: Partial<Omit<HookInput, 'event' | 'timestamp'>>,
-  ): Promise<{ ok: boolean; decision: 'allow' | 'deny' | null; reason?: string; durationMs: number; error?: string; stdout?: string } | null> {
+  ): Promise<{
+    ok: boolean;
+    decision: 'allow' | 'deny' | null;
+    reason?: string;
+    durationMs: number;
+    error?: string;
+    stdout?: string;
+  } | null> {
     const hook = getHookAnywhere(this.env, cwd, id);
     if (!hook) return null;
 
@@ -121,8 +135,10 @@ export class HooksEngineServiceImpl {
 
   upsert(cwd: string, scope: HookScope, input: HookUpsertInput, oldId?: string): ScopedHookRecord {
     if (!input.name) throw new Error('name is required');
-    if (input.type === 'terminal' && !input.command) throw new Error('command is required for terminal hooks');
-    if (input.type === 'module' && !input.modulePath) throw new Error('modulePath is required for module hooks');
+    if (input.type === 'terminal' && !input.command)
+      throw new Error('command is required for terminal hooks');
+    if (input.type === 'module' && !input.modulePath)
+      throw new Error('modulePath is required for module hooks');
     const dir = scope === 'project' ? projectHooksDir(cwd) : globalHooksDir(this.env);
     const record = upsertHook(dir, input, oldId ? { oldId } : undefined);
     return { ...record, scope };

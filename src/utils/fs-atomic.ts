@@ -11,24 +11,25 @@
 //   7. EXDEV 回退（Windows 跨盘）：直接 writeFileSync + 清理 tmp
 
 import {
-  writeFileSync,
-  renameSync,
-  unlinkSync,
-  existsSync,
-  statSync,
-  realpathSync,
   chmodSync,
+  closeSync,
+  existsSync,
+  fsyncSync,
   openSync,
   readSync,
-  fsyncSync,
-  closeSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
 } from 'node:fs';
 import {
-  writeFile as writeFileAsync,
   rename as renameAsync,
   unlink as unlinkAsync,
+  writeFile as writeFileAsync,
 } from 'node:fs/promises';
-import { dirname, basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+
 import { hasUtf8Bom } from './encoding';
 import { markInternalWrite } from './internal-writes';
 
@@ -56,12 +57,7 @@ export function atomicWriteFile(
   data: string | Buffer,
   options: AtomicWriteOptions = {},
 ): void {
-  const {
-    fsync = true,
-    preserveMode = true,
-    preserveBom = true,
-    mode = 0o644,
-  } = options;
+  const { fsync = true, preserveMode = true, preserveBom = true, mode = 0o644 } = options;
 
   // 1. 解析 symlink：写入真实目标，避免 rename 替换 symlink 本身
   const realPath = resolveRealPath(filePath);
@@ -72,13 +68,15 @@ export function atomicWriteFile(
   // 3. 准备写入内容（BOM 保留逻辑）
   let contentToWrite: string | Buffer = data;
   if (preserveBom && typeof data === 'string') {
-    const hadBom = existsSync(realPath) && (() => {
-      try {
-        return hasUtf8Bom(readHeadBytes(realPath, 3));
-      } catch {
-        return false;
-      }
-    })();
+    const hadBom =
+      existsSync(realPath) &&
+      (() => {
+        try {
+          return hasUtf8Bom(readHeadBytes(realPath, 3));
+        } catch {
+          return false;
+        }
+      })();
     const dataHasBom = data.charCodeAt(0) === 0xfeff;
     if (hadBom && !dataHasBom) {
       // 原文件有 BOM，新内容无 BOM → 前置 BOM
@@ -103,14 +101,22 @@ export function atomicWriteFile(
         // fsync 失败不致命（某些文件系统不支持），继续
       } finally {
         if (fd !== null) {
-          try { closeSync(fd); } catch { /* 静默 */ }
+          try {
+            closeSync(fd);
+          } catch {
+            /* 静默 */
+          }
         }
       }
     }
 
     // 7. 保留原文件权限（writeFileSync mode 参数在某些平台不可靠，显式 chmod）
     if (originalMode !== null) {
-      try { chmodSync(tmpPath, originalMode); } catch { /* 忽略 */ }
+      try {
+        chmodSync(tmpPath, originalMode);
+      } catch {
+        /* 忽略 */
+      }
     }
 
     // 8. 原子 rename
@@ -121,7 +127,11 @@ export function atomicWriteFile(
       if (code === 'EXDEV') {
         // Windows 跨盘：回退直接写（牺牲原子性但保证可用）
         writeFileSync(realPath, contentToWrite, { mode: originalMode ?? mode });
-        try { unlinkSync(tmpPath); } catch { /* 静默 */ }
+        try {
+          unlinkSync(tmpPath);
+        } catch {
+          /* 静默 */
+        }
       } else {
         throw err;
       }
@@ -130,7 +140,11 @@ export function atomicWriteFile(
     markInternalWrite(realPath);
   } catch (err) {
     // 任何异常：清理 tmp 文件（best-effort），原文件保持不变
-    try { unlinkSync(tmpPath); } catch { /* 静默 */ }
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      /* 静默 */
+    }
     throw err;
   }
 }
@@ -139,10 +153,7 @@ export function atomicWriteFile(
  * 原子写入（异步版）：tmp + rename，不阻塞事件循环。
  * 用于高频/大体积的运行时数据（如终端历史 JSON）；不保留 BOM/权限（调用方均为内部数据文件）。
  */
-export async function atomicWriteFileAsync(
-  filePath: string,
-  data: string | Buffer,
-): Promise<void> {
+export async function atomicWriteFileAsync(filePath: string, data: string | Buffer): Promise<void> {
   const realPath = resolveRealPath(filePath);
   const tmpPath = buildTmpPath(realPath);
   try {
@@ -153,7 +164,11 @@ export async function atomicWriteFileAsync(
       if ((err as NodeJS.ErrnoException).code === 'EXDEV') {
         // Windows 跨盘：回退直接写（牺牲原子性但保证可用）
         await writeFileAsync(realPath, data);
-        try { await unlinkAsync(tmpPath); } catch { /* 静默 */ }
+        try {
+          await unlinkAsync(tmpPath);
+        } catch {
+          /* 静默 */
+        }
       } else {
         throw err;
       }
@@ -161,7 +176,11 @@ export async function atomicWriteFileAsync(
     // 登记内部写入：任务目录 watcher 据此忽略自身写盘事件
     markInternalWrite(realPath);
   } catch (err) {
-    try { await unlinkAsync(tmpPath); } catch { /* 静默 */ }
+    try {
+      await unlinkAsync(tmpPath);
+    } catch {
+      /* 静默 */
+    }
     throw err;
   }
 }

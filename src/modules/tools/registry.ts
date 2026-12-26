@@ -2,11 +2,11 @@
 // 工具注册表：注册、查询、执行工具。
 
 import { t } from '../../core/i18n';
-import type { Logger, ConfigService } from '../../core/types';
-import type { Tool, ToolContext, ToolResult } from './types';
+import type { ConfigService, Logger } from '../../core/types';
 import type { ToolRegistry } from '../contracts';
 import { localizeDescription, localizeSchema } from './loader';
 import { compareToolNames } from './sort';
+import type { Tool, ToolContext, ToolResult } from './types';
 
 export class ToolRegistryImpl implements ToolRegistry {
   private readonly tools = new Map<string, Tool>();
@@ -56,7 +56,9 @@ export class ToolRegistryImpl implements ToolRegistry {
     // 同名工具若已被其他 sourceDir 占用，保留先注册者
     const existing = this.tools.get(tool.name);
     if (existing && existing.sourceDir && existing.sourceDir !== sourceDir) {
-      this.logger.warn(t('tools.reloadConflict', { name: tool.name, owner: existing.sourceDir, dir: sourceDir }));
+      this.logger.warn(
+        t('tools.reloadConflict', { name: tool.name, owner: existing.sourceDir, dir: sourceDir }),
+      );
       return;
     }
     this.tools.set(tool.name, tool);
@@ -102,9 +104,9 @@ export class ToolRegistryImpl implements ToolRegistry {
     // description/schema 按当前后端 locale live 解析（en 时用 description_en）；
     // 顺序：首字母分组（A→Z→a→z→0→9），组内长度升序，同长度按字符序（compareToolNames）
     return this.list()
-      .filter(t => this.isEnabled(t.name))
+      .filter((t) => this.isEnabled(t.name))
       .sort((a, b) => compareToolNames(a.name, b.name))
-      .map(t => ({
+      .map((t) => ({
         name: t.name,
         description: localizeDescription(t),
         inputSchema: localizeSchema(t.inputSchema),
@@ -158,7 +160,10 @@ export class ToolRegistryImpl implements ToolRegistry {
     let toolConfig: Record<string, unknown> | undefined;
     if (this.config) {
       try {
-        const allTools = this.config.getAppConfig().tools as Record<string, Record<string, unknown>>;
+        const allTools = this.config.getAppConfig().tools as Record<
+          string,
+          Record<string, unknown>
+        >;
         toolConfig = allTools[name];
         if (toolConfig && typeof toolConfig.requireConfirmation === 'boolean') {
           requireConfirmation = toolConfig.requireConfirmation;
@@ -179,9 +184,7 @@ export class ToolRegistryImpl implements ToolRegistry {
           details: params,
         });
         // 强制确认：阻塞等待用户允许，未获批准或无法确认则取消执行（安全默认拒绝）
-        const ok = await ctx.confirm?.(
-          t('toolsExtra.toolRequiresConfirmation', { name }),
-        );
+        const ok = await ctx.confirm?.(t('toolsExtra.toolRequiresConfirmation', { name }));
         if (ok === false || ok === undefined) {
           return {
             content: [{ type: 'text', text: `Tool "${name}" canceled (requires confirmation)` }],

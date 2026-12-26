@@ -13,7 +13,7 @@ export interface SanitizeWarning {
   reason: string;
 }
 
-export interface SanitizeResult {
+interface SanitizeResult {
   value: CodeValue;
   warnings: SanitizeWarning[];
 }
@@ -105,7 +105,10 @@ export function sanitizeForJson(input: unknown): SanitizeResult {
       for (const [key, entryValue] of value.entries()) {
         const cleanKey = visit(key, `${path}[key]`, depth + 1);
         const cleanValue = visit(entryValue, `${path}[value]`, depth + 1);
-        entries.push([cleanKey === OMIT ? null : cleanKey, cleanValue === OMIT ? null : cleanValue]);
+        entries.push([
+          cleanKey === OMIT ? null : cleanKey,
+          cleanValue === OMIT ? null : cleanValue,
+        ]);
       }
       ancestors.delete(value);
       return entries;
@@ -179,18 +182,29 @@ export function findJsonViolation(
 ): { path: string; reason: string } | null {
   const ancestors = new WeakSet<object>();
 
-  const visit = (value: unknown, currentPath: string, depth: number): { path: string; reason: string } | null => {
+  const visit = (
+    value: unknown,
+    currentPath: string,
+    depth: number,
+  ): { path: string; reason: string } | null => {
     if (value === null || typeof value === 'string' || typeof value === 'boolean') return null;
     if (typeof value === 'number') {
-      return Number.isFinite(value) ? null : { path: currentPath, reason: `${String(value)} is not a finite number` };
+      return Number.isFinite(value)
+        ? null
+        : { path: currentPath, reason: `${String(value)} is not a finite number` };
     }
-    if (typeof value === 'undefined') return { path: currentPath, reason: 'undefined is not allowed' };
-    if (typeof value === 'function') return { path: currentPath, reason: 'function is not allowed' };
+    if (typeof value === 'undefined')
+      return { path: currentPath, reason: 'undefined is not allowed' };
+    if (typeof value === 'function')
+      return { path: currentPath, reason: 'function is not allowed' };
     if (typeof value === 'symbol') return { path: currentPath, reason: 'symbol is not allowed' };
-    if (typeof value === 'bigint') return { path: currentPath, reason: 'BigInt is not allowed (convert to string)' };
-    if (typeof value !== 'object') return { path: currentPath, reason: `${typeof value} is not allowed` };
+    if (typeof value === 'bigint')
+      return { path: currentPath, reason: 'BigInt is not allowed (convert to string)' };
+    if (typeof value !== 'object')
+      return { path: currentPath, reason: `${typeof value} is not allowed` };
     if (depth > 32) return { path: currentPath, reason: 'nesting exceeds 32 levels' };
-    if (ancestors.has(value)) return { path: currentPath, reason: 'cyclic reference is not allowed' };
+    if (ancestors.has(value))
+      return { path: currentPath, reason: 'cyclic reference is not allowed' };
 
     if (!Array.isArray(value) && !isPlainObject(value)) {
       return {

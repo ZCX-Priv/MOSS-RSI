@@ -1,9 +1,10 @@
-// read/handlers/notebook.ts
+// src/modules/tools/read/handlers/notebook.ts
 // Jupyter notebook (.ipynb) 处理：.ipynb 本质是 JSON，解析 cells 数组，
 // 将 code/markdown/raw 单元格及其输出拼接为带行号的文本。
 // 每个单元格标注类型，code 单元格的输出（text/plain）也包含在内。
 
 import { readFileSync } from 'node:fs';
+
 import type { ToolResult } from '../../types';
 
 /** notebook 单元格 source 字段：可能是字符串或字符串数组 */
@@ -73,7 +74,12 @@ export async function readNotebook(path: string): Promise<ToolResult> {
     };
   } catch (err) {
     return {
-      content: [{ type: 'text', text: `Error reading notebook: ${err instanceof Error ? err.message : String(err)}` }],
+      content: [
+        {
+          type: 'text',
+          text: `Error reading notebook: ${err instanceof Error ? err.message : String(err)}`,
+        },
+      ],
       isError: true,
     };
   }

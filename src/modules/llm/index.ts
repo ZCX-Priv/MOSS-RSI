@@ -8,7 +8,6 @@ import { ServiceNames } from '../../core/types';
 import { LLMRouterImpl } from './router';
 
 class LLMModule implements Module {
-
   async initialize(ctx: ModuleContext): Promise<void> {
     const router = new LLMRouterImpl(ctx.config, ctx.eventBus, ctx.logger);
     ctx.services.register(ServiceNames.LLM_ROUTER, router, {

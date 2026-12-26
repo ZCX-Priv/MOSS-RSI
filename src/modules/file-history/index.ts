@@ -7,8 +7,8 @@
 import { t } from '../../core/i18n';
 import type { Module, ModuleContext } from '../../core/types';
 import { ServiceNames } from '../../core/types';
-import { FileHistoryServiceImpl } from './service';
 import { migrateLegacyLayout } from './migrate';
+import { FileHistoryServiceImpl } from './service';
 import { DEFAULT_FILE_HISTORY_CONFIG, type FileHistoryConfig } from './types';
 
 // 导出 trash 与 archive 模块，供 delete 工具直接调用
@@ -44,19 +44,23 @@ class FileHistoryModule implements Module {
     try {
       const migration = migrateLegacyLayout(ctx.env, ctx.logger);
       if (migration.movedDirs.length > 0 || migration.movedTranscripts > 0) {
-        ctx.logger.info(t('fileHistory.layoutMigrated', {
-          dirs: migration.movedDirs.join(', '),
-          transcripts: migration.movedTranscripts,
-          rewrites: migration.rewroteEntries,
-        }));
+        ctx.logger.info(
+          t('fileHistory.layoutMigrated', {
+            dirs: migration.movedDirs.join(', '),
+            transcripts: migration.movedTranscripts,
+            rewrites: migration.rewroteEntries,
+          }),
+        );
       }
     } catch (err) {
-      ctx.logger.warn(t('fileHistory.layoutMigrationFailed', {
-        error: err instanceof Error ? err.message : String(err),
-      }));
+      ctx.logger.warn(
+        t('fileHistory.layoutMigrationFailed', {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      );
     }
     try {
-      this.service?.cleanupExpiredBackups();
+      await this.service?.cleanupExpiredBackups();
     } catch (err) {
       ctx.logger.warn(t('fileHistory.cleanupFailed'), {
         error: err instanceof Error ? err.message : String(err),
@@ -76,7 +80,8 @@ class FileHistoryModule implements Module {
       enabled: fh.enabled ?? DEFAULT_FILE_HISTORY_CONFIG.enabled,
       maxBackupsPerFile: fh.maxBackupsPerFile ?? DEFAULT_FILE_HISTORY_CONFIG.maxBackupsPerFile,
       transcriptEnabled: fh.transcriptEnabled ?? DEFAULT_FILE_HISTORY_CONFIG.transcriptEnabled,
-      backupRetentionDays: fh.backupRetentionDays ?? DEFAULT_FILE_HISTORY_CONFIG.backupRetentionDays,
+      backupRetentionDays:
+        fh.backupRetentionDays ?? DEFAULT_FILE_HISTORY_CONFIG.backupRetentionDays,
     };
   }
 

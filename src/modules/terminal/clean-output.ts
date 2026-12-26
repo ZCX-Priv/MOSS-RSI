@@ -22,7 +22,8 @@ export function stripAnsi(s: string): string {
 /** 内部「命令完成标记」的稳定前缀：剔除被硬换行切碎的标记回显（含结果行） */
 const MARKER_PREFIX = '__MOSS_DONE';
 /** 各解释器完成标记命令 / 编码初始化命令的语法碎片（回显被换行切断后残留的特征串） */
-const MARKER_SCAFFOLD = /if \(\$\?\)|\{0\}\s*else\s*\{1\}|%errorlevel%|chcp 65001|Console\]::OutputEncoding|\]::UTF8/;
+const MARKER_SCAFFOLD =
+  /if \(\$\?\)|\{0\}\s*else\s*\{1\}|%errorlevel%|chcp 65001|Console\]::OutputEncoding|\]::UTF8/;
 /** 回显检索的最大前置行数（回显恒在切片头部；超出视为非回显，避免误删真实输出） */
 const MAX_ECHO_HEAD_LINES = 8;
 
@@ -83,7 +84,7 @@ function lastPromptIndex(line: string): number {
  *   `abcPS C:\path>Write-Output "__MOSS_DONE_x 0"` → `abc`
  *   `__MOSS_DONE_x 0` → ``
  */
-export function stripMarkerSegments(line: string): string {
+function stripMarkerSegments(line: string): string {
   const idx = line.indexOf(MARKER_PREFIX);
   if (idx < 0) return line;
   const pre = line.slice(0, idx);
@@ -96,7 +97,7 @@ export function stripMarkerSegments(line: string): string {
 }
 
 /** 删除行尾的提示符片段（`abcPS C:\x>` → `abc`；纯提示符行 → 空串） */
-export function stripInlinePrompt(line: string): string {
+function stripInlinePrompt(line: string): string {
   const t = line.replace(/[ \t]+$/, '');
   if (!t) return line;
   INLINE_PROMPT_RE.lastIndex = 0;
@@ -133,7 +134,8 @@ export function findSentinel(
     // 只接受「行首（允许 ANSI/空白）」的标记结果行。
     // CMD 在部分环境会把回显行里的 %errorlevel% 展开成数字（`echo marker 0`），
     // 若不排除回显行，会在结果行到达前把回显误当完成 → 输出为空/缺行。
-    const lineStart = Math.max(buffer.lastIndexOf('\n', idx - 1), buffer.lastIndexOf('\r', idx - 1)) + 1;
+    const lineStart =
+      Math.max(buffer.lastIndexOf('\n', idx - 1), buffer.lastIndexOf('\r', idx - 1)) + 1;
     if (stripAnsi(buffer.slice(lineStart, idx)).trim() !== '') {
       pos = idx + marker.length;
       continue;
@@ -387,15 +389,17 @@ export function findPromptTail(
  * 残留的兼容标记行、纯提示符/纯续行提示符行与首尾空白；不再做回显区域猜测。
  */
 export function stripTerminalNoise(raw: string): string {
-  return stripAnsi(raw)
-    .split(/\r\n|\r|\n/)
-    // 只删除标记片段，保留与标记粘连的真实输出前缀；再清掉行尾提示符
-    .map((line) => stripInlinePrompt(stripMarkerSegments(line)))
-    .filter((line) => line.trim() !== '' && !MARKER_SCAFFOLD.test(line))
-    .filter((line) => !isBarePrompt(line) && !/^\s*>>\s*$/.test(line))
-    .join('\n')
-    .replace(/^[\s\n]+/, '')
-    .replace(/\s+$/, '');
+  return (
+    stripAnsi(raw)
+      .split(/\r\n|\r|\n/)
+      // 只删除标记片段，保留与标记粘连的真实输出前缀；再清掉行尾提示符
+      .map((line) => stripInlinePrompt(stripMarkerSegments(line)))
+      .filter((line) => line.trim() !== '' && !MARKER_SCAFFOLD.test(line))
+      .filter((line) => !isBarePrompt(line) && !/^\s*>>\s*$/.test(line))
+      .join('\n')
+      .replace(/^[\s\n]+/, '')
+      .replace(/\s+$/, '')
+  );
 }
 
 /**
@@ -572,7 +576,10 @@ function findEchoRegion(lines: string[], key: string): Set<number> {
  * @param raw    run() 截取的原始 PTY 缓冲切片
  * @param echoes 需要剔除回显的命令文本（本次 command + 解释器编码初始化命令等）
  */
-export function cleanRunOutput(raw: string, echoes: readonly (string | null | undefined)[]): string {
+export function cleanRunOutput(
+  raw: string,
+  echoes: readonly (string | null | undefined)[],
+): string {
   const lines = stripAnsi(raw).split(/\r\n|\r|\n/);
   const removed = new Set<number>();
   for (const echo of echoes) {
@@ -588,13 +595,15 @@ export function cleanRunOutput(raw: string, echoes: readonly (string | null | un
       }
     }
   }
-  return lines
-    .filter((_, i) => !removed.has(i))
-    // 只删除标记片段，保留粘连的真实输出；再清掉行尾提示符
-    .map((line) => stripInlinePrompt(stripMarkerSegments(line)))
-    .filter((line) => line.trim() !== '' && !MARKER_SCAFFOLD.test(line))
-    .filter((line) => !isBarePrompt(line))
-    .join('\n')
-    .replace(/^[\s\n]+/, '')
-    .replace(/\s+$/, '');
+  return (
+    lines
+      .filter((_, i) => !removed.has(i))
+      // 只删除标记片段，保留粘连的真实输出；再清掉行尾提示符
+      .map((line) => stripInlinePrompt(stripMarkerSegments(line)))
+      .filter((line) => line.trim() !== '' && !MARKER_SCAFFOLD.test(line))
+      .filter((line) => !isBarePrompt(line))
+      .join('\n')
+      .replace(/^[\s\n]+/, '')
+      .replace(/\s+$/, '')
+  );
 }

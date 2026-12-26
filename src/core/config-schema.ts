@@ -7,6 +7,7 @@
 // 后台校验、PATCH 写入时按需加载。
 
 import { z } from 'zod';
+
 import { toolConfigEntries } from '../modules/tools/manifest';
 import type { ConfigFieldSchema, ToolConfigManifest } from '../modules/tools/types';
 
@@ -82,7 +83,10 @@ export function validateToolConfigPatch(
   for (const [key, value] of Object.entries(patch)) {
     if (key === 'requireConfirmation' && !(key in shape)) {
       if (typeof value !== 'boolean') {
-        return { ok: false, error: 'Invalid value for field "requireConfirmation": expected boolean' };
+        return {
+          ok: false,
+          error: 'Invalid value for field "requireConfirmation": expected boolean',
+        };
       }
       continue;
     }
@@ -93,14 +97,17 @@ export function validateToolConfigPatch(
     const r = field.safeParse(value);
     if (!r.success) {
       const issue = r.error.issues[0];
-      return { ok: false, error: `Invalid value for field "${key}": ${issue?.message ?? 'invalid'}` };
+      return {
+        ok: false,
+        error: `Invalid value for field "${key}": ${issue?.message ?? 'invalid'}`,
+      };
     }
   }
   return { ok: true };
 }
 
 /** 构建 tools Zod schema（每个工具字段 .default() + passthrough 允许多余字段） */
-export function buildToolsSchema() {
+function buildToolsSchema() {
   const shape: ZodShape = {};
   for (const { name, config } of toolConfigEntries()) {
     if (!config) {
@@ -179,9 +186,17 @@ const fileHistorySchema = z.object({
 // filesys：内层字段全部 .default() —— 旧 config.json 缺失时自动补全而非整体校验失败
 const filesysSchema = z.object({
   roots: z.array(z.string()).default([]),
-  cacheMaxBytes: z.number().int().positive().default(64 * 1024 * 1024),
+  cacheMaxBytes: z
+    .number()
+    .int()
+    .positive()
+    .default(64 * 1024 * 1024),
   cacheMaxEntries: z.number().int().positive().default(2048),
-  cacheMaxFileBytes: z.number().int().positive().default(4 * 1024 * 1024),
+  cacheMaxFileBytes: z
+    .number()
+    .int()
+    .positive()
+    .default(4 * 1024 * 1024),
   terminalWatch: z
     .object({
       enabled: z.boolean().default(true),
@@ -233,7 +248,7 @@ const contextSchema = z.object({
   compaction: z
     .object({
       enabled: z.boolean().default(true),
-      compactRatio: z.number().min(0.5).max(0.95).default(0.80),
+      compactRatio: z.number().min(0.5).max(0.95).default(0.8),
       tailKeepRatio: z.number().min(0.05).max(0.5).default(0.16),
       summaryMaxTokens: z.number().int().positive().default(8192),
       summaryTimeoutMs: z.number().int().min(5000).max(600000).default(120000),
@@ -251,7 +266,12 @@ const contextSchema = z.object({
       recentZoneTokens: z.number().int().min(1000).max(500000).default(50000),
       maxSummaryInputTokens: z.number().int().min(10000).max(1000000).default(200000),
       nudgeEnabled: z.boolean().default(true),
-      toolResultMaxBytes: z.number().int().min(16 * 1024).max(2 * 1024 * 1024).default(200 * 1024),
+      toolResultMaxBytes: z
+        .number()
+        .int()
+        .min(16 * 1024)
+        .max(2 * 1024 * 1024)
+        .default(200 * 1024),
     })
     .prefault({}),
   healer: z
@@ -305,9 +325,21 @@ const contextSchema = z.object({
       quality: z.number().int().min(1).max(100).default(82),
       format: z.enum(['auto', 'png', 'jpeg', 'webp']).default('auto'),
       lossless: z.boolean().default(false),
-      maxInlineBytesPerImage: z.number().int().min(0).default(1024 * 1024),
-      skipBelowBytes: z.number().int().min(0).default(64 * 1024),
-      maxTotalImageBytes: z.number().int().min(0).default(4 * 1024 * 1024),
+      maxInlineBytesPerImage: z
+        .number()
+        .int()
+        .min(0)
+        .default(1024 * 1024),
+      skipBelowBytes: z
+        .number()
+        .int()
+        .min(0)
+        .default(64 * 1024),
+      maxTotalImageBytes: z
+        .number()
+        .int()
+        .min(0)
+        .default(4 * 1024 * 1024),
     })
     .prefault({}),
   thinking: z
@@ -370,42 +402,44 @@ const ptcSchema = z.object({
 });
 
 /** 通用设置（UI「通用」页的后端项） */
-const generalSchema = z.object({
-  // 自动生成标题：新会话首轮结束后用模型生成一次标题
-  autoTitle: z
-    .object({
-      enabled: z.boolean().default(true),
-      /** 标题模型 id；'' = 继承主模型 */
-      model: z.string().default(''),
-      /** 推理挡位：off/none 关闭思考，其余 effort 透传 provider */
-      reasoningEffort: z.string().default('off'),
-    })
-    .prefault({}),
-  // 思维链翻译：切换到译文时按需翻译为 WebUI 当前语言
-  thinkingTranslation: z
-    .object({
-      /** 主开关（默认关） */
-      enabled: z.boolean().default(false),
-      /** 主代理思维链翻译（主开关开启后生效） */
-      main: z.boolean().default(true),
-      /** 子代理思维链翻译（主开关开启后生效） */
-      subagent: z.boolean().default(true),
-      /** 翻译模型 id；'' = 继承主模型 */
-      model: z.string().default(''),
-      /** 推理挡位：off/none 关闭思考，其余 effort 透传 provider */
-      reasoningEffort: z.string().default('off'),
-    })
-    .prefault({}),
-  // 自动选择模型：选模 AI 直接阅读全部已建档候选并选择模型 + 推理挡位
-  modelSelector: z
-    .object({
-      /** 选模 AI 模型 id；'' = 继承主模型 */
-      model: z.string().default(''),
-      /** 推理挡位：off/none 关闭思考，其余 effort 透传 provider */
-      reasoningEffort: z.string().default('off'),
-    })
-    .prefault({}),
-}).prefault({});
+const generalSchema = z
+  .object({
+    // 自动生成标题：新会话首轮结束后用模型生成一次标题
+    autoTitle: z
+      .object({
+        enabled: z.boolean().default(true),
+        /** 标题模型 id；'' = 继承主模型 */
+        model: z.string().default(''),
+        /** 推理挡位：off/none 关闭思考，其余 effort 透传 provider */
+        reasoningEffort: z.string().default('off'),
+      })
+      .prefault({}),
+    // 思维链翻译：切换到译文时按需翻译为 WebUI 当前语言
+    thinkingTranslation: z
+      .object({
+        /** 主开关（默认关） */
+        enabled: z.boolean().default(false),
+        /** 主代理思维链翻译（主开关开启后生效） */
+        main: z.boolean().default(true),
+        /** 子代理思维链翻译（主开关开启后生效） */
+        subagent: z.boolean().default(true),
+        /** 翻译模型 id；'' = 继承主模型 */
+        model: z.string().default(''),
+        /** 推理挡位：off/none 关闭思考，其余 effort 透传 provider */
+        reasoningEffort: z.string().default('off'),
+      })
+      .prefault({}),
+    // 自动选择模型：选模 AI 直接阅读全部已建档候选并选择模型 + 推理挡位
+    modelSelector: z
+      .object({
+        /** 选模 AI 模型 id；'' = 继承主模型 */
+        model: z.string().default(''),
+        /** 推理挡位：off/none 关闭思考，其余 effort 透传 provider */
+        reasoningEffort: z.string().default('off'),
+      })
+      .prefault({}),
+  })
+  .prefault({});
 
 export const appConfigSchema = z.object({
   version: z.number().int().positive(),
@@ -418,6 +452,12 @@ export const appConfigSchema = z.object({
   daemon: z.object({
     enabled: z.boolean(),
   }),
+  /** 多形态 UI 配置：默认启动 UI（未设置时由启动路由按环境自动选择）。 */
+  ui: z
+    .object({
+      default: z.enum(['tui', 'gui', 'webui']).optional(),
+    })
+    .prefault({}),
   /** 通用设置（自动生成标题等） */
   general: generalSchema,
   /** 电源策略：preventSleep=true 阻止系统睡眠（缺省关闭；旧配置缺此段时按默认值补齐） */

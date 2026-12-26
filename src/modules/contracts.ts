@@ -4,31 +4,31 @@
 // 这样避免模块之间的直接依赖，所有跨模块通信都通过接口契约。
 
 import type {
-  UnifiedRequest,
-  UnifiedResponse,
-  StreamDelta,
-  ModelConfig,
-} from './llm/types';
+  ChangeTracker,
+  FileHistoryEntry,
+  NetFileChange,
+  TrackRequest,
+  UndoResult,
+  WatchChangeRequest,
+} from './file-history/types';
+import type { ModelConfig, StreamDelta, UnifiedRequest, UnifiedResponse } from './llm/types';
+import type { AutoModelState } from './model-archive/types';
+import type { TodoItem } from './tools/todo/shared/store';
 import type {
-  Tool,
-  ToolContext,
-  ToolResult,
   AskOutcome,
   AskQuestion,
   RunCodeProgressEvent,
+  Tool,
+  ToolContext,
+  ToolResult,
 } from './tools/types';
-import type { TodoItem } from './tools/todo/shared/store';
-import type { AutoModelState } from './model-archive/types';
-import type {
-  FileHistoryEntry,
-  TrackRequest,
-  ChangeTracker,
-  UndoResult,
-  NetFileChange,
-  WatchChangeRequest,
-} from './file-history/types';
 export type { FilesysService, TerminalChangeReport } from './filesys/types';
-export type { TerminalService, TerminalInfo, TerminalRunResult, InterpreterKind } from './terminal/types';
+export type {
+  TerminalService,
+  TerminalInfo,
+  TerminalRunResult,
+  InterpreterKind,
+} from './terminal/types';
 export type {
   ComputerService,
   ComputerStatus,
@@ -73,8 +73,20 @@ export type {
   BrowserInstallerState,
   BrowserFocusResult,
 } from './browser/types';
-import type { PermissionMode, SafetyDecision, SafetyRequest, SafetyReviewConfig, SafetyRules } from './safety/types';
-export type { PermissionMode, SafetyDecision, SafetyRequest, SafetyReviewConfig, SafetyRules } from './safety/types';
+import type {
+  PermissionMode,
+  SafetyDecision,
+  SafetyRequest,
+  SafetyReviewConfig,
+  SafetyRules,
+} from './safety/types';
+export type {
+  PermissionMode,
+  SafetyDecision,
+  SafetyRequest,
+  SafetyReviewConfig,
+  SafetyRules,
+} from './safety/types';
 
 // ============================================================================
 // LLM Router（由 LLM 插件注册，ServiceNames.LLM_ROUTER）
@@ -148,8 +160,9 @@ export interface ToolRegistry {
 // ============================================================================
 
 import type {
-  CompactPreview,
   CompactionRecord,
+  CompactPreview,
+  ContextMessage,
   ContextSessionLike,
   ContextStats,
   HealResult,
@@ -159,7 +172,7 @@ import type {
 } from './context/types';
 
 /** agent 引擎调用 prepareRequest 的输入参数 */
-export interface ContextPrepareOptions {
+interface ContextPrepareOptions {
   cwd: string;
   /** 主模型请求名 */
   model: string;
@@ -170,6 +183,8 @@ export interface ContextPrepareOptions {
   maxOutputTokens?: number;
   /** tools schema 的 token 估算（校准分母包含它） */
   toolsTokensEstimate?: number;
+  /** 调用方临时背景消息（仅本次请求视图、不持久化；如侧边对话的主会话上下文） */
+  ephemeralMessages?: ContextMessage[];
 }
 
 /**
@@ -178,7 +193,10 @@ export interface ContextPrepareOptions {
  */
 export interface ContextEngine {
   /** 每轮 LLM 请求前的统一流水线（env 保障 → 压缩决策 → 视图构建） */
-  prepareRequest(session: ContextSessionLike, opts: ContextPrepareOptions): Promise<PreparedRequest>;
+  prepareRequest(
+    session: ContextSessionLike,
+    opts: ContextPrepareOptions,
+  ): Promise<PreparedRequest>;
   /** 工具调用自愈：参数修复 → 工具名纠正 → schema 校验修正 */
   healToolCall(toolName: string, args: string): HealResult;
   /** agent 模块注入会话存取桥（get/persist；依赖方向 agent → context） */
@@ -286,6 +304,18 @@ export interface AgentEngine {
   /** 列出全部分组（含隐藏分组，供内部按 id/名查找；HTTP 边界另行过滤） */
   listTaskGroups(): import('./agent/task-store').TaskGroup[];
 
+  /** 创建侧边对话任务（隐藏 sidechat 分组；id 即 sessionId） */
+  createSideChat?(parentId: string, id?: string): import('./agent/task-store').TaskItem | null;
+
+  /** 列出某主对话下的全部侧边对话任务（createdAt 升序） */
+  listSideChats?(parentId: string): import('./agent/task-store').TaskItem[];
+
+  /** 更新侧边对话标题/状态（open/closed） */
+  updateSideChat?(
+    id: string,
+    patch: { title?: string; status?: 'open' | 'closed' },
+  ): import('./agent/task-store').TaskItem | null;
+
   /** 读取任务元信息；不存在返回 null（IM/自动化等外部 run 校验会话归属用） */
   getTask?(id: string): import('./agent/task-store').TaskItem | null;
 
@@ -336,10 +366,7 @@ export interface AgentEngine {
   setSessionLineage?(sessionId: string, parentSessionId?: string): void;
 
   /** 删除分组（清理隐藏分组与衍生会话用） */
-  deleteTaskGroup(
-    id: string,
-    opts?: { moveTasksTo?: string; deleteTasks?: boolean },
-  ): boolean;
+  deleteTaskGroup(id: string, opts?: { moveTasksTo?: string; deleteTasks?: boolean }): boolean;
 
   /** 创建分组（source='folder' / hidden 的空组由 task-store 自动销毁；dir 支持嵌套目录） */
   createTaskGroup(
@@ -360,7 +387,12 @@ export interface AgentEngine {
    * @param remember 「始终允许」级别：session=写会话规则（内存）；global=写 config.safety.rules（持久）
    * @returns true 表示匹配到本会话的 pending confirm 并已 resolve；false 表示无匹配（可能已超时或不存在）。
    */
-  resolveConfirm(sessionId: string, toolCallId: string, ok: boolean, remember?: 'session' | 'project' | 'global'): boolean;
+  resolveConfirm(
+    sessionId: string,
+    toolCallId: string,
+    ok: boolean,
+    remember?: 'session' | 'project' | 'global',
+  ): boolean;
 
   /**
    * 消息撤回预览（dryRun）：定位目标用户消息，列出将被删除的消息与将被回滚的文件变更。
@@ -409,6 +441,17 @@ export interface AgentEngine {
     newestIndex: number;
     hasMoreBefore: boolean;
   };
+
+  /** 列出全部会话元信息（含隐藏会话；context 工具跨会话查询使用） */
+  listSessions?(): Array<{
+    id: string;
+    createdAt: string;
+    updatedAt: string;
+    messageCount: number;
+  }>;
+
+  /** 获取会话可见历史（不含软删除消息；context 工具 action=read 使用） */
+  getHistory?(sessionId: string): AgentMessage[];
 
   /** 进行中的流式草稿（刷新/重连后恢复半截回复 + 续接 offset） */
   getLiveDraft?(sessionId: string): import('./agent/live-draft').LiveDraft | null;
@@ -481,7 +524,7 @@ export interface AgentRegistryLike {
 }
 
 /** 工作台最小查询契约（Agent 引擎/PTC 使用，避免跨模块直接依赖 tools 实现） */
-export interface WorkspaceProfileLike {
+interface WorkspaceProfileLike {
   id: string;
   name: string;
   installed: boolean;
@@ -589,7 +632,7 @@ export interface RunStats {
  * - total：该分片结束后的累计长度（前端自检用）。
  * 前端 applyDelta 依据 offset 做「去重（重复投递）+ 续接（刷新/重连后接流）」。
  */
-export interface StreamChunkMeta {
+interface StreamChunkMeta {
   messageId?: string;
   offset?: number;
   total?: number;
@@ -622,19 +665,24 @@ export type AgentEvent =
    * clientMessageId 与历史副本同身份，尾部补齐时按 id 原位归并，不会重复渲染。
    */
   | {
-    type: 'user-message';
-    sessionId: string;
-    content: string;
-    /** 用户消息持久化时间（与 session.messages 中的副本一致，前端据此排序） */
-    timestamp: string;
-    /** 附件绝对路径（与 task.stream 的 attachments 语义对齐） */
-    attachments?: string[];
-    /** 用户消息的稳定身份（随消息持久化、历史接口原样返回） */
-    clientMessageId: string;
-    runId?: string;
-  }
+      type: 'user-message';
+      sessionId: string;
+      content: string;
+      /** 用户消息持久化时间（与 session.messages 中的副本一致，前端据此排序） */
+      timestamp: string;
+      /** 附件绝对路径（与 task.stream 的 attachments 语义对齐） */
+      attachments?: string[];
+      /** 用户消息的稳定身份（随消息持久化、历史接口原样返回） */
+      clientMessageId: string;
+      runId?: string;
+    }
   | ({ type: 'assistant-text'; sessionId: string; text: string; runId?: string } & StreamChunkMeta)
-  | ({ type: 'assistant-thinking'; sessionId: string; text: string; runId?: string } & StreamChunkMeta)
+  | ({
+      type: 'assistant-thinking';
+      sessionId: string;
+      text: string;
+      runId?: string;
+    } & StreamChunkMeta)
   | ({
       type: 'assistant-thinking-translation-start';
       sessionId: string;
@@ -661,10 +709,36 @@ export type AgentEvent =
       error?: string;
       runId?: string;
     } & StreamChunkMeta)
-  | ({ type: 'tool-call-start'; sessionId: string; toolName: string; toolCallId: string; args: unknown; runId?: string } & StreamChunkMeta)
-  | ({ type: 'tool-call-delta'; sessionId: string; toolCallId: string; argumentsDelta: string; runId?: string } & StreamChunkMeta)
-  | ({ type: 'tool-call-executing'; sessionId: string; toolName: string; toolCallId: string; runId?: string } & StreamChunkMeta)
-  | ({ type: 'tool-call-end'; sessionId: string; toolName: string; toolCallId: string; result: ToolResult; runId?: string } & StreamChunkMeta)
+  | ({
+      type: 'tool-call-start';
+      sessionId: string;
+      toolName: string;
+      toolCallId: string;
+      args: unknown;
+      runId?: string;
+    } & StreamChunkMeta)
+  | ({
+      type: 'tool-call-delta';
+      sessionId: string;
+      toolCallId: string;
+      argumentsDelta: string;
+      runId?: string;
+    } & StreamChunkMeta)
+  | ({
+      type: 'tool-call-executing';
+      sessionId: string;
+      toolName: string;
+      toolCallId: string;
+      runId?: string;
+    } & StreamChunkMeta)
+  | ({
+      type: 'tool-call-end';
+      sessionId: string;
+      toolName: string;
+      toolCallId: string;
+      result: ToolResult;
+      runId?: string;
+    } & StreamChunkMeta)
   | {
       type: 'run-code-progress';
       sessionId: string;
@@ -676,12 +750,46 @@ export type AgentEvent =
     }
   | { type: 'ask'; sessionId: string; toolCallId: string; questions: AskQuestion[]; runId?: string }
   | { type: 'ask-timeout'; sessionId: string; toolCallId: string; runId?: string }
-  | { type: 'confirm-required'; sessionId: string; toolCallId: string; toolName: string; question: string; details?: unknown; runId?: string; ruleSuggestion?: string; source?: ConfirmSource }
+  | {
+      type: 'confirm-required';
+      sessionId: string;
+      toolCallId: string;
+      toolName: string;
+      question: string;
+      details?: unknown;
+      runId?: string;
+      ruleSuggestion?: string;
+      source?: ConfirmSource;
+    }
   | { type: 'confirm-cancel'; sessionId: string; toolCallId: string; runId?: string }
-  | { type: 'review-start'; sessionId: string; toolCallId: string; toolName: string; parentSessionId?: string; runId?: string }
-  | { type: 'review-end'; sessionId: string; toolCallId: string; toolName: string; decision: 'allow' | 'deny' | 'uncertain'; reason?: string; riskLevel?: string; parentSessionId?: string; runId?: string }
+  | {
+      type: 'review-start';
+      sessionId: string;
+      toolCallId: string;
+      toolName: string;
+      parentSessionId?: string;
+      runId?: string;
+    }
+  | {
+      type: 'review-end';
+      sessionId: string;
+      toolCallId: string;
+      toolName: string;
+      decision: 'allow' | 'deny' | 'uncertain';
+      reason?: string;
+      riskLevel?: string;
+      parentSessionId?: string;
+      runId?: string;
+    }
   | { type: 'stats-updated'; sessionId: string; stats: RunStats; runId?: string }
-  | { type: 'error'; sessionId: string; message: string; runId?: string; providerError?: string; messageId?: string }
+  | {
+      type: 'error';
+      sessionId: string;
+      message: string;
+      runId?: string;
+      providerError?: string;
+      messageId?: string;
+    }
   | { type: 'done'; sessionId: string; finishReason: string; runId?: string };
 
 export interface AgentRunResult {
@@ -996,7 +1104,11 @@ export interface FileHistoryService {
    * rolledBackAt 标记（不物理删除，redo 后清除标记，支持无限次撤回/恢复循环）。
    * @returns rollback entry id 列表（供 redoRollback）
    */
-  rollbackRange(sessionId: string, fromTs: string, toTs: string): Promise<{
+  rollbackRange(
+    sessionId: string,
+    fromTs: string,
+    toTs: string,
+  ): Promise<{
     rollbackIds: string[];
     failed: Array<{ absPath: string; error: string }>;
   }>;
@@ -1005,7 +1117,10 @@ export interface FileHistoryService {
    * 恢复一次回滚（redo）：按 rollbackOf 配对——单条 R 恢复成功则移除该 R
    * 并清除对应原始条目的 rolledBackAt 标记；失败的 R 保留（可重试）。
    */
-  redoRollback(sessionId: string, rollbackIds: string[]): Promise<{
+  redoRollback(
+    sessionId: string,
+    rollbackIds: string[],
+  ): Promise<{
     failed: Array<{ absPath: string; error: string }>;
   }>;
 

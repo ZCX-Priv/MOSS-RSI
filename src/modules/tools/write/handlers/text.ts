@@ -1,21 +1,22 @@
-// write/handlers/text.ts
+// src/modules/tools/write/handlers/text.ts
 // 文本写入 handler：filesys.writeFile（≤1MB 统一路径）或流式原子写入（>1MB 大文件）+ diff + 哈希。
 // 只关心「如何写文本」，不关心 read-before-overwrite / 统一 track 备份 / 权限确认（调度层负责）。
 // 返回纯数据，由调度层组装 ToolResult 和调用 fileHistory 服务。
 // filesys 统一化：两路径写入均更新 filesys 缓存并发出变更事件（大文件经 recordExternalWrite 登记）。
 
 import { dirname } from 'node:path';
-import { computeLineDiff } from '../../../file-history/diff';
+
 import { ensureDirectory, explainFsWriteError } from '../../../../utils/fs';
-import { atomicWriteFileStream } from '../shared/streaming';
-import { readOldContentForDiff } from '../shared/diff-guard';
 import type { FilesysService } from '../../../contracts';
+import { computeLineDiff } from '../../../file-history/diff';
+import { readOldContentForDiff } from '../shared/diff-guard';
+import { atomicWriteFileStream } from '../shared/streaming';
 
 /** 小文件/大文件分界（与 diff-guard 的跳过阈值一致） */
 const STREAMING_THRESHOLD_BYTES = 1024 * 1024;
 
 /** text handler 需要的参数 */
-export interface WriteTextParams {
+interface WriteTextParams {
   /** 文件绝对路径（已解析，roots 内） */
   absPath: string;
   /** 写入内容 */
@@ -96,12 +97,16 @@ export async function writeText(params: WriteTextParams): Promise<WriteTextResul
     }
     bytes = streamed.bytes;
     hash = streamed.hash;
-    filesys.recordExternalWrite(absPath, { sha256: hash, bytes }, {
-      source: 'write',
-      sessionId,
-      toolCallId,
-      existed: fileExists,
-    });
+    filesys.recordExternalWrite(
+      absPath,
+      { sha256: hash, bytes },
+      {
+        source: 'write',
+        sessionId,
+        toolCallId,
+        existed: fileExists,
+      },
+    );
   }
 
   // 5. 计算 diff（oldContent 为 null 时跳过；内容相同时 computeLineDiff 返回空字符串）

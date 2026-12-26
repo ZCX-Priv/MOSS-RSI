@@ -5,21 +5,22 @@ import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+
 import type { Logger } from '../../core/types';
 import type { ImChannelId, ImMediaRef } from './types';
 
 /** 单条消息最多处理的媒体数量 */
 export const MAX_ATTACHMENTS = 8;
 /** 单文件上限 */
-export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 /** 单条消息合计上限 */
-export const MAX_TOTAL_ATTACHMENT_BYTES = 64 * 1024 * 1024;
+const MAX_TOTAL_ATTACHMENT_BYTES = 64 * 1024 * 1024;
 /** 暂存目录保留天数 */
-export const ATTACHMENT_RETENTION_DAYS = 7;
+const ATTACHMENT_RETENTION_DAYS = 7;
 
 const DOWNLOAD_TIMEOUT_MS = 20_000;
 
-export interface StagedAttachment {
+interface StagedAttachment {
   kind: 'image' | 'file' | 'video' | 'audio';
   /** 绝对路径 */
   path: string;
@@ -28,12 +29,12 @@ export interface StagedAttachment {
   size: number;
 }
 
-export interface SkippedAttachment {
+interface SkippedAttachment {
   name: string;
   reason: string;
 }
 
-export interface StageResult {
+interface StageResult {
   staged: StagedAttachment[];
   skipped: SkippedAttachment[];
   /** 本次批次目录（无附件时为 null） */
@@ -78,7 +79,6 @@ export function safeFileName(value: string | undefined, fallback: string): strin
   const raw = (value ?? '').replace(/\\/g, '/').split('/').pop() ?? '';
   const cleaned = raw
     .trim()
-    // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001f\u007f]/g, '')
     .replace(/[^\p{L}\p{N}._ -]/gu, '_')
     .replace(/^\.+/, '')
@@ -93,7 +93,7 @@ function extensionOf(name: string): string {
 }
 
 /** 推断 mime：优先媒体声明，其次扩展名 */
-export function guessMimeType(media: ImMediaRef, name: string): string | undefined {
+function guessMimeType(media: ImMediaRef, name: string): string | undefined {
   const declared = media.mimeType?.trim();
   if (declared) return declared;
   return MIME_BY_EXT[extensionOf(name)];
@@ -119,7 +119,11 @@ async function downloadWithTimeout(media: ImMediaRef, signal: AbortSignal): Prom
 }
 
 /** 清理超过保留期的批次目录（只匹配时间戳命名的目录） */
-export async function sweepInboundDirectories(dataDir: string, botId: string, logger: Logger): Promise<void> {
+async function sweepInboundDirectories(
+  dataDir: string,
+  botId: string,
+  logger: Logger,
+): Promise<void> {
   const root = join(dataDir, 'im', 'inbound', botId);
   if (!existsSync(root)) return;
   const deadline = Date.now() - ATTACHMENT_RETENTION_DAYS * 24 * 3600 * 1000;
@@ -168,7 +172,10 @@ export async function stageAttachments(
 
   for (const [index, item] of media.entries()) {
     if (index >= MAX_ATTACHMENTS) {
-      skipped.push({ name: item.name ?? `附件${index + 1}`, reason: `超过单条消息 ${MAX_ATTACHMENTS} 个附件限制` });
+      skipped.push({
+        name: item.name ?? `附件${index + 1}`,
+        reason: `超过单条消息 ${MAX_ATTACHMENTS} 个附件限制`,
+      });
       continue;
     }
     if (signal.aborted) break;
@@ -181,11 +188,17 @@ export async function stageAttachments(
         continue;
       }
       if (bytes.length > MAX_ATTACHMENT_BYTES) {
-        skipped.push({ name: baseName, reason: `超过单文件 ${formatBytes(MAX_ATTACHMENT_BYTES)} 限制` });
+        skipped.push({
+          name: baseName,
+          reason: `超过单文件 ${formatBytes(MAX_ATTACHMENT_BYTES)} 限制`,
+        });
         continue;
       }
       if (totalBytes + bytes.length > MAX_TOTAL_ATTACHMENT_BYTES) {
-        skipped.push({ name: baseName, reason: `超过单条消息 ${formatBytes(MAX_TOTAL_ATTACHMENT_BYTES)} 限制` });
+        skipped.push({
+          name: baseName,
+          reason: `超过单条消息 ${formatBytes(MAX_TOTAL_ATTACHMENT_BYTES)} 限制`,
+        });
         continue;
       }
       totalBytes += bytes.length;
@@ -220,7 +233,7 @@ export async function stageAttachments(
 }
 
 /** 生成给 agent 的附件清单文本（非图片文件靠它被工具读取） */
-export function buildAttachmentList(staged: StagedAttachment[], skipped: SkippedAttachment[]): string {
+function buildAttachmentList(staged: StagedAttachment[], skipped: SkippedAttachment[]): string {
   const lines: string[] = [];
   staged.forEach((item, index) => {
     const meta = [item.mimeType, formatBytes(item.size)].filter(Boolean).join(', ');

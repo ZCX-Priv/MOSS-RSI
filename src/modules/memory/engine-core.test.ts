@@ -2,19 +2,27 @@
 // 记忆引擎核心逻辑单元测试：分词器（中文 bigram）、内容哈希、宫殿存储 CRUD、
 // L2 双翼检索覆盖（user wing）、按消息切换的召回去重语义。
 
-import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
-import { mkdtempSync, rmSync, existsSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { tokenize, tokenOverlap } from './tokenizer';
-import { buildMemoryRecord, computeMemoryId, writeMemory, listAllMemories, buildPalaceTree } from './storage';
+
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+
+import type { ConfigService, Environment, Logger, ServiceRegistry } from '../../core/types';
+import type { ContextSessionLike } from '../context/types';
 import { MemoryRetriever } from './retriever';
 import { MemoryEngineServiceImpl } from './service';
-import type { Environment, Logger, ServiceRegistry, ConfigService } from '../../core/types';
-import type { ContextSessionLike } from '../context/types';
+import {
+  buildMemoryRecord,
+  buildPalaceTree,
+  computeMemoryId,
+  listAllMemories,
+  writeMemory,
+} from './storage';
+import { tokenize, tokenOverlap } from './tokenizer';
 
 // ============================================================================
-// tokenizer
+// 分词器
 // ============================================================================
 
 describe('tokenizer（中文 bigram + ASCII 词级）', () => {
@@ -90,27 +98,56 @@ describe('memory storage（哈希 JSON + 宫殿目录）', () => {
 
   test('importance 边界裁剪到 [0,1]', () => {
     const rec = buildMemoryRecord({
-      wing: 'u', room: 'r', hall: 'event', verbatim: 'v', insight: 'i',
+      wing: 'u',
+      room: 'r',
+      hall: 'event',
+      verbatim: 'v',
+      insight: 'i',
       importance: 5,
     });
     expect(rec.importance).toBe(1);
     const rec2 = buildMemoryRecord({
-      wing: 'u', room: 'r', hall: 'event', verbatim: 'v', insight: 'i',
+      wing: 'u',
+      room: 'r',
+      hall: 'event',
+      verbatim: 'v',
+      insight: 'i',
       importance: -1,
     });
     expect(rec2.importance).toBe(0);
   });
 
   test('buildPalaceTree：翼/房/厅计数', () => {
-    writeMemory(root, buildMemoryRecord({
-      wing: 'MOSS-OS', room: 'context-engine', hall: 'decision', verbatim: 'v1', insight: 'i1',
-    }));
-    writeMemory(root, buildMemoryRecord({
-      wing: 'MOSS-OS', room: 'context-engine', hall: 'discovery', verbatim: 'v2', insight: 'i2',
-    }));
-    writeMemory(root, buildMemoryRecord({
-      wing: 'user', room: 'preferences', hall: 'preference', verbatim: 'v3', insight: 'i3',
-    }));
+    writeMemory(
+      root,
+      buildMemoryRecord({
+        wing: 'MOSS-OS',
+        room: 'context-engine',
+        hall: 'decision',
+        verbatim: 'v1',
+        insight: 'i1',
+      }),
+    );
+    writeMemory(
+      root,
+      buildMemoryRecord({
+        wing: 'MOSS-OS',
+        room: 'context-engine',
+        hall: 'discovery',
+        verbatim: 'v2',
+        insight: 'i2',
+      }),
+    );
+    writeMemory(
+      root,
+      buildMemoryRecord({
+        wing: 'user',
+        room: 'preferences',
+        hall: 'preference',
+        verbatim: 'v3',
+        insight: 'i3',
+      }),
+    );
 
     // buildPalaceTree 需要 env.dataDir（全局根）——传一个不存在的临时全局根
     const env = { dataDir: join(root, 'nonexistent-global') } as Environment;
@@ -124,7 +161,9 @@ describe('memory storage（哈希 JSON + 宫殿目录）', () => {
     expect(byWing.get('MOSS-OS')).toBe(2);
     expect(byWing.get('user')).toBe(1);
     // 直接读文件验证 JSON 结构完整
-    const raw = JSON.parse(readFileSync(join(root, 'MOSS-OS', 'context-engine', `${all[0].id}.json`), 'utf8')) as Record<string, unknown>;
+    const raw = JSON.parse(
+      readFileSync(join(root, 'MOSS-OS', 'context-engine', `${all[0].id}.json`), 'utf8'),
+    ) as Record<string, unknown>;
     expect(raw).toHaveProperty('id');
     expect(raw).toHaveProperty('wing');
     expect(raw).toHaveProperty('room');
@@ -250,14 +289,17 @@ describe('recallWithTunnel（当前项目 wing + user wing 双翼覆盖）', () 
     // 全局宫殿：~dataDir/memory/user/preferences/{hash}.json
     const globalRoot = join(dataDir, 'memory');
     mkdirSync(join(globalRoot, 'user', 'preferences'), { recursive: true });
-    writeMemory(globalRoot, buildMemoryRecord({
-      wing: 'user',
-      room: 'preferences',
-      hall: 'preference',
-      verbatim: '用户说要简洁',
-      insight: '用户偏好简洁回复，不要长篇大论',
-      importance: 0.8,
-    }));
+    writeMemory(
+      globalRoot,
+      buildMemoryRecord({
+        wing: 'user',
+        room: 'preferences',
+        hall: 'preference',
+        verbatim: '用户说要简洁',
+        insight: '用户偏好简洁回复，不要长篇大论',
+        importance: 0.8,
+      }),
+    );
 
     const env = { dataDir } as Environment;
     const retriever = new MemoryRetriever(env);
@@ -271,14 +313,17 @@ describe('recallWithTunnel（当前项目 wing + user wing 双翼覆盖）', () 
   test('无关项目 wing 的记忆不进入 primary（Tunnel 语义保持）', () => {
     const globalRoot = join(dataDir, 'memory');
     mkdirSync(join(globalRoot, 'other-project', 'preferences'), { recursive: true });
-    writeMemory(globalRoot, buildMemoryRecord({
-      wing: 'other-project',
-      room: 'preferences',
-      hall: 'preference',
-      verbatim: 'v',
-      insight: '其他项目的偏好记录',
-      importance: 0.5,
-    }));
+    writeMemory(
+      globalRoot,
+      buildMemoryRecord({
+        wing: 'other-project',
+        room: 'preferences',
+        hall: 'preference',
+        verbatim: 'v',
+        insight: '其他项目的偏好记录',
+        importance: 0.5,
+      }),
+    );
 
     const env = { dataDir } as Environment;
     const retriever = new MemoryRetriever(env);
@@ -307,9 +352,13 @@ describe('buildRecallSection（query 切换：同消息稳定 / 新消息防重�
       getAppConfig: () => ({
         context: {
           memory: {
-            enabled: true, distillModel: 'inherit', distillMinMessages: 6,
-            recallTopK: 5, recallTokenBudget: 2000,
-            l1ImportanceThreshold: 0.75, l1MaxEntries: 20,
+            enabled: true,
+            distillModel: 'inherit',
+            distillMinMessages: 6,
+            recallTopK: 5,
+            recallTokenBudget: 2000,
+            l1ImportanceThreshold: 0.75,
+            l1MaxEntries: 20,
           },
         },
       }),
@@ -317,7 +366,11 @@ describe('buildRecallSection（query 切换：同消息稳定 / 新消息防重�
     } as unknown as ConfigService;
     const services = { tryResolve: () => null } as unknown as ServiceRegistry;
     const logger = {
-      debug: () => {}, info: () => {}, warn: () => {}, error: () => {}, fatal: () => {},
+      debug: () => {},
+      info: () => {},
+      warn: () => {},
+      error: () => {},
+      fatal: () => {},
     } as unknown as Logger;
 
     engine = new MemoryEngineServiceImpl({
@@ -331,14 +384,17 @@ describe('buildRecallSection（query 切换：同消息稳定 / 新消息防重�
     // 全局 user wing 写入一条偏好记忆
     const globalRoot = join(dataDir, 'memory');
     mkdirSync(join(globalRoot, 'user', 'preferences'), { recursive: true });
-    writeMemory(globalRoot, buildMemoryRecord({
-      wing: 'user',
-      room: 'preferences',
-      hall: 'preference',
-      verbatim: '用户说要简洁',
-      insight: '用户偏好简洁回复，不要长篇大论',
-      importance: 0.8,
-    }));
+    writeMemory(
+      globalRoot,
+      buildMemoryRecord({
+        wing: 'user',
+        room: 'preferences',
+        hall: 'preference',
+        verbatim: '用户说要简洁',
+        insight: '用户偏好简洁回复，不要长篇大论',
+        importance: 0.8,
+      }),
+    );
 
     session = {
       id: 'test-session',
@@ -404,14 +460,14 @@ describe('buildRecallSection（query 切换：同消息稳定 / 新消息防重�
     });
 
     const project = engine.listMemories(cwd, { scope: 'project' });
-    expect(project.every(m => m.scope === 'project')).toBe(true);
-    expect(new Set(project.map(m => m.id))).toEqual(new Set([manual.id, active.id]));
+    expect(project.every((m) => m.scope === 'project')).toBe(true);
+    expect(new Set(project.map((m) => m.id))).toEqual(new Set([manual.id, active.id]));
 
     const global = engine.listMemories(cwd, { scope: 'global' });
     expect(global.length).toBeGreaterThanOrEqual(1);
-    expect(global.every(m => m.scope === 'global')).toBe(true);
+    expect(global.every((m) => m.scope === 'global')).toBe(true);
 
-    expect(engine.listMemories(cwd, { origin: 'manual' }).map(m => m.id)).toEqual([manual.id]);
-    expect(engine.listMemories(cwd, { origin: 'active' }).map(m => m.id)).toEqual([active.id]);
+    expect(engine.listMemories(cwd, { origin: 'manual' }).map((m) => m.id)).toEqual([manual.id]);
+    expect(engine.listMemories(cwd, { origin: 'active' }).map((m) => m.id)).toEqual([active.id]);
   });
 });

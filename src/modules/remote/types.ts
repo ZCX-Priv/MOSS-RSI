@@ -14,7 +14,7 @@ export interface RemoteConfig {
 }
 
 /** cloudflared 隧道状态机 */
-export type TunnelPhase = 'idle' | 'downloading' | 'starting' | 'registering' | 'ready' | 'error';
+type TunnelPhase = 'idle' | 'downloading' | 'starting' | 'registering' | 'ready' | 'error';
 
 /** 隧道运行状态快照 */
 export interface TunnelState {

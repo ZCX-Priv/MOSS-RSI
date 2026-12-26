@@ -1,10 +1,11 @@
-// read/handlers/image.ts
+// src/modules/tools/read/handlers/image.ts
 // 图片文件处理：读取图片二进制，返回 base64 + mimeType。
 // 使用 ToolResultContent 的 image 类型，供多模态 LLM 视觉分析。
 // 不做 sharp 缩放，原样返回（降低依赖复杂度，LLM 可直接处理原图）。
 
 import { readFileSync } from 'node:fs';
 import { extname } from 'node:path';
+
 import type { ToolResult } from '../../types';
 
 /** 扩展名 → MIME 类型映射（不含 .svg —— SVG 由 text handler 作为代码读取） */

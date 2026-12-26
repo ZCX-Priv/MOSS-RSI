@@ -5,11 +5,13 @@
 //   3. 与附件结构化字段共存（附件 + 身份同时往返）
 //   4. 非用户消息（assistant/tool）不受影响、不会带上该字段
 
-import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
-import { mkdtempSync, rmSync, readFileSync, existsSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Logger, Environment } from '../../core/types';
+
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+
+import type { Environment, Logger } from '../../core/types';
 import { SessionStore } from './session';
 
 const logger: Logger = {
@@ -43,7 +45,12 @@ function makeStore(): SessionStore {
 
 /** 直接读磁盘 JSON（不经 SessionStore，排除内存缓存掩盖问题） */
 function readPersisted(sid: string): {
-  messages: Array<{ role: string; content: string; clientMessageId?: string; attachments?: string[] }>;
+  messages: Array<{
+    role: string;
+    content: string;
+    clientMessageId?: string;
+    attachments?: string[];
+  }>;
 } {
   const tasksDir = join(dataDir, 'tasks');
   for (const entry of existsSync(tasksDir) ? readdirSync(tasksDir, { withFileTypes: true }) : []) {

@@ -134,7 +134,8 @@ function parseLegacyModel(item: unknown): ModelConfig | null {
     if (m[key] !== undefined && !isPositiveInt(m[key])) return null;
   }
   for (const key of ['temperature', 'topP'] as const) {
-    if (m[key] !== undefined && !(typeof m[key] === 'number' && Number.isFinite(m[key]))) return null;
+    if (m[key] !== undefined && !(typeof m[key] === 'number' && Number.isFinite(m[key])))
+      return null;
   }
   return m as unknown as ModelConfig;
 }

@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+
 import type { Environment } from '../../core/types';
 import type { RuleRecord, RuleScope, RuleUpsertInput, ScopedRuleRecord } from './types';
 
@@ -53,7 +54,9 @@ function readRuleFile(file: string, scope: RuleScope): ScopedRuleRecord | null {
       name: rec.name,
       description: rec.description ?? '',
       content: rec.content,
-      paths: Array.isArray(rec.paths) ? rec.paths.filter((p): p is string => typeof p === 'string') : [],
+      paths: Array.isArray(rec.paths)
+        ? rec.paths.filter((p): p is string => typeof p === 'string')
+        : [],
       enabled: rec.enabled !== false,
       priority: typeof rec.priority === 'number' ? rec.priority : 0,
       createdAt: rec.createdAt ?? new Date().toISOString(),
@@ -95,7 +98,9 @@ export function upsertRule(
 ): RuleRecord {
   ensureDir(dir);
   const now = new Date().toISOString();
-  const paths = (input.paths ?? []).filter((p): p is string => typeof p === 'string' && p.trim() !== '');
+  const paths = (input.paths ?? []).filter(
+    (p): p is string => typeof p === 'string' && p.trim() !== '',
+  );
 
   // 保留旧记录的 createdAt（编辑场景）
   let createdAt = now;

@@ -1,33 +1,34 @@
-// write/shared/streaming.ts
+// src/modules/tools/write/shared/streaming.ts
 // 流式原子写入 + 流式 sha256：createWriteStream 分块写入 tmp，支持超大文件，避免一次性缓冲。
 // 复用 utils/fs-atomic 的原子性辅助（resolveRealPath/buildTmpPath/getOriginalMode/readHeadBytes）。
 // 路径：write/shared/streaming.ts → utils = ../../../../../utils
 
+import { createHash, type Hash } from 'node:crypto';
 import {
+  chmodSync,
+  closeSync,
   createWriteStream,
+  fsyncSync,
+  openSync,
   renameSync,
   unlinkSync,
-  openSync,
-  fsyncSync,
-  closeSync,
-  chmodSync,
   writeFileSync,
   type WriteStream,
 } from 'node:fs';
-import { createHash, type Hash } from 'node:crypto';
+
+import { hasUtf8Bom } from '../../../../utils/encoding';
 import {
-  resolveRealPath,
+  type AtomicWriteOptions,
   buildTmpPath,
   getOriginalMode,
   readHeadBytes,
-  type AtomicWriteOptions,
+  resolveRealPath,
 } from '../../../../utils/fs-atomic';
-import { hasUtf8Bom } from '../../../../utils/encoding';
 
 /** 流式分块大小（64KB，对齐 Node createWriteStream 默认 highWaterMark） */
-export const STREAM_CHUNK_SIZE = 64 * 1024;
+const STREAM_CHUNK_SIZE = 64 * 1024;
 
-export interface StreamWriteResult {
+interface StreamWriteResult {
   /** 写入字节数（UTF-8 编码后字节长度） */
   bytes: number;
   /** 流式 sha256 哈希（写入过程中分块 update 计算，避免事后重复扫描） */
@@ -52,12 +53,7 @@ export async function atomicWriteFileStream(
   content: string,
   options: AtomicWriteOptions = {},
 ): Promise<StreamWriteResult> {
-  const {
-    fsync = true,
-    preserveMode = true,
-    preserveBom = true,
-    mode = 0o644,
-  } = options;
+  const { fsync = true, preserveMode = true, preserveBom = true, mode = 0o644 } = options;
 
   // 1. 解析 symlink + 构造 tmp 路径
   const realPath = resolveRealPath(filePath);
@@ -99,7 +95,11 @@ export async function atomicWriteFileStream(
 
     // 7. 保留原文件权限（createWriteStream mode 参数在某些平台不可靠，显式 chmod）
     if (originalMode !== null) {
-      try { chmodSync(tmpPath, originalMode); } catch { /* 忽略 */ }
+      try {
+        chmodSync(tmpPath, originalMode);
+      } catch {
+        /* 忽略 */
+      }
     }
 
     // 8. 原子 rename
@@ -110,14 +110,22 @@ export async function atomicWriteFileStream(
       if (code === 'EXDEV') {
         // Windows 跨盘：回退直接写（牺牲原子性但保证可用）
         writeFileSync(realPath, buf, { mode: originalMode ?? mode });
-        try { unlinkSync(tmpPath); } catch { /* 静默 */ }
+        try {
+          unlinkSync(tmpPath);
+        } catch {
+          /* 静默 */
+        }
       } else {
         throw err;
       }
     }
   } catch (err) {
     // 任何异常：清理 tmp 文件（best-effort），原文件保持不变
-    try { unlinkSync(tmpPath); } catch { /* 静默 */ }
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      /* 静默 */
+    }
     throw err;
   }
 
@@ -128,11 +136,7 @@ export async function atomicWriteFileStream(
  * 将 Buffer 分块写入流，同时分块 update 哈希。
  * 当 stream.write 返回 false（缓冲满）时等待 drain 事件。
  */
-async function writeBufferStream(
-  stream: WriteStream,
-  buf: Buffer,
-  hash: Hash,
-): Promise<void> {
+async function writeBufferStream(stream: WriteStream, buf: Buffer, hash: Hash): Promise<void> {
   for (let i = 0; i < buf.length; i += STREAM_CHUNK_SIZE) {
     const end = Math.min(i + STREAM_CHUNK_SIZE, buf.length);
     const chunk = buf.subarray(i, end);
@@ -183,7 +187,11 @@ async function fsyncFile(path: string): Promise<void> {
     // fsync 失败不致命（某些文件系统不支持），继续
   } finally {
     if (fd !== null) {
-      try { closeSync(fd); } catch { /* 静默 */ }
+      try {
+        closeSync(fd);
+      } catch {
+        /* 静默 */
+      }
     }
   }
 }

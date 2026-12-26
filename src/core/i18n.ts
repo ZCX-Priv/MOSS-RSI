@@ -3,7 +3,7 @@
 
 import { zh } from './i18n/locales/zh';
 
-export type BackendLocale = 'zh' | 'en';
+type BackendLocale = 'zh' | 'en';
 
 /**
  * 语言资源：zh 静态加载（默认语言）；en 按需动态加载。

@@ -10,7 +10,7 @@ export interface CdpSession {
   onEvent(handler: (method: string, params: unknown) => void): () => void;
 }
 
-export interface PageInfo {
+interface PageInfo {
   url: string;
   title: string;
   readyState: string;
@@ -22,21 +22,21 @@ export interface PageInfo {
   dpr?: number;
 }
 
-export interface SnapshotBuild {
+interface SnapshotBuild {
   text: string;
   refs: Map<string, number>;
   refCount: number;
   truncated: boolean;
 }
 
-export interface ElementTarget {
+interface ElementTarget {
   ref?: string;
   selector?: string;
   x?: number;
   y?: number;
 }
 
-export interface PageRunOptions {
+interface PageRunOptions {
   timeoutMs: number;
   maxSnapshotNodes: number;
   maxImageDimension: number;
@@ -48,7 +48,7 @@ export interface PageRunOptions {
 // 基础
 // ============================================================================
 
-export function isObject(value: unknown): value is Record<string, unknown> {
+function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
@@ -121,7 +121,11 @@ export async function getPageInfo(session: CdpSession): Promise<PageInfo> {
 }
 
 /** 轮询等待 document.readyState=complete；超时返回 false（不抛错） */
-export async function waitForReady(session: CdpSession, timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
+export async function waitForReady(
+  session: CdpSession,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<boolean> {
   const deadline = Date.now() + Math.max(1000, timeoutMs);
   while (Date.now() < deadline) {
     if (signal?.aborted) throw new Error('操作已中断');
@@ -140,7 +144,7 @@ export async function waitForReady(session: CdpSession, timeoutMs: number, signa
 // 导航
 // ============================================================================
 
-export interface NavigateOptions {
+interface NavigateOptions {
   url?: string;
   back?: boolean;
   forward?: boolean;
@@ -193,7 +197,11 @@ export async function navigatePage(
   run: PageRunOptions,
 ): Promise<{ info: PageInfo; loading: boolean }> {
   const timeoutMs = Math.max(1000, run.timeoutMs);
-  const before = await getPageInfo(session).catch(() => ({ url: '', title: '', readyState: 'unknown' }));
+  const before = await getPageInfo(session).catch(() => ({
+    url: '',
+    title: '',
+    readyState: 'unknown',
+  }));
   let waitCommit = false;
   if (options.back) {
     waitCommit = true;
@@ -326,9 +334,13 @@ function formatFlags(node: AxNode): string {
   const properties = Array.isArray(node.properties) ? node.properties : [];
   for (const prop of properties) {
     const name = typeof prop.name === 'string' ? prop.name : '';
-    const value = prop.value && typeof prop.value === 'object' ? (prop.value as AxValue).value : undefined;
+    const value =
+      prop.value && typeof prop.value === 'object' ? (prop.value as AxValue).value : undefined;
     if (!name) continue;
-    if ((name === 'checked' || name === 'selected' || name === 'expanded' || name === 'pressed') && value === true) {
+    if (
+      (name === 'checked' || name === 'selected' || name === 'expanded' || name === 'pressed') &&
+      value === true
+    ) {
       flags.push(name);
     } else if (name === 'disabled' && value === true) {
       flags.push('disabled');
@@ -390,7 +402,9 @@ export async function buildSnapshot(
   const visit = (node: AxNode, depth: number, insideInteractive: boolean): void => {
     if (truncated || depth > MAX_DEPTH) return;
     const children = Array.isArray(node.childIds)
-      ? node.childIds.map((id) => byId.get(id)).filter((child): child is AxNode => child !== undefined)
+      ? node.childIds
+          .map((id) => byId.get(id))
+          .filter((child): child is AxNode => child !== undefined)
       : [];
     if (node.ignored === true) {
       for (const child of children) visit(child, depth, insideInteractive);
@@ -432,7 +446,11 @@ export async function buildSnapshot(
 
     for (const child of children) {
       if (truncated) break;
-      visit(child, isText || isInteractive || PRINTED_STRUCTURAL_ROLES.has(role) ? depth + 1 : depth, nextInsideInteractive);
+      visit(
+        child,
+        isText || isInteractive || PRINTED_STRUCTURAL_ROLES.has(role) ? depth + 1 : depth,
+        nextInsideInteractive,
+      );
     }
   };
 
@@ -481,9 +499,12 @@ async function resolveElement(
     try {
       const node = await session.send<{ nodeId?: number }>('DOM.requestNode', { objectId });
       if (typeof node.nodeId === 'number') {
-        const described = await session.send<{ node?: { backendNodeId?: number } }>('DOM.describeNode', {
-          nodeId: node.nodeId,
-        });
+        const described = await session.send<{ node?: { backendNodeId?: number } }>(
+          'DOM.describeNode',
+          {
+            nodeId: node.nodeId,
+          },
+        );
         if (typeof described.node?.backendNodeId === 'number') {
           return { backendNodeId: described.node.backendNodeId, objectId };
         }
@@ -569,7 +590,7 @@ async function jsClick(session: CdpSession, element: ResolvedElement): Promise<b
   }
 }
 
-export interface ClickOptions {
+interface ClickOptions {
   ref?: string;
   selector?: string;
   x?: number;
@@ -647,7 +668,7 @@ export async function hoverElement(
   return getPageInfo(session);
 }
 
-export interface DragOptions {
+interface DragOptions {
   fromRef?: string;
   fromSelector?: string;
   fromX?: number;
@@ -862,7 +883,7 @@ async function dispatchKey(session: CdpSession, key: string, modifiers?: string[
   await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...keyEventBase(spec, mask) });
 }
 
-export interface TypeOptions {
+interface TypeOptions {
   ref?: string;
   selector?: string;
   text: string;
@@ -898,7 +919,11 @@ export async function typeInto(
   return getPageInfo(session);
 }
 
-export async function pressKey(session: CdpSession, key: string, modifiers?: string[]): Promise<PageInfo> {
+export async function pressKey(
+  session: CdpSession,
+  key: string,
+  modifiers?: string[],
+): Promise<PageInfo> {
   await dispatchKey(session, key, modifiers);
   return getPageInfo(session);
 }
@@ -917,11 +942,12 @@ export async function selectOption(
     objectId = resolved.object?.objectId;
   }
   if (!objectId) throw new Error('无法解析下拉框元素');
-  const result = await session.send<{ result?: { value?: unknown }; exceptionDetails?: { text?: string } }>(
-    'Runtime.callFunctionOn',
-    {
-      objectId,
-      functionDeclaration: `function(values) {
+  const result = await session.send<{
+    result?: { value?: unknown };
+    exceptionDetails?: { text?: string };
+  }>('Runtime.callFunctionOn', {
+    objectId,
+    functionDeclaration: `function(values) {
         const el = this;
         if (!el || el.tagName !== 'SELECT') throw new Error('目标不是 select 元素');
         const wanted = new Set(Array.isArray(values) ? values.map(String) : []);
@@ -935,10 +961,9 @@ export async function selectOption(
         el.dispatchEvent(new Event('change', { bubbles: true }));
         return Array.from(el.selectedOptions).map((option) => option.value);
       }`,
-      arguments: [{ value: options.values }],
-      returnByValue: true,
-    },
-  );
+    arguments: [{ value: options.values }],
+    returnByValue: true,
+  });
   if (result.exceptionDetails) {
     throw new Error(result.exceptionDetails.text ?? '设置下拉框失败');
   }
@@ -952,7 +977,8 @@ export async function scrollPage(
 ): Promise<PageInfo> {
   if (options.ref) {
     const backendNodeId = refs.get(options.ref);
-    if (typeof backendNodeId !== 'number') throw new Error(`ref ${options.ref} 已失效，请重新 snapshot`);
+    if (typeof backendNodeId !== 'number')
+      throw new Error(`ref ${options.ref} 已失效，请重新 snapshot`);
     await session.send('DOM.scrollIntoViewIfNeeded', { backendNodeId });
     return getPageInfo(session);
   }
@@ -1087,7 +1113,9 @@ export class ConsoleBuffer {
         if (!isObject(details)) return;
         const exception = isObject(details.exception) ? details.exception : undefined;
         const text =
-          pickString(exception, 'description') ?? pickString(details, 'text') ?? '页面异常（无详情）';
+          pickString(exception, 'description') ??
+          pickString(details, 'text') ??
+          '页面异常（无详情）';
         this.push({ type: 'exception', text, ts: Date.now() });
       } else if (method === 'Log.entryAdded') {
         const entry = isObject(params) ? params.entry : undefined;
@@ -1168,7 +1196,7 @@ async function loadSharp(): Promise<SharpFactory | null> {
  */
 const MAX_INLINE_EDGE = 1568;
 
-export interface ScreenshotRegion {
+interface ScreenshotRegion {
   x: number;
   y: number;
   width: number;
@@ -1324,7 +1352,11 @@ export async function frameSignature(
   const buffer = Buffer.from(capture.data, 'base64');
   const sharp = await loadSharp();
   if (!sharp) throw new Error('帧差需要 sharp 但不可用');
-  const raw = await sharp(buffer).resize({ width: maxWidth, fit: 'inside' }).greyscale().raw().toBuffer();
+  const raw = await sharp(buffer)
+    .resize({ width: maxWidth, fit: 'inside' })
+    .greyscale()
+    .raw()
+    .toBuffer();
   return { width: maxWidth, height: 0, data: raw };
 }
 
@@ -1339,7 +1371,7 @@ export function diffPercent(a: FrameSignature, b: FrameSignature): number {
   return Number(((total / length / 255) * 100).toFixed(2));
 }
 
-export interface FrameWaitOptions {
+interface FrameWaitOptions {
   region?: ScreenshotRegion;
   timeoutMs?: number;
   intervalMs?: number;
@@ -1350,7 +1382,7 @@ export interface FrameWaitOptions {
   signal?: AbortSignal;
 }
 
-export interface FrameWaitResult {
+interface FrameWaitResult {
   matched: boolean;
   diffPercent: number;
   samples: number;
@@ -1358,12 +1390,18 @@ export interface FrameWaitResult {
   reason: 'stable' | 'changed' | 'timeout';
 }
 
-async function captureSignatureForWait(session: CdpSession, options: FrameWaitOptions): Promise<FrameSignature> {
+async function captureSignatureForWait(
+  session: CdpSession,
+  options: FrameWaitOptions,
+): Promise<FrameSignature> {
   return frameSignature(session, options.region ? { region: options.region } : {});
 }
 
 /** 等待画面稳定（连续 stableSamples 次变化低于阈值） */
-export async function waitStable(session: CdpSession, options: FrameWaitOptions = {}): Promise<FrameWaitResult> {
+export async function waitStable(
+  session: CdpSession,
+  options: FrameWaitOptions = {},
+): Promise<FrameWaitResult> {
   const timeoutMs = Math.max(100, Math.min(10_000, options.timeoutMs ?? 3000));
   const intervalMs = Math.max(30, Math.min(1000, options.intervalMs ?? 80));
   const threshold = Math.max(0, Math.min(100, options.threshold ?? 1.5));
@@ -1383,7 +1421,13 @@ export async function waitStable(session: CdpSession, options: FrameWaitOptions 
     if (delta <= threshold) {
       stable += 1;
       if (stable >= required) {
-        return { matched: true, diffPercent: delta, samples, elapsedMs: Date.now() - started, reason: 'stable' };
+        return {
+          matched: true,
+          diffPercent: delta,
+          samples,
+          elapsedMs: Date.now() - started,
+          reason: 'stable',
+        };
       }
     } else {
       stable = 0;
@@ -1399,7 +1443,10 @@ export async function waitStable(session: CdpSession, options: FrameWaitOptions 
 }
 
 /** 等待画面发生变化（变化超过阈值即返回） */
-export async function waitChange(session: CdpSession, options: FrameWaitOptions = {}): Promise<FrameWaitResult> {
+export async function waitChange(
+  session: CdpSession,
+  options: FrameWaitOptions = {},
+): Promise<FrameWaitResult> {
   const timeoutMs = Math.max(100, Math.min(10_000, options.timeoutMs ?? 3000));
   const intervalMs = Math.max(30, Math.min(1000, options.intervalMs ?? 80));
   const threshold = Math.max(0, Math.min(100, options.threshold ?? 1.5));
@@ -1414,7 +1461,13 @@ export async function waitChange(session: CdpSession, options: FrameWaitOptions 
     samples += 1;
     delta = diffPercent(baseline, current);
     if (delta > threshold) {
-      return { matched: true, diffPercent: delta, samples, elapsedMs: Date.now() - started, reason: 'changed' };
+      return {
+        matched: true,
+        diffPercent: delta,
+        samples,
+        elapsedMs: Date.now() - started,
+        reason: 'changed',
+      };
     }
   }
   return {

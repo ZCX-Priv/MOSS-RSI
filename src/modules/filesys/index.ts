@@ -25,7 +25,13 @@ export type {
 } from './types';
 export { safeSessionId, readJsonStore, writeJsonStore } from './store-io';
 export { hashBuffer, hashText } from './hash';
-export { resolveInRoots, normalizeRoots, SYSTEM_SCOPE, systemRoot, isMossAccessAllowed } from './roots';
+export {
+  resolveInRoots,
+  normalizeRoots,
+  SYSTEM_SCOPE,
+  systemRoot,
+  isMossAccessAllowed,
+} from './roots';
 
 class FilesysModule implements Module {
   private service: FilesysServiceImpl | null = null;

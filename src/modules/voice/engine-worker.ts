@@ -6,7 +6,7 @@
 // 本 Worker 复用 engine.ts 的进程内会话实现，主线程只负责消息转发与结果队列。
 
 import { parentPort } from 'node:worker_threads';
-import type { VoiceSession } from './types';
+
 import {
   createLocalSessionInProcess,
   ensureLocalRecognizer,
@@ -17,6 +17,7 @@ import {
   type VoiceWorkerEvent,
   type VoiceWorkerRequest,
 } from './engine';
+import type { VoiceSession } from './types';
 
 const port = parentPort;
 if (!port) {

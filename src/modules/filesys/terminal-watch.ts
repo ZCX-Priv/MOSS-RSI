@@ -11,12 +11,17 @@
 import { readFileSync, statSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { isPathInside } from '../../utils/fs';
-import { hashBuffer } from './hash';
-import { computeAddedFileDiff, computeDeletedFileDiff, computeLineDiff } from '../file-history/diff';
-import type { FileCache } from './cache';
+
 import type { Logger, ServiceRegistry } from '../../core/types';
 import { ServiceNames } from '../../core/types';
+import { isPathInside } from '../../utils/fs';
+import {
+  computeAddedFileDiff,
+  computeDeletedFileDiff,
+  computeLineDiff,
+} from '../file-history/diff';
+import type { FileCache } from './cache';
+import { hashBuffer } from './hash';
 import type { TerminalChangeReport, TerminalSnapshot, TerminalWatchConfig } from './types';
 
 /** 终端变更生成 diff 的字节上限（超过只登记元数据，避免构建产物拖慢命令） */
@@ -50,10 +55,25 @@ function readTextForDiff(absPath: string): { text: string; bytes: number } | nul
  * 同时使 filesys 内核服务不依赖 bun-only API（Bun.Glob），纯 node 工具链可用。
  */
 const SNAPSHOT_SKIP_DIRS = new Set([
-  '.git', '.hg', '.svn',
-  'node_modules', 'dist', 'build', 'out', '.next', '.nuxt', '.cache',
-  '.turbo', '.output', '.vercel', 'coverage', '__pycache__', '.venv', 'venv',
-  '.moss', '.trash',
+  '.git',
+  '.hg',
+  '.svn',
+  'node_modules',
+  'dist',
+  'build',
+  'out',
+  '.next',
+  '.nuxt',
+  '.cache',
+  '.turbo',
+  '.output',
+  '.vercel',
+  'coverage',
+  '__pycache__',
+  '.venv',
+  'venv',
+  '.moss',
+  '.trash',
 ]);
 
 /** 是否文件系统根（Windows 盘根 / POSIX '/'）——全盘扫描无意义且代价巨大，直接跳过 */
@@ -110,7 +130,7 @@ async function collectRoot(
  * 与 FileHistoryService.track 同构：file-history 实现后自动生效；
  * 未实现（旧版本）时降级为仅检测+事件，不备份。
  */
-export interface TerminalHistorySupport {
+interface TerminalHistorySupport {
   /** 统一追踪入口：终端命令场景为事后回填（terminalBefore 来自读缓存） */
   track(req: {
     sessionId: string;
@@ -188,7 +208,9 @@ export class TerminalWatcher {
    * 预读本会话已知路径的当前内容（≤512KB/文件、≤200 个、≤16MB）。
    * 终端命令执行前调用，用于缓存未命中时的 before 内容兜底。
    */
-  private async preloadTrackedContents(sessionId: string): Promise<Map<string, Buffer> | undefined> {
+  private async preloadTrackedContents(
+    sessionId: string,
+  ): Promise<Map<string, Buffer> | undefined> {
     const history = this.resolveHistory();
     if (!history?.listTrackedPaths) return undefined;
     let paths: string[];
@@ -219,7 +241,11 @@ export class TerminalWatcher {
   }
 
   /** 终端命令执行后 diff + 缓存回填备份。返回变更报告（快照无法 diff 时返回 null） */
-  async end(snap: TerminalSnapshot, sessionId: string, toolCallId: string): Promise<TerminalChangeReport> {
+  async end(
+    snap: TerminalSnapshot,
+    sessionId: string,
+    toolCallId: string,
+  ): Promise<TerminalChangeReport> {
     const cfg = this.deps.getConfig();
     const report: TerminalChangeReport = {
       created: [],
@@ -283,13 +309,15 @@ export class TerminalWatcher {
           });
           const after = diffBudget > 0 ? readTextForDiff(path) : null;
           if (after) diffBudget--;
-          tracker.commit(after
-            ? {
-                bytesAfter: after.bytes,
-                hashAfter: hashBuffer(Buffer.from(after.text, 'utf8')),
-                diff: computeAddedFileDiff(after.text),
-              }
-            : {});
+          tracker.commit(
+            after
+              ? {
+                  bytesAfter: after.bytes,
+                  hashAfter: hashBuffer(Buffer.from(after.text, 'utf8')),
+                  diff: computeAddedFileDiff(after.text),
+                }
+              : {},
+          );
           report.undone++;
         } catch {
           /* 单文件失败不阻断 */
@@ -386,7 +414,9 @@ export class TerminalWatcher {
 
   private resolveHistory(): TerminalHistorySupport | null {
     try {
-      const svc = this.deps.services.tryResolve<Partial<TerminalHistorySupport>>(ServiceNames.FILE_HISTORY);
+      const svc = this.deps.services.tryResolve<Partial<TerminalHistorySupport>>(
+        ServiceNames.FILE_HISTORY,
+      );
       if (svc && typeof svc.track === 'function') {
         return svc as TerminalHistorySupport;
       }

@@ -1,10 +1,10 @@
 // src/modules/server/routes/mcp.ts
 // MCP 管理路由（列表 / 调用 / 连接 / 服务器定义 CRUD）
 
-import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
+import { ErrorCode } from '../../../core/error-codes';
 import type { ServiceRegistry } from '../../../core/types';
 import type { MCPManager } from '../../contracts';
-import { ErrorCode } from '../../../core/error-codes';
+import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
 
 export function createListMcpServersHandler(services: ServiceRegistry): RouteHandler {
   return async (): Promise<HttpResponse> => {
@@ -100,7 +100,7 @@ export function createCreateMcpServerHandler(services: ServiceRegistry): RouteHa
     if (!mgr) {
       return { status: 503, body: { error: ErrorCode.MCP_MANAGER_UNAVAILABLE } };
     }
-    const body = req.body as { name?: string } & Record<string, unknown> | undefined;
+    const body = req.body as ({ name?: string } & Record<string, unknown>) | undefined;
     if (!body?.name) {
       return { status: 400, body: { error: ErrorCode.MCP_SERVER_REQUIRED } };
     }

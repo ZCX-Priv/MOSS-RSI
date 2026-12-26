@@ -1,3 +1,4 @@
+// src/core/error-codes.ts
 /** 后端错误码 —— 前端通过 i18n 键 `errors.{code}` 映射为本地化文案 */
 export const ErrorCode = {
   // 通用
@@ -115,4 +116,4 @@ export const ErrorCode = {
   MIGRATION_DOWNLOAD_DENIED: 'MIGRATION_DOWNLOAD_DENIED',
 } as const;
 
-export type ErrorCode = typeof ErrorCode[keyof typeof ErrorCode];
+export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

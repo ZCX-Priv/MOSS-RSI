@@ -1,4 +1,4 @@
-// tools/skill/index.ts
+// src/modules/tools/skill/index.ts
 // skill 工具 execute 逻辑：统一 skill 工具，按 action 分派。
 //   list    —— 列出所有启用的 skill（渐进式披露第一级：name + description）
 //   use     —— 激活注册表中的 skill，返回 prompt 模板（第二级；目录式 skill 附带
@@ -14,15 +14,16 @@
 //  - 名称是稳定标识：更新不允许改名；写文件后立即 registry.rescan()。
 //  - 所有错误以 ToolResult.isError 返回；写操作的权限分级在 safety/policy.ts 中按 action 判定。
 
-import { t } from '../../../core/i18n';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+
+import { t } from '../../../core/i18n';
 import type { ConfigService, Environment } from '../../../core/types';
 import { ServiceNames } from '../../../core/types';
-import type { ToolContext, ToolResult } from '../types';
+import { installMarketSkill, queryMarketSkills, SkillMarketError } from '../shared/skill-market';
 import type { SkillRegistry } from '../shared/skill-registry';
 import { allowedSkillNames } from '../shared/workspace-access';
-import { installMarketSkill, queryMarketSkills, SkillMarketError } from '../shared/skill-market';
+import type { ToolContext, ToolResult } from '../types';
 
 type SkillAction = 'list' | 'use' | 'create' | 'update' | 'delete' | 'search' | 'install';
 
@@ -97,7 +98,11 @@ function buildSkillMarkdown(data: {
   icon?: string;
   allowedTools?: string[];
 }): string {
-  const lines: string[] = ['---', `name: ${data.name}`, `description: ${yamlString(data.description)}`];
+  const lines: string[] = [
+    '---',
+    `name: ${data.name}`,
+    `description: ${yamlString(data.description)}`,
+  ];
   if (data.icon) lines.push(`icon: ${data.icon}`);
   if (data.allowedTools && data.allowedTools.length > 0) {
     lines.push(`allowed-tools: ${yamlString(data.allowedTools.join(', '))}`);
@@ -114,7 +119,7 @@ async function applyEnabled(ctx: ToolContext, name: string, enabled: boolean): P
 }
 
 // ============================================================================
-// list / use
+// 列出 / 使用
 // ============================================================================
 
 /** action=list：列出所有启用的 skill */
@@ -127,8 +132,8 @@ function runList(ctx: ToolContext): ToolResult {
   const allowed = allowedSkillNames(ctx);
   const allSkills = reg
     .list()
-    .filter(s => reg.isEnabled(s.name))
-    .filter(s => !allowed || allowed.has(s.name));
+    .filter((s) => reg.isEnabled(s.name))
+    .filter((s) => !allowed || allowed.has(s.name));
   if (allSkills.length === 0) {
     return {
       content: [{ type: 'text', text: t('tools.listSkillNoSkills') }],
@@ -139,11 +144,10 @@ function runList(ctx: ToolContext): ToolResult {
   const limit = readLimit(ctx.toolConfig?.listLimit, 50, 1, 200);
   const skills = allSkills.slice(0, limit);
   const lines = skills.map(
-    s => `- ${s.name}: ${s.description || t('tools.listSkillNoDescription')}`,
+    (s) => `- ${s.name}: ${s.description || t('tools.listSkillNoDescription')}`,
   );
-  const truncated = allSkills.length > skills.length
-    ? `\n…（共 ${allSkills.length} 个，已截断）`
-    : '';
+  const truncated =
+    allSkills.length > skills.length ? `\n…（共 ${allSkills.length} 个，已截断）` : '';
   return {
     content: [
       {
@@ -171,11 +175,13 @@ function runUse(p: SkillParams, ctx: ToolContext): ToolResult {
     const allowed = allowedSkillNames(ctx);
     const available = reg
       .list()
-      .filter(s => reg.isEnabled(s.name))
-      .filter(s => !allowed || allowed.has(s.name))
-      .map(s => s.name)
+      .filter((s) => reg.isEnabled(s.name))
+      .filter((s) => !allowed || allowed.has(s.name))
+      .map((s) => s.name)
       .join(', ');
-    return errorText(`Error: ${t('tools.useSkillNotFound', { skill: p.skill, available: available || t('tools.useSkillNoneAvailable') })}`);
+    return errorText(
+      `Error: ${t('tools.useSkillNotFound', { skill: p.skill, available: available || t('tools.useSkillNoneAvailable') })}`,
+    );
   }
 
   const allowed = allowedSkillNames(ctx);
@@ -195,8 +201,11 @@ function runUse(p: SkillParams, ctx: ToolContext): ToolResult {
       const base = skill.dir ?? '';
       const maxFiles = readLimit(ctx.toolConfig?.maxListedFiles, 50, 1, 200);
       const shownFiles = skill.files.slice(0, maxFiles);
-      const fileList = shownFiles.map(f => `- ${base ? `${base}/` : ''}${f}`).join('\n');
-      const more = skill.files.length > shownFiles.length ? `\n…（共 ${skill.files.length} 个文件，已截断）` : '';
+      const fileList = shownFiles.map((f) => `- ${base ? `${base}/` : ''}${f}`).join('\n');
+      const more =
+        skill.files.length > shownFiles.length
+          ? `\n…（共 ${skill.files.length} 个文件，已截断）`
+          : '';
       promptText += `\n\n---\n${t('tools.useSkillFilesHeader')}\n${fileList}${more}`;
     }
     if (skill.allowedTools && skill.allowedTools.length > 0) {
@@ -212,10 +221,12 @@ function runUse(p: SkillParams, ctx: ToolContext): ToolResult {
       },
     };
   } catch (err) {
-    return errorText(t('tools.useSkillInvokeFailed', {
-      skill: p.skill,
-      message: err instanceof Error ? err.message : String(err),
-    }));
+    return errorText(
+      t('tools.useSkillInvokeFailed', {
+        skill: p.skill,
+        message: err instanceof Error ? err.message : String(err),
+      }),
+    );
   }
 }
 
@@ -234,7 +245,7 @@ function substitutePlaceholders(prompt: string, args: Record<string, unknown>): 
 }
 
 // ============================================================================
-// create / update / delete
+// 创建 / 更新 / 删除
 // ============================================================================
 
 function requireName(p: SkillParams): string {

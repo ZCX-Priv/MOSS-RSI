@@ -10,23 +10,45 @@
 // - 产物校验完成后显式 process.exit(0)，保证终端立即回到命令行。
 
 import { spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { resolve, dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { buildElectron } from './build-electron.mjs';
+import { buildServerUi } from './build-server-ui.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const ROOT = resolve(__dirname, '..');
 
 const DIST = resolve(ROOT, 'dist');
-const WEBUI = resolve(ROOT, 'webui');
+const WEBUI = resolve(ROOT, 'UI', 'WebUI');
 const WEBUI_DIST = resolve(DIST, 'webui');
+const TUI = resolve(ROOT, 'UI', 'TUI');
+const TUI_OUT = resolve(DIST, 'tui', 'index.mjs');
 // 入口产物：outdir + splitting 模式下 Bun 输出 dist/main.js（旧版单文件为 dist/server.js，
 // bin/moss.js 会做兼容读取）
 const BACKEND_OUT = resolve(DIST, 'main.js');
 // 语音识别 Worker（独立入口：模型加载/解码在其线程内，避免阻塞主线程）
 const VOICE_WORKER_OUT = resolve(DIST, 'voice-engine-worker.js');
+// 公开 CLI 分发器依赖的独立 Node 产物（与 TS 源码共享同一实现）
+const UI_ENV_OUT = resolve(DIST, 'ui-environment.mjs');
+const CLI_REG_OUT = resolve(DIST, 'cli-registration.mjs');
+const BUILD_GUI_SCRIPT = resolve(ROOT, 'scripts', 'build-gui.mjs');
+const ELECTRON_BUILDER_CLI = resolve(ROOT, 'node_modules', 'electron-builder', 'cli.js');
+const RELEASE_DIR = resolve(ROOT, 'release');
+// 内部使用（verify / prepublishOnly）：只编译产物，不组装桌面资源、不生成便携版与安装程序。
+const SKIP_PACKAGE = process.argv.includes('--no-package');
 
 const IS_WIN = process.platform === 'win32';
 const STARTED_AT = Date.now();
@@ -76,7 +98,13 @@ function spawnShellAsync(commandLine, opts = {}) {
   return new Promise((resolvePromise) => {
     let child;
     try {
-      child = spawn(commandLine, { cwd: ROOT, stdio: 'inherit', windowsHide: true, shell: true, ...opts });
+      child = spawn(commandLine, {
+        cwd: ROOT,
+        stdio: 'inherit',
+        windowsHide: true,
+        shell: true,
+        ...opts,
+      });
     } catch (err) {
       resolvePromise({ code: -1, error: err });
       return;
@@ -202,6 +230,55 @@ async function buildBackend() {
   await buildVoiceWorker(bunPath);
 }
 
+/** 构建公开 CLI 依赖的独立 Node 模块（ui-environment / cli-registration） */
+async function buildCliHelpers() {
+  const bunPath = resolveBunExecutable();
+  const targets = [
+    {
+      entry: resolve(ROOT, 'src', 'core', 'ui-environment.ts'),
+      out: UI_ENV_OUT,
+      label: 'cli helper (ui-environment)',
+    },
+    {
+      entry: resolve(ROOT, 'src', 'cli', 'cli-registration.ts'),
+      out: CLI_REG_OUT,
+      label: 'cli helper (cli-registration)',
+    },
+  ];
+  for (const target of targets) {
+    if (!existsSync(target.entry)) {
+      throw new BuildFailure(`CLI helper entry not found: ${target.entry}`);
+    }
+    const args = [
+      'build',
+      target.entry,
+      '--outfile',
+      target.out,
+      '--target',
+      'node',
+      '--format',
+      'esm',
+      '--minify-syntax',
+      '--minify-whitespace',
+      '--minify-identifiers',
+    ];
+    if (bunPath) {
+      await runTask(target.label, bunPath, args);
+    } else if (IS_WIN) {
+      const result = await spawnShellAsync(`bun ${args.map(shellQuote).join(' ')}`);
+      if (result.code !== 0) {
+        throw new BuildFailure(`${target.label} failed: bun not found (install Bun >= 1.1.0)`);
+      }
+      log(`${target.label} done via shell fallback`);
+    } else {
+      await runTask(target.label, 'bun', args);
+    }
+    if (!existsSync(target.out)) {
+      throw new BuildFailure(`Missing artifact: ${target.out}`);
+    }
+  }
+}
+
 /** 构建语音识别 Worker（独立单文件入口） */
 async function buildVoiceWorker(bunPath) {
   const entry = resolve(ROOT, 'src', 'modules', 'voice', 'engine-worker.ts');
@@ -266,8 +343,16 @@ function generateToolConfigManifest() {
     }
   }
   const tools = manifests.map(({ manifest }) => ({ name: manifest.name, config: manifest.config }));
-  writeFileSync(resolve(destDir, '_tools.json'), JSON.stringify({ version: 1, tools: manifests }, null, 2), 'utf8');
-  writeFileSync(resolve(destDir, '_config-manifest.json'), JSON.stringify({ version: 1, tools }, null, 2), 'utf8');
+  writeFileSync(
+    resolve(destDir, '_tools.json'),
+    JSON.stringify({ version: 1, tools: manifests }, null, 2),
+    'utf8',
+  );
+  writeFileSync(
+    resolve(destDir, '_config-manifest.json'),
+    JSON.stringify({ version: 1, tools }, null, 2),
+    'utf8',
+  );
   log(`Tool manifests written: ${tools.length} tools -> ${destDir}`);
 }
 
@@ -322,7 +407,7 @@ async function buildFrontend() {
   const viteBin = resolveWebuiBin('node_modules/vite/bin/vite.js');
   const tscBin = resolveWebuiBin('node_modules/typescript/bin/tsc');
   if (!existsSync(resolve(WEBUI, 'package.json'))) {
-    throw new BuildFailure(`webui directory not found: ${WEBUI}`);
+    throw new BuildFailure(`WebUI directory not found: ${WEBUI}`);
   }
 
   let htmlAt = 0;
@@ -340,7 +425,8 @@ async function buildFrontend() {
     : (() => {
         log('webui vite bin missing, fallback to npm run build');
         return spawnShellAsync('npm run build', { cwd: WEBUI }).then((result) => {
-          if (result.code !== 0) throw new BuildFailure(`webui (vite) exited with code ${result.code}`);
+          if (result.code !== 0)
+            throw new BuildFailure(`webui (vite) exited with code ${result.code}`);
           log('webui (vite) done via npm fallback');
         });
       })();
@@ -350,7 +436,8 @@ async function buildFrontend() {
     : (() => {
         log('webui tsc bin missing, fallback to npm run typecheck');
         return spawnShellAsync('npm run typecheck', { cwd: WEBUI }).then((result) => {
-          if (result.code !== 0) throw new BuildFailure(`webui typecheck exited with code ${result.code}`);
+          if (result.code !== 0)
+            throw new BuildFailure(`webui typecheck exited with code ${result.code}`);
           log('webui typecheck done via npm fallback');
         });
       })();
@@ -362,10 +449,29 @@ async function buildFrontend() {
   }
 
   if (htmlAt && swAt && swAt > htmlAt) {
-    log(`PWA stage: index.html +${((htmlAt - viteStart) / 1000).toFixed(1)}s, sw.js +${((swAt - viteStart) / 1000).toFixed(1)}s`);
+    log(
+      `PWA stage: index.html +${((htmlAt - viteStart) / 1000).toFixed(1)}s, sw.js +${((swAt - viteStart) / 1000).toFixed(1)}s`,
+    );
   }
   if (!existsSync(WEBUI_DIST)) {
     throw new BuildFailure(`WebUI build output not found: ${WEBUI_DIST}`);
+  }
+}
+
+// ============================================================================
+// 步骤 4b: 构建 TUI（esbuild 单文件 → dist/tui/index.mjs）
+// ============================================================================
+async function buildTui() {
+  const buildScript = resolve(TUI, 'scripts', 'build.mjs');
+  if (!existsSync(resolve(TUI, 'package.json'))) {
+    throw new BuildFailure(`TUI directory not found: ${TUI}`);
+  }
+  if (!existsSync(buildScript)) {
+    throw new BuildFailure(`TUI build script not found: ${buildScript}`);
+  }
+  await runTask('tui (esbuild)', process.execPath, [buildScript], { cwd: TUI });
+  if (!existsSync(TUI_OUT)) {
+    throw new BuildFailure(`TUI build output not found: ${TUI_OUT}`);
   }
 }
 
@@ -374,13 +480,122 @@ async function buildFrontend() {
 // ============================================================================
 function verifyArtifacts() {
   log('Verifying artifacts...');
-  const required = [BACKEND_OUT, VOICE_WORKER_OUT, WEBUI_DIST, resolve(WEBUI_DIST, 'index.html')];
+  const required = [
+    BACKEND_OUT,
+    VOICE_WORKER_OUT,
+    UI_ENV_OUT,
+    CLI_REG_OUT,
+    WEBUI_DIST,
+    resolve(WEBUI_DIST, 'index.html'),
+    TUI_OUT,
+    resolve(ROOT, 'electron-dist', 'main.cjs'),
+    resolve(ROOT, 'electron-dist', 'preload.cjs'),
+    resolve(ROOT, 'electron-dist', 'server-ui-preload.cjs'),
+    resolve(DIST, 'server-ui', 'index.html'),
+    resolve(DIST, 'server-ui', 'assets'),
+  ];
   for (const p of required) {
     if (!existsSync(p)) {
       throw new BuildFailure(`Missing artifact: ${p}`);
     }
   }
+  const serverUiAssets = readdirSync(resolve(DIST, 'server-ui', 'assets'));
+  if (
+    !serverUiAssets.some((name) => name.endsWith('.js')) ||
+    !serverUiAssets.some((name) => name.endsWith('.css'))
+  ) {
+    throw new BuildFailure('ServerUI assets incomplete (need .js and .css)');
+  }
   log('All artifacts present.');
+}
+
+// ============================================================================
+// 步骤 6: GUI 资源组装 + electron-builder 打包 + release 产物校验
+// ============================================================================
+function readRootVersion() {
+  const pkgPath = resolve(ROOT, 'package.json');
+  const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
+  if (typeof pkg.version !== 'string' || !pkg.version) {
+    throw new BuildFailure(`Missing version in ${pkgPath}`);
+  }
+  return pkg.version;
+}
+
+function expectedReleaseArtifacts(version) {
+  if (process.platform === 'win32') {
+    return [
+      join(RELEASE_DIR, `MOSS-${version}-win-x64-setup.exe`),
+      join(RELEASE_DIR, `MOSS-${version}-win-x64-portable.exe`),
+      join(RELEASE_DIR, 'win-unpacked', 'MOSS.exe'),
+    ];
+  }
+  if (process.platform === 'darwin') {
+    return [
+      join(RELEASE_DIR, `MOSS-${version}-mac-${process.arch}.dmg`),
+      join(RELEASE_DIR, `MOSS-${version}-mac-${process.arch}.zip`),
+    ];
+  }
+  if (process.platform === 'linux') {
+    return [
+      join(RELEASE_DIR, `MOSS-${version}-linux-x64.AppImage`),
+      join(RELEASE_DIR, `MOSS-${version}-linux-x64.deb`),
+    ];
+  }
+  throw new BuildFailure(`Unsupported packaging platform: ${process.platform}`);
+}
+
+function verifyReleaseArtifacts() {
+  const version = readRootVersion();
+  const expected = expectedReleaseArtifacts(version);
+  for (const artifact of expected) {
+    if (!existsSync(artifact)) {
+      throw new BuildFailure(`Missing release artifact: ${artifact}`);
+    }
+    const size = statSync(artifact).size;
+    if (size <= 0) {
+      throw new BuildFailure(`Empty release artifact: ${artifact}`);
+    }
+    log(`release artifact: ${artifact} (${(size / 1024 / 1024).toFixed(2)} MB)`);
+  }
+}
+
+async function packageGui() {
+  if (SKIP_PACKAGE) {
+    log('Skipping GUI staging and packaging (--no-package)');
+    return;
+  }
+
+  log('Assembling GUI resources...');
+  const stageResult = await spawnAsync(process.execPath, [BUILD_GUI_SCRIPT], { cwd: ROOT });
+  if (stageResult.code !== 0) {
+    throw new BuildFailure(
+      `GUI staging failed (exit ${stageResult.code}${stageResult.signal ? `, signal ${stageResult.signal}` : ''})`,
+    );
+  }
+
+  if (!existsSync(ELECTRON_BUILDER_CLI)) {
+    throw new BuildFailure(`electron-builder CLI not found: ${ELECTRON_BUILDER_CLI}`);
+  }
+
+  log('Cleaning release directory...');
+  rmSync(RELEASE_DIR, { recursive: true, force: true });
+
+  log('Packaging portable executable and installer...');
+  const packageResult = await spawnAsync(
+    process.execPath,
+    [ELECTRON_BUILDER_CLI, '--publish', 'never'],
+    {
+      cwd: ROOT,
+      env: { ...process.env, CSC_IDENTITY_AUTO_DISCOVERY: 'false' },
+    },
+  );
+  if (packageResult.code !== 0) {
+    throw new BuildFailure(
+      `electron-builder failed (exit ${packageResult.code}${packageResult.signal ? `, signal ${packageResult.signal}` : ''})`,
+    );
+  }
+
+  verifyReleaseArtifacts();
 }
 
 // ============================================================================
@@ -388,13 +603,19 @@ function verifyArtifacts() {
 // ============================================================================
 async function main() {
   console.log('=========================================');
-  console.log(' MOSS Build');
+  console.log(
+    SKIP_PACKAGE ? ' MOSS Build (compile only)' : ' MOSS Build (artifacts + portable + installer)',
+  );
   console.log('=========================================');
 
   cleanDist();
 
   const backendTask = buildBackend();
   const frontendTask = buildFrontend();
+  const tuiTask = buildTui();
+  const cliHelpersTask = buildCliHelpers();
+  const electronTask = buildElectron();
+  const serverUiTask = buildServerUi();
   const assetsTask = Promise.resolve().then(() => {
     runSyncTask('copy tools', () => {
       log('Copying tools module...');
@@ -411,7 +632,15 @@ async function main() {
     });
   });
 
-  const results = await Promise.allSettled([backendTask, frontendTask, assetsTask]);
+  const results = await Promise.allSettled([
+    backendTask,
+    frontendTask,
+    tuiTask,
+    cliHelpersTask,
+    electronTask,
+    serverUiTask,
+    assetsTask,
+  ]);
   const failures = results.filter((r) => r.status === 'rejected');
   if (failures.length > 0) {
     for (const failure of failures) {
@@ -422,14 +651,18 @@ async function main() {
 
   verifyArtifacts();
 
+  await packageGui();
+
   console.log('=========================================');
   console.log(` Build complete in ${elapsed()}s`);
   console.log('=========================================');
 
   // 显式退出：所有产物已校验，第三方依赖可能残留句柄，不能依赖事件循环自然清空
   if (process.env.MOSS_BUILD_DEBUG === '1') {
-    const handles = typeof process._getActiveHandles === 'function' ? process._getActiveHandles() : [];
-    const requests = typeof process._getActiveRequests === 'function' ? process._getActiveRequests() : [];
+    const handles =
+      typeof process._getActiveHandles === 'function' ? process._getActiveHandles() : [];
+    const requests =
+      typeof process._getActiveRequests === 'function' ? process._getActiveRequests() : [];
     console.log(`[build] active handles=${handles.length} requests=${requests.length}`);
   }
   process.exit(0);

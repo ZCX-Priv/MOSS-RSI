@@ -4,26 +4,36 @@
 
 import { t } from '../../core/i18n';
 import type { Logger, ServiceRegistry } from '../../core/types';
+import type { ServerInstance } from '../server/types';
 import { createAdapter, getDescriptor, listDescriptors } from './adapters/registry';
 import { ImGateway } from './gateway';
-import { DEFAULT_BOT_NAME, deriveBotId, generatePairingCode, isValidPairingCode, maskPlatformId } from './identity';
-import type { ImBotStore } from './store';
-import { defaultBotOptions, missingRequiredFields, normalizeOptions as normalizeBotOptions } from './store';
+import {
+  DEFAULT_BOT_NAME,
+  deriveBotId,
+  generatePairingCode,
+  isValidPairingCode,
+  maskPlatformId,
+} from './identity';
 import type { ImStateStore } from './state';
+import type { ImBotStore } from './store';
+import {
+  defaultBotOptions,
+  missingRequiredFields,
+  normalizeOptions as normalizeBotOptions,
+} from './store';
 import type {
-  ImChannelAdapter,
-  ImChannelId,
   ImBotOptions,
   ImBotStatusSnapshot,
+  ImChannelAdapter,
+  ImChannelId,
   ImReplyTarget,
   ImRuntimeStatus,
   ImStatusSnapshot,
   StoredImBot,
 } from './types';
-import type { ServerInstance } from '../server/types';
 
 /** 新增/编辑机器人的入参（来自 HTTP） */
-export interface SaveBotInput {
+interface SaveBotInput {
   botId?: string;
   channel: string;
   name?: string;
@@ -40,7 +50,7 @@ interface RuntimeEntry {
   starting: boolean;
 }
 
-export interface ImControllerDeps {
+interface ImControllerDeps {
   store: ImBotStore;
   state: ImStateStore;
   logger: Logger;
@@ -67,11 +77,11 @@ export class ImController {
       state: deps.state,
       server: deps.server,
       dataDir: deps.dataDir,
-      supportsMarkdown: bot => getDescriptor(bot.channel)?.capabilities.markdown ?? false,
-      channelLabel: bot => getDescriptor(bot.channel)?.label ?? bot.channel,
+      supportsMarkdown: (bot) => getDescriptor(bot.channel)?.capabilities.markdown ?? false,
+      channelLabel: (bot) => getDescriptor(bot.channel)?.label ?? bot.channel,
       sendText: (bot, target, text) => this.sendViaBot(bot.botId, target, text),
       setTyping: (bot, target, active) => this.setTypingViaBot(bot.botId, target, active),
-      getBot: botId => this.deps.store.get(botId),
+      getBot: (botId) => this.deps.store.get(botId),
       updateBotOptions: (botId, patch) => this.updateBotOptions(botId, patch),
     });
   }
@@ -99,12 +109,12 @@ export class ImController {
   }
 
   status(): ImStatusSnapshot {
-    const bots = this.deps.store.list().map(bot => this.snapshot(bot));
+    const bots = this.deps.store.list().map((bot) => this.snapshot(bot));
     return {
       bots,
       totals: {
         configured: bots.length,
-        connected: bots.filter(item => item.state === 'connected').length,
+        connected: bots.filter((item) => item.state === 'connected').length,
       },
     };
   }
@@ -129,8 +139,11 @@ export class ImController {
     // 编辑时密码字段留空 = 保留旧值；必填字段为空也回填旧值，避免只改名称/目录时清空平台标识
     if (existing) {
       for (const field of descriptor.fields) {
-        if (!credentials[field.key] && existing.credentials[field.key]
-          && (field.type === 'password' || field.required)) {
+        if (
+          !credentials[field.key] &&
+          existing.credentials[field.key] &&
+          (field.type === 'password' || field.required)
+        ) {
           credentials[field.key] = existing.credentials[field.key];
         }
       }
@@ -174,7 +187,7 @@ export class ImController {
     await this.deps.store.save(bot);
     if (bot.enabled) {
       // 启动失败不回滚配置：状态里会显示错误原因，用户可直接重试
-      await this.startBot(bot).catch(error => {
+      await this.startBot(bot).catch((error) => {
         this.deps.logger.warn(
           t('im.botStartFailed', {
             error: error instanceof Error ? error.message : String(error),
@@ -221,7 +234,7 @@ export class ImController {
       name: '扫码者',
       boundAt: now,
     });
-    await this.startBot(bot).catch(error => {
+    await this.startBot(bot).catch((error) => {
       this.deps.logger.warn(
         t('im.botStartFailed', {
           error: error instanceof Error ? error.message : String(error),
@@ -259,7 +272,7 @@ export class ImController {
     if (openid) {
       this.deps.state.bind(bot.botId, { id: openid, name: '扫码者', boundAt: now });
     }
-    await this.startBot(bot).catch(error => {
+    await this.startBot(bot).catch((error) => {
       this.deps.logger.warn(
         t('im.botStartFailed', {
           error: error instanceof Error ? error.message : String(error),
@@ -313,7 +326,11 @@ export class ImController {
 
   async rotatePairing(botId: string): Promise<ImBotStatusSnapshot> {
     const bot = this.requireBot(botId);
-    const next = { ...bot, pairingCode: generatePairingCode(), updatedAt: new Date().toISOString() };
+    const next = {
+      ...bot,
+      pairingCode: generatePairingCode(),
+      updatedAt: new Date().toISOString(),
+    };
     await this.deps.store.save(next);
     return this.snapshot(next);
   }
@@ -325,7 +342,10 @@ export class ImController {
   }
 
   /** 合并机器人运行参数并持久化（权限选择等即时生效，不重启适配器） */
-  async updateBotOptions(botId: string, patch: Partial<ImBotOptions>): Promise<ImBotStatusSnapshot> {
+  async updateBotOptions(
+    botId: string,
+    patch: Partial<ImBotOptions>,
+  ): Promise<ImBotStatusSnapshot> {
     const bot = this.requireBot(botId);
     const next: StoredImBot = {
       ...bot,
@@ -355,7 +375,7 @@ export class ImController {
       bot,
       logger: this.deps.logger,
       signal: abort.signal,
-      onMessage: message => {
+      onMessage: (message) => {
         const entry = this.runtimes.get(bot.botId);
         if (entry) {
           entry.status.lastMessageAt = new Date().toISOString();
@@ -364,10 +384,10 @@ export class ImController {
         }
         this.gateway.handle(this.deps.store.get(bot.botId) ?? bot, message);
       },
-      onStatus: patch => this.applyStatus(bot.botId, patch),
+      onStatus: (patch) => this.applyStatus(bot.botId, patch),
       cursor: {
         get: () => this.deps.state.getCursor(bot.botId),
-        set: value => this.deps.state.setCursor(bot.botId, value),
+        set: (value) => this.deps.state.setCursor(bot.botId, value),
       },
     });
     this.runtimes.set(bot.botId, { bot, adapter, abort, status, starting: true });
@@ -427,7 +447,11 @@ export class ImController {
   }
 
   /** 正在输入只是客户端表现，失败不影响任务执行与消息投递 */
-  private async setTypingViaBot(botId: string, target: ImReplyTarget, active: boolean): Promise<void> {
+  private async setTypingViaBot(
+    botId: string,
+    target: ImReplyTarget,
+    active: boolean,
+  ): Promise<void> {
     const entry = this.runtimes.get(botId);
     if (!entry?.adapter.setTyping) return;
     try {

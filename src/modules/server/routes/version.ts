@@ -3,8 +3,9 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { HttpResponse, RouteHandler } from '../types';
+
 import type { Environment } from '../../../core/types';
+import type { HttpResponse, RouteHandler } from '../types';
 
 export function createVersionHandler(env: Environment): RouteHandler {
   return async (): Promise<HttpResponse> => {

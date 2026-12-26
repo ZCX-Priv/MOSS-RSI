@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="MOSS - AI 工作台" />
+    <meta name="theme-color" content="#18181b" />
+    <link rel="icon" type="image/png" href="/MOSS.png" />
+    <title>MOSS</title>
+    <script>
+      /* 启动主题判定：localStorage 快照（moss-theme-fast）优先，无值/异常跟随系统偏好。
+         须在 body 渲染前同步执行，保证 boot 骨架首帧底色正确，消除白→黑突变。 */
+      (function () {
+        var theme = 'dark';
+        try {
+          var stored = localStorage.getItem('moss-theme-fast');
+          var dark =
+            stored === 'dark' ||
+            ((stored === 'system' || !stored) &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches);
+          theme = dark ? 'dark' : 'light';
+        } catch (e) {
+          /* localStorage 不可用（隐私模式等）：默认暗色 */
+        }
+        document.documentElement.dataset.bootTheme = theme;
+        // 同步应用 .dark class：应用主题变量（global.css 的 .dark）依赖它。
+        // 若只等 ThemeContext 的 useEffect / IndexedDB 主题读取，React 首帧会用浅色
+        // 变量渲染一帧（白屏）再切回深色。这里在解析 HTML 时就定下来，首帧即正确。
+        document.documentElement.classList.toggle('dark', theme === 'dark');
+        document.documentElement.style.colorScheme = theme;
+        // GUI 窗口（preload 已同步暴露 window.mossGui）：标记 data-gui 以便首帧绘制顶栏
+        if (window.mossGui) document.documentElement.dataset.gui = 'true';
+        // 语言快照：首帧前定下 html[lang]，保证启动骨架顶栏菜单中英文文案首帧正确。
+        // 自动检测优先系统首选语言（GUI 走主进程 app.getPreferredSystemLanguages，避免被 --lang 锁定）。
+        function detectSystemLanguage() {
+          try {
+            if (window.mossGui && typeof window.mossGui.getInfo === 'function') {
+              var info = window.mossGui.getInfo();
+              var sys = info && info.systemLanguages;
+              if (sys && sys.length) {
+                for (var i = 0; i < sys.length; i++) {
+                  if (typeof sys[i] === 'string' && sys[i]) {
+                    return sys[i].toLowerCase().indexOf('zh') === 0 ? 'zh' : 'en';
+                  }
+                }
+              }
+            }
+          } catch (e) {
+            /* 旧预加载或 IPC 异常：回退浏览器语言 */
+          }
+          try {
+            var langs =
+              navigator.languages && navigator.languages.length
+                ? navigator.languages
+                : [navigator.language || ''];
+            return String(langs[0] || '')
+              .toLowerCase()
+              .indexOf('zh') === 0
+              ? 'zh'
+              : 'en';
+          } catch (e2) {
+            return 'zh';
+          }
+        }
+        try {
+          var choiceFast = localStorage.getItem('moss-locale-choice-fast');
+          var langFast = localStorage.getItem('moss-locale-fast');
+          var langLegacy = localStorage.getItem('moss-locale');
+          var uiLang;
+          if (choiceFast === 'zh' || choiceFast === 'en') {
+            uiLang = choiceFast;
+          } else if (choiceFast === 'auto') {
+            uiLang = detectSystemLanguage();
+          } else if (langFast === 'zh' || langFast === 'en') {
+            uiLang = langFast;
+          } else if (langLegacy === 'zh' || langLegacy === 'en') {
+            uiLang = langLegacy;
+          } else {
+            uiLang = detectSystemLanguage();
+          }
+          document.documentElement.lang = uiLang === 'zh' ? 'zh-CN' : 'en';
+        } catch (e) {
+          /* localStorage 不可用：保持默认中文 */
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root">
+      <!-- GUI 启动骨架顶栏：Loading 首帧即显示与正式 GuiTitlebar 一致的 32px 顶栏（背景 + 菜单外观），
+           React 挂载后由 GuiTitlebar 无缝接管；非 GUI 环境不显示。 -->
+      <header class="moss-boot-titlebar" aria-hidden="true">
+        <div class="moss-boot-titlebar-inner">
+          <span class="moss-boot-menu"
+            ><span class="moss-boot-label-zh">文件(F)</span
+            ><span class="moss-boot-label-en">File(F)</span></span
+          >
+          <span class="moss-boot-menu"
+            ><span class="moss-boot-label-zh">编辑(E)</span
+            ><span class="moss-boot-label-en">Edit(E)</span></span
+          >
+          <span class="moss-boot-menu"
+            ><span class="moss-boot-label-zh">查看(V)</span
+            ><span class="moss-boot-label-en">View(V)</span></span
+          >
+          <span class="moss-boot-menu"
+            ><span class="moss-boot-label-zh">帮助(H)</span
+            ><span class="moss-boot-label-en">Help(H)</span></span
+          >
+        </div>
+      </header>
+      <!-- 启动加载骨架：主 bundle 加载期间可见（React createRoot().render() 后自动替换）。
+           仅 boot DOM 放在 #root 内（React 接管时替换它）；
+           样式在 #root 外（见下方 <style>），React 接管后持续生效，无样式真空期。 -->
+      <div id="moss-boot">
+        <img class="moss-boot-logo" src="/MOSS.png" alt="MOSS" width="80" height="80" />
+        <div class="moss-boot-wordmark">
+          <span class="moss-boot-word">MOSS</span>
+        </div>
+        <div class="moss-boot-status" id="moss-boot-status">Loading…</div>
+      </div>
+    </div>
+    <script>
+      /* 启动骨架文案按语言显示：优先用户选择快照（moss-locale-choice-fast：auto/zh/en），
+         自动检测优先系统首选语言；无选择快照时兼容旧 moss-locale-fast / moss-locale。
+         须在骨架渲染前同步执行，避免中文界面出现英文 Loading。 */
+      (function () {
+        function detectSystemLanguage() {
+          try {
+            if (window.mossGui && typeof window.mossGui.getInfo === 'function') {
+              var info = window.mossGui.getInfo();
+              var sys = info && info.systemLanguages;
+              if (sys && sys.length) {
+                for (var i = 0; i < sys.length; i++) {
+                  if (typeof sys[i] === 'string' && sys[i]) {
+                    return sys[i].toLowerCase().indexOf('zh') === 0 ? 'zh' : 'en';
+                  }
+                }
+              }
+            }
+          } catch (e) {
+            /* 回退浏览器语言 */
+          }
+          try {
+            var langs =
+              navigator.languages && navigator.languages.length
+                ? navigator.languages
+                : [navigator.language || ''];
+            return String(langs[0] || '')
+              .toLowerCase()
+              .indexOf('zh') === 0
+              ? 'zh'
+              : 'en';
+          } catch (e2) {
+            return 'zh';
+          }
+        }
+        var lang = 'zh';
+        try {
+          var choiceFast = localStorage.getItem('moss-locale-choice-fast');
+          var fast = localStorage.getItem('moss-locale-fast');
+          var legacy = localStorage.getItem('moss-locale');
+          if (choiceFast === 'zh' || choiceFast === 'en') {
+            lang = choiceFast;
+          } else if (choiceFast === 'auto') {
+            lang = detectSystemLanguage();
+          } else if (fast === 'zh' || fast === 'en') {
+            lang = fast;
+          } else if (legacy === 'zh' || legacy === 'en') {
+            lang = legacy;
+          } else {
+            lang = detectSystemLanguage();
+          }
+        } catch (e) {
+          lang = detectSystemLanguage();
+        }
+        document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+        var el = document.getElementById('moss-boot-status');
+        if (el) el.textContent = lang === 'zh' ? '正在加载' : 'Loading…';
+      })();
+    </script>
+    <script>
+      /* GUI 态：启动骨架已解析，下一帧即 loading 页可见；上报性能里程碑。 */
+      if (window.mossGui && typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(function () {
+          try {
+            window.mossGui.report('boot-skeleton', {
+              at: performance.now(),
+              wall: performance.timeOrigin + performance.now(),
+            });
+          } catch (e) {
+            /* 忽略 */
+          }
+        });
+      }
+    </script>
+    <style>
+      /* 全局重置与背景兜底：preflight 尚未加载的窗口期内消除 body 默认 margin 白边；
+         html 背景始终为主题色，任何瞬间都不露白底。
+         overflow:hidden：锁死文档级滚动条——100vh 在 Windows DPI 缩放下取整可溢出 1px，
+         滚动条占位 ~17px 视口宽，出现/消失时视口宽度骤变导致居中内容横跳（"猛烈缩放"根因）。 */
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+      }
+      html {
+        overflow: hidden;
+        /* hex 回退：Chrome 80/100 不支持 oklch，避免启动瞬间落到白色 */
+        background: #0a0a0a;
+        background: oklch(0.145 0 0);
+      }
+      html[data-boot-theme='light'] {
+        background: #fff;
+        background: oklch(1 0 0);
+      }
+      /* GUI 启动骨架顶栏：React 顶栏挂载前即呈现与正式 GuiTitlebar 一致的 32px 顶栏（背景 + 菜单外观）。
+         原生 titleBarOverlay 背景透明，窗口控制按钮直接叠在此顶栏右侧区域之上。
+         骨架顶栏位于 #root 内，React 首次提交时与 #moss-boot 一起被替换。 */
+      .moss-boot-titlebar {
+        display: none;
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        height: 32px;
+        z-index: 110;
+        background: #171717;
+        color: #fafafa;
+        box-sizing: border-box;
+        -webkit-app-region: drag;
+        user-select: none;
+        font-family:
+          system-ui,
+          -apple-system,
+          'Segoe UI',
+          'Microsoft YaHei',
+          sans-serif;
+      }
+      html[data-gui='true'] .moss-boot-titlebar {
+        display: flex;
+      }
+      html[data-gui='true'][data-boot-theme='light'] .moss-boot-titlebar {
+        background: #fafafa;
+        color: #0a0a0a;
+      }
+      .moss-boot-titlebar-inner {
+        display: flex;
+        align-items: stretch;
+        height: 100%;
+        width: min(env(titlebar-area-width, 100%), 100%);
+        padding-left: 4px;
+        box-sizing: border-box;
+      }
+      .moss-boot-menu {
+        display: flex;
+        align-items: center;
+        height: 100%;
+        padding: 0 10px;
+        font-size: 12px;
+        line-height: 1;
+        white-space: nowrap;
+        opacity: 0.75;
+        pointer-events: none;
+      }
+      html[lang^='en'] .moss-boot-label-zh {
+        display: none;
+      }
+      html:not([lang^='en']) .moss-boot-label-en {
+        display: none;
+      }
+      #moss-boot {
+        /* dvh：精确视口高度（DPI 缩放取整不溢出）；不支持 dvh 时 min-height:100vh 兜底 */
+        height: 100dvh;
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        /* 四行式版式：logo → MOSS 字样 → 三点弹跳 → 文字 */
+        gap: 24px;
+        background: #0a0a0a;
+        background: oklch(0.145 0 0);
+        font-family: system-ui, sans-serif;
+      }
+      html[data-boot-theme='light'] #moss-boot {
+        background: #fff;
+        background: oklch(1 0 0);
+      }
+      .moss-boot-logo {
+        width: 80px;
+        height: 80px;
+        /* 星语 loadingPulse：呼吸闪烁（opacity 1 → 0.6） */
+        animation: moss-boot-pulse 2s ease-in-out infinite;
+      }
+      .moss-boot-wordmark {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .moss-boot-word {
+        font-size: 26px;
+        font-weight: 600;
+        letter-spacing: 0.3em;
+        /* 抵消字距尾随空隙，保持视觉居中 */
+        margin-right: -0.3em;
+        /* 对齐 Tailwind preflight 行高：React 接管后 splash 同为 1.5，切换零高度差 */
+        line-height: 1.5;
+        color: #fafafa;
+      }
+      html[data-boot-theme='light'] .moss-boot-word {
+        color: #18181b;
+      }
+      .moss-boot-status {
+        font-size: 14px;
+        /* 对齐 Tailwind preflight 行高（同 .moss-boot-word） */
+        line-height: 1.5;
+        color: #71717a;
+        font-variant-numeric: tabular-nums;
+      }
+      @keyframes moss-boot-pulse {
+        0%,
+        100% {
+          opacity: 1;
+        }
+        50% {
+          opacity: 0.6;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .moss-boot-logo {
+          animation: none;
+        }
+      }
+    </style>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

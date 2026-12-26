@@ -1,10 +1,12 @@
 // src/modules/migration/adapters/parser.test.ts
 // Claude Code / Codex 会话解析：用两家真实行格式验证角色序列与工具调用配对。
 
-import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+import { afterEach, describe, expect, it } from 'bun:test';
+
 import { ClaudeCodeAdapter } from './claude-code';
 import { CodexAdapter } from './codex';
 
@@ -33,7 +35,12 @@ afterEach(() => {
 
 describe('Claude Code 适配器', () => {
   const LINES = [
-    { type: 'session-meta', isMeta: true, workDir: 'C:\\Users\\demo\\proj', timestamp: '2026-08-06T05:01:18.781Z' },
+    {
+      type: 'session-meta',
+      isMeta: true,
+      workDir: 'C:\\Users\\demo\\proj',
+      timestamp: '2026-08-06T05:01:18.781Z',
+    },
     { type: 'ai-title', aiTitle: '重构设置页', timestamp: '2026-08-06T05:02:16.907Z' },
     {
       type: 'user',
@@ -90,7 +97,12 @@ describe('Claude Code 适配器', () => {
     expect(transcript).not.toBeNull();
     if (!transcript) return;
 
-    expect(transcript.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'tool', 'assistant']);
+    expect(transcript.messages.map((m) => m.role)).toEqual([
+      'user',
+      'assistant',
+      'tool',
+      'assistant',
+    ]);
     expect(transcript.messages[0].content).toBe('帮我修个 bug');
     expect(transcript.messages[1].thinking).toBe('先看看代码');
     expect(transcript.messages[1].toolCalls?.[0]?.id).toBe('call_1');
@@ -111,7 +123,9 @@ describe('Claude Code 适配器', () => {
     const list = adapter.list();
     expect(list).toHaveLength(1);
     const detail = adapter.read('demo-project/sess-1');
-    const detailCount = detail?.messages.filter((m) => m.role === 'user' || m.role === 'assistant').length;
+    const detailCount = detail?.messages.filter(
+      (m) => m.role === 'user' || m.role === 'assistant',
+    ).length;
     expect(list[0].messageCount).toBe(detailCount ?? -1);
   });
 });
@@ -120,12 +134,24 @@ describe('Claude Code 适配器', () => {
 
 describe('Codex 适配器', () => {
   const LINES = [
-    { timestamp: '2026-08-06T06:00:00.000Z', type: 'session_meta', payload: { id: 'cx-1', cwd: 'C:\\Users\\demo\\proj' } },
-    { timestamp: '2026-08-06T06:00:01.000Z', type: 'turn_context', payload: { model: 'gpt-5', effort: 'high' } },
+    {
+      timestamp: '2026-08-06T06:00:00.000Z',
+      type: 'session_meta',
+      payload: { id: 'cx-1', cwd: 'C:\\Users\\demo\\proj' },
+    },
+    {
+      timestamp: '2026-08-06T06:00:01.000Z',
+      type: 'turn_context',
+      payload: { model: 'gpt-5', effort: 'high' },
+    },
     {
       timestamp: '2026-08-06T06:00:02.000Z',
       type: 'response_item',
-      payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '帮我查日志' }] },
+      payload: {
+        type: 'message',
+        role: 'user',
+        content: [{ type: 'input_text', text: '帮我查日志' }],
+      },
     },
     {
       timestamp: '2026-08-06T06:00:03.000Z',
@@ -135,7 +161,12 @@ describe('Codex 适配器', () => {
     {
       timestamp: '2026-08-06T06:00:04.000Z',
       type: 'response_item',
-      payload: { type: 'function_call', name: 'shell', arguments: '{"cmd":"dir"}', call_id: 'fc-1' },
+      payload: {
+        type: 'function_call',
+        name: 'shell',
+        arguments: '{"cmd":"dir"}',
+        call_id: 'fc-1',
+      },
     },
     {
       timestamp: '2026-08-06T06:00:05.000Z',
@@ -145,20 +176,31 @@ describe('Codex 适配器', () => {
     {
       timestamp: '2026-08-06T06:00:06.000Z',
       type: 'response_item',
-      payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '日志正常' }] },
+      payload: {
+        type: 'message',
+        role: 'assistant',
+        content: [{ type: 'output_text', text: '日志正常' }],
+      },
     },
     { timestamp: '2026-08-06T06:00:07.000Z', type: 'event_msg', payload: { type: 'token_count' } },
     // 注入的环境上下文：应被剔除
     {
       timestamp: '2026-08-06T06:00:08.000Z',
       type: 'response_item',
-      payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '<environment_context>env' }] },
+      payload: {
+        type: 'message',
+        role: 'user',
+        content: [{ type: 'input_text', text: '<environment_context>env' }],
+      },
     },
   ];
 
   it('解析响应项并剔除注入内容', () => {
     const root = makeTempRoot();
-    writeJsonl(join(root, 'sessions', '2026', '08', '06', 'rollout-2026-08-06T06-00-00-cx1.jsonl'), LINES);
+    writeJsonl(
+      join(root, 'sessions', '2026', '08', '06', 'rollout-2026-08-06T06-00-00-cx1.jsonl'),
+      LINES,
+    );
     const adapter = new CodexAdapter(root);
 
     const list = adapter.list();
@@ -169,7 +211,12 @@ describe('Codex 适配器', () => {
     expect(transcript).not.toBeNull();
     if (!transcript) return;
 
-    expect(transcript.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'tool', 'assistant']);
+    expect(transcript.messages.map((m) => m.role)).toEqual([
+      'user',
+      'assistant',
+      'tool',
+      'assistant',
+    ]);
     expect(transcript.messages[1].toolCalls?.[0]?.id).toBe('fc-1');
     expect(transcript.messages[1].thinking).toBe('需要看日志');
     expect(transcript.messages[2].toolCallId).toBe('fc-1');

@@ -2,7 +2,7 @@
 // 目录树 tar.gz 归档与解包：供 delete 工具目录备份与 undo 恢复使用。
 // 基于 node-tar（纯 JS 实现，跨平台稳定，无原生编译依赖）。
 
-import { mkdirSync, existsSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 // 注意：tar 必须动态 import —— 静态 import 会把 node polyfill（约 944KB）拉进启动闭包。
 
@@ -51,10 +51,7 @@ export async function archiveDirectory(
  * @param archivePath 归档文件路径（.tar.gz）
  * @param destDir 解包目标目录（通常为原目录的父目录）
  */
-export async function extractArchive(
-  archivePath: string,
-  destDir: string,
-): Promise<void> {
+export async function extractArchive(archivePath: string, destDir: string): Promise<void> {
   if (!existsSync(archivePath)) {
     throw new Error(`archive not found: ${archivePath}`);
   }

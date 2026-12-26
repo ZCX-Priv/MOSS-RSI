@@ -14,7 +14,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, unlinkSync } from 'node:fs';
 import { homedir, uptime } from 'node:os';
-import { resolve, dirname } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -47,7 +47,7 @@ function readConfiguredPort() {
 
 /** 本地时间 HH:MM:SS（与内核日志一致；toISOString 是 UTC，会与日志相差 8 小时） */
 function localTime(d = new Date()) {
-  const p = n => String(n).padStart(2, '0');
+  const p = (n) => String(n).padStart(2, '0');
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
@@ -95,18 +95,21 @@ function resolveBunExe() {
   try {
     const r = spawnSync('where', ['bun'], { encoding: 'utf8' });
     if (r.status === 0) {
-      const lines = r.stdout.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+      const lines = r.stdout
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
       // 1) 优先选 .exe（Bun 官方安装器或其他 PATH 中的 bun.exe）
-      const exe = lines.find(l => /\.exe$/i.test(l));
+      const exe = lines.find((l) => /\.exe$/i.test(l));
       if (exe) return exe;
 
       // 2) 只有 .cmd（npm 全局安装）：读取 bun.cmd 内容，提取 %~dp0 后的真实二进制路径
-      const cmd = lines.find(l => /\.cmd$/i.test(l));
+      const cmd = lines.find((l) => /\.cmd$/i.test(l));
       if (cmd) {
         try {
           const content = readFileSync(cmd, 'utf8');
-          const m = content.match(/%~dp0([^"'`\s]*\.(?:exe|cmd))/i)
-            || content.match(/%~dp0([^"'`\s]+)/i);
+          const m =
+            content.match(/%~dp0([^"'`\s]*\.(?:exe|cmd))/i) || content.match(/%~dp0([^"'`\s]+)/i);
           if (m) {
             const p = resolve(dirname(cmd), m[1]);
             if (existsSync(p)) return p;
@@ -174,7 +177,7 @@ function spawnChild(name, cmd, args, opts = {}) {
   child.on('exit', (code, signal) => {
     log(name, `exited (code=${code}, signal=${signal})`);
   });
-  child.on('error', err => {
+  child.on('error', (err) => {
     log(name, `error: ${err.message}`);
   });
   children.push(child);
@@ -207,13 +210,18 @@ function startBackend() {
   if (bunExe === 'bun') {
     log('backend', 'Warning: bun 将以 shell 方式启动，Ctrl+C 时可能出现"终止批处理操作吗"提示');
   }
-  const child = spawnChild('backend', bunExe, args, { env: { ...process.env, MOSS_DEV: '1', ...nativeLibEnv() } });
-  child.once('error', err => {
+  const child = spawnChild('backend', bunExe, args, {
+    env: { ...process.env, MOSS_DEV: '1', ...nativeLibEnv() },
+  });
+  child.once('error', (err) => {
     if (err.code === 'ENOENT') {
       log('backend', `${bunExe} not found, retrying with shell...`);
       const idx = children.indexOf(child);
       if (idx >= 0) children.splice(idx, 1);
-      spawnChild('backend', 'bun', args, { shell: isWin, env: { ...process.env, MOSS_DEV: '1', ...nativeLibEnv() } });
+      spawnChild('backend', 'bun', args, {
+        shell: isWin,
+        env: { ...process.env, MOSS_DEV: '1', ...nativeLibEnv() },
+      });
     }
   });
   return child;
@@ -247,7 +255,10 @@ function checkStalePid() {
   }
 
   if (inspection.reason === 'image-mismatch') {
-    log('backend', `NOTE: PID ${info.pid} in ${pidFile} is held by ${inspection.imageName} (not MOSS).`);
+    log(
+      'backend',
+      `NOTE: PID ${info.pid} in ${pidFile} is held by ${inspection.imageName} (not MOSS).`,
+    );
     log('backend', `  Windows reuses PID numbers after reboot; removing the stale PID file.`);
   } else if (inspection.reason === 'stale-across-boot') {
     log('backend', `NOTE: PID file entry (PID ${info.pid}) predates this boot; removing it.`);
@@ -300,7 +311,8 @@ function queryImageName(pid) {
 function inspectPid(info) {
   const pid = info.pid;
   const imageName = queryImageName(pid);
-  if (!imageName) return { pid, alive: false, isMoss: false, imageName: null, reason: 'not-running' };
+  if (!imageName)
+    return { pid, alive: false, isMoss: false, imageName: null, reason: 'not-running' };
   if (!MOSS_IMAGE_NAMES.has(imageName.toLowerCase())) {
     return { pid, alive: true, isMoss: false, imageName, reason: 'image-mismatch' };
   }
@@ -335,18 +347,18 @@ function readLiveBackend() {
 }
 
 function startFrontend(backendPort) {
-  log('ui', `starting (vite in webui/)... backend=http://127.0.0.1:${backendPort}`);
-  const uiDir = resolve(ROOT, 'webui');
+  log('ui', `starting (vite in UI/WebUI/)... backend=http://127.0.0.1:${backendPort}`);
+  const uiDir = resolve(ROOT, 'UI', 'WebUI');
   if (!existsSync(uiDir)) {
-    log('ui', `ERROR: webui directory not found: ${uiDir}`);
+    log('ui', `ERROR: UI/WebUI directory not found: ${uiDir}`);
     process.exit(1);
   }
   // 直接用 Node 运行 vite 的 JS 入口，绕开 Windows 上的 npm.cmd / vite.cmd 批处理。
   // 批处理在 Ctrl+C 时会弹 "终止批处理操作吗(Y/N)?"，导致退出体验恶劣。
-  // 等价于 webui/package.json 的 "dev": "vite"，会读取同一 vite.config.ts（端口 3000 + 代理）。
+  // 等价于 UI/WebUI/package.json 的 "dev": "vite"，会读取同一 vite.config.ts（端口 3000 + 代理）。
   const viteJs = resolve(uiDir, 'node_modules', 'vite', 'bin', 'vite.js');
   if (!existsSync(viteJs)) {
-    log('ui', `ERROR: vite not installed. Run "cd webui && npm install" first.`);
+    log('ui', `ERROR: vite not installed. Run "cd UI/WebUI && npm install" first.`);
     log('ui', `  (expected: ${viteJs})`);
     process.exit(1);
   }
@@ -365,7 +377,7 @@ function startFrontend(backendPort) {
   child.on('exit', (code, signal) => {
     log('ui', `exited (code=${code}, signal=${signal})`);
   });
-  child.on('error', err => {
+  child.on('error', (err) => {
     log('ui', `error: ${err.message}`);
   });
   children.push(child);
@@ -396,7 +408,7 @@ process.on('SIGINT', killAll);
 process.on('SIGTERM', killAll);
 
 function sleep(ms) {
-  return new Promise(r => setTimeout(r, ms));
+  return new Promise((r) => setTimeout(r, ms));
 }
 
 /** 读取 PID 文件快照（pid + 实际端口） */
@@ -436,7 +448,12 @@ async function isBackendReady(port) {
  * 避免 Vite 仍代理旧端口导致 WebUI 全白。
  * backendChild 退出后立即结束等待（单实例冲突等场景不再空等 30 秒）。
  */
-async function discoverBackendPort(configuredPort, priorPid, timeoutMs = 30000, backendChild = null) {
+async function discoverBackendPort(
+  configuredPort,
+  priorPid,
+  timeoutMs = 30000,
+  backendChild = null,
+) {
   let exited = false;
   const onExit = () => {
     exited = true;
@@ -473,7 +490,9 @@ async function main() {
   console.log(' UI: http://127.0.0.1:3000');
   console.log('  Tip: 用 "node scripts/dev.mjs" 启动可 0 弹窗（npm run dev 顶层无法消除）');
   console.log('  Tip: 若日志无 "using bun" 行，说明还在跑旧版，请重启 dev');
-  console.log('  Note: dev 默认仅本机；开启远程访问后后端绑 0.0.0.0（手机可访问，页面为 dist 构建产物）');
+  console.log(
+    '  Note: dev 默认仅本机；开启远程访问后后端绑 0.0.0.0（手机可访问，页面为 dist 构建产物）',
+  );
   console.log('=========================================');
   // 已有活着的 MOSS 后端：直接复用它，不再 spawn 新后端（新后端会因单实例检查退出，
   // 且 discoverBackendPort 在 pid 未变化时会空等 30 秒才启动前端）。
@@ -503,9 +522,15 @@ async function main() {
         : `ready on :${backendPort}（配置端口 ${configuredPort} 被占用，已同步 Vite 代理）`,
     );
   } else if (backendChild?.exitCode !== null && backendChild?.exitCode !== undefined) {
-    log('backend', 'backend exited before becoming ready; starting frontend anyway (WS proxy may error until backend is up)');
+    log(
+      'backend',
+      'backend exited before becoming ready; starting frontend anyway (WS proxy may error until backend is up)',
+    );
   } else {
-    log('backend', `WARNING: not ready after 30s, starting frontend anyway (WS proxy may error until backend is up)`);
+    log(
+      'backend',
+      `WARNING: not ready after 30s, starting frontend anyway (WS proxy may error until backend is up)`,
+    );
   }
   startFrontend(backendPort ?? configuredPort);
   log('dev', 'Press Ctrl+C to stop both.');

@@ -1,0 +1,163 @@
+// UI/TUI/src/components/CommandSuggestions.tsx
+import React from 'react';
+
+import type { LocalCommand } from '../commands';
+import { localizedDescription } from '../commands';
+import { t } from '../i18n';
+import { stringWidth } from '../ink/string-width';
+import type { Color } from '../ink/styles';
+import { truncateToWidth } from '../ink/truncate-to-width';
+import { POINTER } from '../terminal-utils/figures';
+import type { Theme } from '../theme';
+import { Text } from '../ui';
+import { cardContentWidth, splitQueryMatch, SuggestionCard } from './SuggestionCard';
+
+/**
+ * The slash-command suggestion overlay, using the shared rounded
+ * `SuggestionCard` for the command list:
+ *
+ *   ╭─ 命令 · 共 12 项 ──────────────────────╮
+ *   │ ❯ compact  Summarize earlier turns…  │   ← 选中：❯ + 加粗 + suggestion 色
+ *   │   compare  Compare selected messages … │   ← 名字里命中输入的段提亮
+ *   │   new      Start a new conversation   │   ← 灰区整行 subtle，不提亮命中
+ *   ╰─────────────────────────────────────────╯
+ *
+ * 未选中行整体 dim，唯独名字里匹配当前查询 token 的前缀以正常亮度提亮
+ * （bold 与 dim 在终端互斥，故提亮用非 dim 而非加粗）；选中行整行
+ * suggestion 色、名字加粗、前置 ❯ 指针。
+ *
+ * issue #1072：回合运行中（`holdFrom` 有值）命令按「对当前对话的影响」分区——
+ * 不影响对话的留在上方用原样式，会被门禁拦下 / 会打断或替换对话 / 会 steer 的
+ * 沉底为灰区（主题 `subtle`，不做命中提亮，但仍可选中执行，该门禁的门禁、
+ * 该 steer 的 steer）。分区只是稳定重排：命令索引空间（`selectedIndex` /
+ * `onPick`）与窗口数学都不变，灰区只靠颜色区分，不额外占显示行。
+ */
+export function CommandSuggestions({
+  commands,
+  selectedIndex,
+  columns,
+  query = '',
+  accent,
+  holdFrom,
+  onPick,
+  onWheelStep,
+}: {
+  commands: readonly (LocalCommand & { descriptionKey?: string })[];
+  selectedIndex: number;
+  columns: number;
+  /** 原始 `/…` 输入；其最后一段 token 用于名字前缀高亮。 */
+  query?: string;
+  accent?: keyof Theme | Color;
+  /** 索引 ≥ 该值的条目属于「影响当前对话」灰区；undefined = 全部正常区。 */
+  holdFrom?: number;
+  /** 鼠标点击行（fullscreen）：上报过滤后列表的绝对索引（与键盘
+   *  selectedIndex 同一索引空间），接受路径由 PromptInput 复用。 */
+  onPick?: (index: number) => void;
+  /** 滚轮步进（fullscreen）：±1 移动选中行。 */
+  onWheelStep?: (step: 1 | -1) => void;
+}): React.ReactNode {
+  if (commands.length === 0) return null;
+
+  // 将命令名列上限设为卡片内容宽度的 40%，以确保
+  // 描述有足够空间。
+  const usable = cardContentWidth(columns);
+  const maxNameWidth = Math.floor(usable * 0.4);
+  const nameWidth = Math.min(
+    Math.max(...commands.map((c) => stringWidth(c.name))) + 5,
+    maxNameWidth,
+  );
+
+  const holdStart =
+    holdFrom === undefined || holdFrom >= commands.length ? commands.length : Math.max(0, holdFrom);
+
+  const maxVisible = 5;
+  const startIndex = Math.max(
+    0,
+    Math.min(selectedIndex - Math.floor(maxVisible / 2), commands.length - maxVisible),
+  );
+  const visible = commands.slice(startIndex, startIndex + maxVisible);
+  // 前缀高亮取查询的最后一段 token（`/plan of` 高亮 `of` 命中的段）。
+  const queryToken = query.replace(/^\//, '').match(/[^ \t]*$/)?.[0] ?? '';
+
+  const title = `${t('sugg-commands-title')} | ${t('sugg-count', { n: commands.length })}`;
+
+  return (
+    <SuggestionCard
+      title={title}
+      columns={columns}
+      accent={accent}
+      onRowPick={onPick ? (index) => onPick(startIndex + index) : undefined}
+      onWheelStep={onWheelStep}
+      rows={visible.map((command, offset) => {
+        const commandIndex = startIndex + offset;
+        const isSelected = command.name === commands[selectedIndex]?.name;
+        const isHeld = commandIndex >= holdStart;
+        // tag = 宿主命令/技能的 `input.hint`（如 `/goal` 的
+        // `[<objective>|clear|edit <objective>|pause|resume]`，52 列），可能比整行
+        // 预算还长。它必须先吃预算并**截断**：行内容一旦超过 `usable`，flex 行就
+        // 出现负空间——两侧 `│` 被压到亚 1 列宽，`measure-text` 的
+        // `ceil(1 / 0.98) = 2` 会把整行量成两行，屏幕上就是该行后面多出一条幽灵
+        // 空行（72 列宽的卡片里 `/goal` 实测如此）。
+        const rawTagText = command.tag ? `[${command.tag}] ` : '';
+        // 行预算：内容宽 − 前导空格 1 − 指针列 2 − 名字列。
+        const rowBudget = Math.max(0, usable - 3 - nameWidth);
+        const tagText =
+          stringWidth(rawTagText) <= rowBudget
+            ? rawTagText
+            : rowBudget >= 4
+              ? truncateToWidth(rawTagText, rowBudget - 3) + '...'
+              : '';
+        const tagWidth = stringWidth(tagText);
+        // 预算被 tag 吃光时**不画**省略号：`truncateToWidth(raw, -1) + '…'` 会白送
+        // 1 列，同样把行顶出 `usable`。
+        const descriptionWidth = Math.max(0, rowBudget - tagWidth);
+        const rawDescription = localizedDescription(command);
+        const description =
+          descriptionWidth === 0
+            ? ''
+            : stringWidth(rawDescription) > descriptionWidth
+              ? truncateToWidth(rawDescription, descriptionWidth - 3) + '...'
+              : rawDescription;
+        // 名字比名字列还宽时（长 spec、长 bundle 名）差值为 0，描述会贴着名字
+        // 渲染成 `…ple.gitInstall from a git URL`——至少留一格分隔；超出的这一格
+        // 由行尾的 truncate 裁掉，行内容不会因此多出一行。
+        const padAfter = Math.max(1, nameWidth - stringWidth(command.name));
+        // 灰区整行一个 `subtle`，且刻意不做查询命中提亮（灰区不该看起来像
+        // 「可用」）。选中行仍走下方通用样式，保证光标始终可见。
+        if (isHeld && !isSelected) {
+          return (
+            <Text key={command.name} color="subtle" wrap="truncate">
+              {`  ${command.name}${' '.repeat(padAfter)}${tagText}${description}`}
+            </Text>
+          );
+        }
+        const parts = isHeld ? null : splitQueryMatch(command.name, queryToken);
+        return (
+          <Text key={command.name} wrap="truncate">
+            {' '}
+            {isSelected ? (
+              <Text
+                color="suggestion"
+                bold
+              >{`${POINTER} ${command.name}${' '.repeat(padAfter)}`}</Text>
+            ) : parts ? (
+              // 嵌套 Text 会继承父级 dim（本 fork 的 dimColor 是颜色替换，
+              // dim={false} 盖不掉），故高亮段必须与 dim 段平铺为兄弟。
+              <>
+                <Text dimColor>{`  ${parts.before}`}</Text>
+                <Text>{parts.match}</Text>
+                <Text dimColor>{`${parts.after}${' '.repeat(padAfter)}`}</Text>
+              </>
+            ) : (
+              <Text dimColor>{`  ${command.name}${' '.repeat(padAfter)}`}</Text>
+            )}
+            {tagText ? <Text dimColor>{tagText}</Text> : null}
+            <Text color={isSelected ? 'suggestion' : undefined} dimColor={!isSelected}>
+              {description}
+            </Text>
+          </Text>
+        );
+      })}
+    />
+  );
+}

@@ -1,15 +1,17 @@
 // src/modules/im/attachments.test.ts
 // 附件暂存/限额/命名/prompt 清单测试。
 
-import { afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+import { afterEach, describe, expect, test } from 'bun:test';
+
 import type { Logger } from '../../core/types';
 import {
-  MAX_ATTACHMENTS,
   buildPromptWithAttachments,
   formatBytes,
+  MAX_ATTACHMENTS,
   safeFileName,
   stageAttachments,
 } from './attachments';
@@ -82,8 +84,16 @@ describe('stageAttachments', () => {
 
   test('超过数量上限的文件被跳过，不中断整条消息', async () => {
     const dir = tempDir();
-    const many = Array.from({ length: MAX_ATTACHMENTS + 2 }, (_, index) => media(`x${index}`, `f${index}.txt`));
-    const result = await stageAttachments(dir, 'bot1', many, new AbortController().signal, logger());
+    const many = Array.from({ length: MAX_ATTACHMENTS + 2 }, (_, index) =>
+      media(`x${index}`, `f${index}.txt`),
+    );
+    const result = await stageAttachments(
+      dir,
+      'bot1',
+      many,
+      new AbortController().signal,
+      logger(),
+    );
     expect(result.staged.length).toBe(MAX_ATTACHMENTS);
     expect(result.skipped.length).toBe(2);
     expect(result.skipped[0]?.reason).toContain('附件');
@@ -98,7 +108,13 @@ describe('stageAttachments', () => {
         throw new Error('network down');
       },
     };
-    const result = await stageAttachments(dir, 'bot1', [broken], new AbortController().signal, logger());
+    const result = await stageAttachments(
+      dir,
+      'bot1',
+      [broken],
+      new AbortController().signal,
+      logger(),
+    );
     expect(result.staged.length).toBe(0);
     expect(result.skipped[0]?.reason).toContain('network down');
   });
@@ -107,8 +123,19 @@ describe('stageAttachments', () => {
 describe('prompt 与格式', () => {
   test('有文本 + 附件清单', async () => {
     const dir = tempDir();
-    const result = await stageAttachments(dir, 'bot1', [media('x', 'a.txt')], new AbortController().signal, logger());
-    const prompt = buildPromptWithAttachments('帮我看看', result.staged, result.skipped, 'qq-official');
+    const result = await stageAttachments(
+      dir,
+      'bot1',
+      [media('x', 'a.txt')],
+      new AbortController().signal,
+      logger(),
+    );
+    const prompt = buildPromptWithAttachments(
+      '帮我看看',
+      result.staged,
+      result.skipped,
+      'qq-official',
+    );
     expect(prompt).toContain('帮我看看');
     expect(prompt).toContain('[IM 附件 · qq-official]');
     expect(prompt).toContain(result.staged[0]!.path);
@@ -116,7 +143,13 @@ describe('prompt 与格式', () => {
 
   test('纯附件时给出处理提示', async () => {
     const dir = tempDir();
-    const result = await stageAttachments(dir, 'bot1', [media('x', 'a.txt')], new AbortController().signal, logger());
+    const result = await stageAttachments(
+      dir,
+      'bot1',
+      [media('x', 'a.txt')],
+      new AbortController().signal,
+      logger(),
+    );
     const prompt = buildPromptWithAttachments('', result.staged, result.skipped, 'wechat-ilink');
     expect(prompt).toContain('请查看并处理下面的附件');
     expect(prompt).toContain(result.staged[0]!.path);

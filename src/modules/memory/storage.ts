@@ -5,11 +5,26 @@
 // 写盘节流的 touch（召回时更新访问计数，异步合并写）。
 
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { basename, join } from 'node:path';
+
 import type { Environment } from '../../core/types';
+import type {
+  MemoryHall,
+  MemoryRecord,
+  MemoryScope,
+  MemoryUpsertInput,
+  ScopedMemoryRecord,
+} from './types';
 import { MEMORY_HALLS } from './types';
-import type { MemoryHall, MemoryRecord, MemoryScope, MemoryUpsertInput, ScopedMemoryRecord } from './types';
 
 /** 计算记忆内容哈希（sha256 前 16 位 hex） */
 export function computeMemoryId(input: {
@@ -38,7 +53,7 @@ export function projectMemoryRoot(cwd: string): string {
 }
 
 /** 系统作用域标记（本机全盘模式；无单一项目根） */
-export const SYSTEM_SCOPE = '__system__';
+const SYSTEM_SCOPE = '__system__';
 
 /** 是否为系统作用域（无单一项目根：记忆入全局、不建项目根，避免相对路径写入进程目录） */
 export function isSystemScope(cwd: string): boolean {
@@ -50,7 +65,10 @@ export function isSystemScope(cwd: string): boolean {
  * - global 恒为全局宫殿；
  * - project 仅非系统作用域存在（系统作用域无项目根，项目翼记忆归档到全局）。
  */
-export function memoryRoots(env: Environment, cwd: string): { global: string; project: string | null } {
+export function memoryRoots(
+  env: Environment,
+  cwd: string,
+): { global: string; project: string | null } {
   return {
     global: globalMemoryRoot(env),
     project: isSystemScope(cwd) ? null : projectMemoryRoot(cwd),
@@ -64,7 +82,7 @@ export function projectWing(cwd: string): string {
 }
 
 /** 目录名安全化（wing/room 作为目录名：去非法字符） */
-export function safeDirName(name: string): string {
+function safeDirName(name: string): string {
   const cleaned = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim();
   return cleaned === '' || cleaned === '.' || cleaned === '..' ? '_' : cleaned;
 }
@@ -101,8 +119,11 @@ export function readMemoryFile(file: string, scope: MemoryScope): ScopedMemoryRe
         rec.origin === 'manual' || rec.origin === 'active' || rec.origin === 'auto'
           ? rec.origin
           : 'auto',
-      tags: Array.isArray(rec.tags) ? rec.tags.filter((x): x is string => typeof x === 'string') : [],
-      importance: typeof rec.importance === 'number' ? Math.min(1, Math.max(0, rec.importance)) : 0.5,
+      tags: Array.isArray(rec.tags)
+        ? rec.tags.filter((x): x is string => typeof x === 'string')
+        : [],
+      importance:
+        typeof rec.importance === 'number' ? Math.min(1, Math.max(0, rec.importance)) : 0.5,
       pinned: rec.pinned === true,
       accessCount: typeof rec.accessCount === 'number' ? rec.accessCount : 0,
       ...(rec.lastAccessedAt ? { lastAccessedAt: rec.lastAccessedAt } : {}),
@@ -136,7 +157,7 @@ export function listAllMemories(root: string, scope: MemoryScope): ScopedMemoryR
 }
 
 /** 记忆文件元信息（增量索引用：只 stat 不读内容） */
-export interface MemoryFileInfo {
+interface MemoryFileInfo {
   file: string;
   scope: MemoryScope;
   mtimeMs: number;
@@ -180,20 +201,25 @@ function toDiskRecord(record: MemoryRecord | ScopedMemoryRecord): MemoryRecord {
 }
 
 /** 写入记忆（wing/room 目录自动创建；内容寻址去重） */
-export function writeMemory(
-  root: string,
-  record: MemoryRecord,
-): MemoryRecord {
+export function writeMemory(root: string, record: MemoryRecord): MemoryRecord {
   const wingDir = join(root, safeDirName(record.wing));
   const roomDir = join(wingDir, safeDirName(record.room));
   ensureDir(roomDir);
-  writeFileSync(join(roomDir, `${record.id}.json`), JSON.stringify(toDiskRecord(record), null, 2), 'utf8');
+  writeFileSync(
+    join(roomDir, `${record.id}.json`),
+    JSON.stringify(toDiskRecord(record), null, 2),
+    'utf8',
+  );
   return record;
 }
 
 /** 构造新记忆记录（id 推导 + 时间戳填充） */
-export function buildMemoryRecord(input: MemoryUpsertInput, at = new Date().toISOString()): MemoryRecord {
-  const importance = typeof input.importance === 'number' ? Math.min(1, Math.max(0, input.importance)) : 0.5;
+export function buildMemoryRecord(
+  input: MemoryUpsertInput,
+  at = new Date().toISOString(),
+): MemoryRecord {
+  const importance =
+    typeof input.importance === 'number' ? Math.min(1, Math.max(0, input.importance)) : 0.5;
   return {
     id: computeMemoryId({
       wing: input.wing,
@@ -247,7 +273,11 @@ export function findMemoryAnywhere(
 }
 
 /** 更新记忆（原地重写；保留 id 与 createdAt） */
-export function rewriteMemory(file: string, record: MemoryRecord, scope: MemoryScope): ScopedMemoryRecord {
+export function rewriteMemory(
+  file: string,
+  record: MemoryRecord,
+  scope: MemoryScope,
+): ScopedMemoryRecord {
   writeFileSync(file, JSON.stringify(toDiskRecord(record), null, 2), 'utf8');
   return { ...record, scope };
 }
@@ -312,7 +342,11 @@ export function buildPalaceTree(
   wings: Array<{
     wing: string;
     scope: MemoryScope;
-    rooms: Array<{ room: string; count: number; halls: Array<{ hall: MemoryHall; count: number }> }>;
+    rooms: Array<{
+      room: string;
+      count: number;
+      halls: Array<{ hall: MemoryHall; count: number }>;
+    }>;
     total: number;
   }>;
 } {
@@ -321,7 +355,10 @@ export function buildPalaceTree(
     ...listAllMemories(globalRoot, 'global'),
     ...(project ? listAllMemories(project, 'project') : []),
   ];
-  const wingMap = new Map<string, { wing: string; scope: MemoryScope; rooms: Map<string, Map<MemoryHall, number>>; total: number }>();
+  const wingMap = new Map<
+    string,
+    { wing: string; scope: MemoryScope; rooms: Map<string, Map<MemoryHall, number>>; total: number }
+  >();
   for (const m of all) {
     let w = wingMap.get(m.wing);
     if (!w || (w.scope === 'global' && m.scope === 'project')) {
@@ -339,7 +376,7 @@ export function buildPalaceTree(
   }
   return {
     wings: [...wingMap.values()]
-      .map(w => ({
+      .map((w) => ({
         wing: w.wing,
         scope: w.scope,
         rooms: [...w.rooms.entries()]

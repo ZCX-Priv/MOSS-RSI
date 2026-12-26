@@ -23,7 +23,7 @@ export interface WaitTimeInput {
   until?: string;
 }
 
-export type WindowKind = 'duration' | 'until' | 'default';
+type WindowKind = 'duration' | 'until' | 'default';
 
 export interface ResolvedWindow {
   kind: WindowKind;
@@ -31,7 +31,7 @@ export interface ResolvedWindow {
   endAt: number;
 }
 
-export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
+type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 
 function fail(error: string): { ok: false; error: string } {
   return { ok: false, error };
@@ -77,7 +77,8 @@ export function parseUntil(text: string, nowMs: number): Result<number> {
   }
 
   const ts = Date.parse(raw);
-  if (!Number.isFinite(ts)) return fail(`无法解析时间「${text}」：请用 ISO 8601 或 HH:mm / HH:mm:ss`);
+  if (!Number.isFinite(ts))
+    return fail(`无法解析时间「${text}」：请用 ISO 8601 或 HH:mm / HH:mm:ss`);
   return { ok: true, value: ts };
 }
 
@@ -133,7 +134,8 @@ export function normalizeConditions(
   if (raw === undefined || raw === null) return { ok: true, value: [] };
   if (!Array.isArray(raw)) return fail('conditions 必须是数组');
   if (raw.length === 0) return { ok: true, value: [] };
-  if (raw.length > defaults.maxConditions) return fail(`conditions 最多 ${defaults.maxConditions} 个`);
+  if (raw.length > defaults.maxConditions)
+    return fail(`conditions 最多 ${defaults.maxConditions} 个`);
 
   const out: NormalizedCondition[] = [];
   for (let i = 0; i < raw.length; i++) {
@@ -153,7 +155,9 @@ export function normalizeConditions(
 
     if (kind === 'terminal') {
       const sessionId =
-        typeof c.sessionId === 'string' && c.sessionId.trim() ? c.sessionId.trim() : defaults.sessionId;
+        typeof c.sessionId === 'string' && c.sessionId.trim()
+          ? c.sessionId.trim()
+          : defaults.sessionId;
       const terminalId =
         typeof c.terminalId === 'string' && c.terminalId.trim() ? c.terminalId.trim() : undefined;
       out.push({ kind: 'terminal', sessionId, ...(terminalId ? { terminalId } : {}) });
@@ -164,19 +168,26 @@ export function normalizeConditions(
       const toolCallId = typeof c.toolCallId === 'string' ? c.toolCallId.trim() : '';
       if (!toolCallId) return fail(`conditions[${i}]（tool）缺少 toolCallId`);
       const sessionId =
-        typeof c.sessionId === 'string' && c.sessionId.trim() ? c.sessionId.trim() : defaults.sessionId;
+        typeof c.sessionId === 'string' && c.sessionId.trim()
+          ? c.sessionId.trim()
+          : defaults.sessionId;
       out.push({ kind: 'tool', sessionId, toolCallId });
       continue;
     }
 
     if (kind === 'agent') {
-      const agentId = typeof c.agentId === 'string' && c.agentId.trim() ? c.agentId.trim() : undefined;
+      const agentId =
+        typeof c.agentId === 'string' && c.agentId.trim() ? c.agentId.trim() : undefined;
       const sessionId =
         typeof c.sessionId === 'string' && c.sessionId.trim() ? c.sessionId.trim() : undefined;
       if (!agentId && !sessionId) {
         return fail(`conditions[${i}]（agent）需要 agentId（如 a1）或 sessionId 至少一项`);
       }
-      out.push({ kind: 'agent', ...(agentId ? { agentId } : {}), ...(sessionId ? { sessionId } : {}) });
+      out.push({
+        kind: 'agent',
+        ...(agentId ? { agentId } : {}),
+        ...(sessionId ? { sessionId } : {}),
+      });
       continue;
     }
 

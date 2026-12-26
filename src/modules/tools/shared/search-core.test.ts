@@ -2,18 +2,20 @@
 // search-core 单元测试：TYPE_MAP / GitignoreMatcher / walkFiles / 二进制检测 / 显示路径。
 // 运行：bun test src/modules/tools/shared
 
-import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+
 import {
-  typeToGlobs,
-  SUPPORTED_TYPES,
   GitignoreMatcher,
-  walkFiles,
-  readFileHead,
   isBinaryBufferHead,
+  readFileHead,
+  SUPPORTED_TYPES,
   toDisplayPath,
+  typeToGlobs,
+  walkFiles,
 } from './search-core';
 
 let tmpRoot: string;
@@ -159,7 +161,7 @@ describe('walkFiles', () => {
     expect(got).toContain('node_modules/pkg/index.js');
     expect(got).toContain('other/dist/keep.txt');
     expect(got).not.toContain('.hidden/secret.ts'); // 隐藏文件仍受 dot 控制
-    expect(got.filter(p => p.startsWith('.git/'))).toEqual([]); // .git 永远跳过
+    expect(got.filter((p) => p.startsWith('.git/'))).toEqual([]); // .git 永远跳过
   });
 
   test('dot：包含隐藏文件', async () => {

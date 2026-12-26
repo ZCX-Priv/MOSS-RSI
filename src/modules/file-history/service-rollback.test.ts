@@ -3,13 +3,15 @@
 // 撤回→恢复→再撤回无限循环、条目永不物理删除、undo 失败保留可重试、
 // 已回滚条目跳过/拒绝、嵌套区间不重复回滚。
 
-import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Logger, Environment } from '../../core/types';
+
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+
+import type { Environment, Logger } from '../../core/types';
 import { FileHistoryServiceImpl } from './service';
-import { readEntries, appendEntry } from './transcript';
+import { appendEntry, type readEntries } from './transcript';
 import { DEFAULT_FILE_HISTORY_CONFIG } from './types';
 
 const logger: Logger = {
@@ -93,13 +95,13 @@ describe('rollbackRange / redoRollback 标记制', () => {
     expect(rb.rollbackIds).toHaveLength(2);
     expect(existsSync(file)).toBe(false); // 文件回到不存在
     // 条目仍在（标记制），且带 rolledBackAt
-    const marked = svc.listHistory(SESSION).filter(e => e.toolName !== 'rollback');
+    const marked = svc.listHistory(SESSION).filter((e) => e.toolName !== 'rollback');
     expect(marked).toHaveLength(2);
-    expect(marked.every(e => e.rolledBackAt)).toBe(true);
+    expect(marked.every((e) => e.rolledBackAt)).toBe(true);
     // R 条目带 rollbackOf 反向引用
-    const rEntries = svc.listHistory(SESSION).filter(e => e.toolName === 'rollback');
+    const rEntries = svc.listHistory(SESSION).filter((e) => e.toolName === 'rollback');
     expect(rEntries).toHaveLength(2);
-    expect(rEntries.every(r => r.rollbackOf)).toBe(true);
+    expect(rEntries.every((r) => r.rollbackOf)).toBe(true);
 
     // —— 循环 1：恢复（redo，文件回到 v2）——
     let rr = await svc.redoRollback(SESSION, rb.rollbackIds);
@@ -108,7 +110,7 @@ describe('rollbackRange / redoRollback 标记制', () => {
     expect(readFileSync(file, 'utf8')).toBe('v2');
     // 原始条目标记清除 + R 条目移除（transcript 复活，支持再次撤回）
     expect(svc.listHistory(SESSION)).toHaveLength(2);
-    expect(svc.listHistory(SESSION).every(e => !e.rolledBackAt)).toBe(true);
+    expect(svc.listHistory(SESSION).every((e) => !e.rolledBackAt)).toBe(true);
 
     // —— 循环 2：再撤回（旧版在此失灵：条目已被物理删除，rollbackRange 空转）——
     [from, to] = wideRange();
@@ -166,7 +168,12 @@ describe('rollbackRange / redoRollback 标记制', () => {
     // 手工注入一条 backupPath 指向不存在文件的 overwrite 条目（模拟备份被清理）
     appendEntry(
       join(dataDir, 'file-history', 'transcripts', `${SESSION}.jsonl`),
-      makeEntry({ id: 'e-bad', absPath: file, operation: 'overwrite', backupPath: join(dataDir, 'nope.bak') }),
+      makeEntry({
+        id: 'e-bad',
+        absPath: file,
+        operation: 'overwrite',
+        backupPath: join(dataDir, 'nope.bak'),
+      }),
     );
 
     const undo = await svc.undo(SESSION, 1);
@@ -174,7 +181,7 @@ describe('rollbackRange / redoRollback 标记制', () => {
     expect(undo.failed).toHaveLength(1);
     expect(undo.failed[0].entryId).toBe('e-bad');
     // 关键断言：失败条目保留在 transcript（旧版 removeLastNEntries 先删后恢复 → 永久丢失）
-    expect(svc.listHistory(SESSION).some(e => e.id === 'e-bad')).toBe(true);
+    expect(svc.listHistory(SESSION).some((e) => e.id === 'e-bad')).toBe(true);
   });
 
   it('restore 单条：拒绝已回滚条目与 R 条目（防状态错乱）', async () => {
@@ -188,7 +195,7 @@ describe('rollbackRange / redoRollback 标记制', () => {
     const rb = await svc.rollbackRange(SESSION, from, to);
 
     // 已回滚条目：拒绝
-    const originalId = svc.listHistory(SESSION).find(e => e.toolName !== 'rollback')!.id;
+    const originalId = svc.listHistory(SESSION).find((e) => e.toolName !== 'rollback')!.id;
     const r1 = await svc.restore(SESSION, originalId);
     expect(r1.restored).toHaveLength(0);
     expect(r1.failed[0].error).toContain('already rolled back');
@@ -211,16 +218,23 @@ describe('rollbackRange / redoRollback 标记制', () => {
     // 这里直接构造 restore 阶段失败：backupPath 指向不存在文件
     appendEntry(
       join(dataDir, 'file-history', 'transcripts', `${SESSION}.jsonl`),
-      makeEntry({ id: 'e-x', absPath: join(dataDir, 'ghost.txt'), operation: 'overwrite', backupPath: join(dataDir, 'ghost.bak') }),
+      makeEntry({
+        id: 'e-x',
+        absPath: join(dataDir, 'ghost.txt'),
+        operation: 'overwrite',
+        backupPath: join(dataDir, 'ghost.bak'),
+      }),
     );
 
     const [from, to] = wideRange();
     const rb = await svc.rollbackRange(SESSION, from, to);
     // e-x 恢复失败上报；正常条目成功
-    expect(rb.failed.some(f => f.error.includes('ghost') || f.error.includes('backup'))).toBe(true);
+    expect(rb.failed.some((f) => f.error.includes('ghost') || f.error.includes('backup'))).toBe(
+      true,
+    );
     expect(rb.rollbackIds).toHaveLength(1);
     // 失败条目不打标记（保留可重试）
-    const ghost = svc.listHistory(SESSION).find(e => e.id === 'e-x');
+    const ghost = svc.listHistory(SESSION).find((e) => e.id === 'e-x');
     expect(ghost?.rolledBackAt).toBeUndefined();
   });
 });

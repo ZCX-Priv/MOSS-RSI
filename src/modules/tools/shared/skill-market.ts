@@ -8,6 +8,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+
 import type { ConfigService, Environment } from '../../../core/types';
 import type { SkillRegistry } from './skill-registry';
 
@@ -22,12 +23,8 @@ const PAGE_SIZE_MAX = 50;
 /** SkillHub canonicalName（@owner/slug）合法字符 */
 export const CANONICAL_NAME_RE = /^@[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 
-export type SkillMarketErrorCode =
-  | 'INVALID_NAME'
-  | 'DOWNLOAD_FAILED'
-  | 'ZIP_TOO_LARGE'
-  | 'FILES_REQUIRED'
-  | 'IO_ERROR';
+type SkillMarketErrorCode =
+  'INVALID_NAME' | 'DOWNLOAD_FAILED' | 'ZIP_TOO_LARGE' | 'FILES_REQUIRED' | 'IO_ERROR';
 
 /** 市场操作错误：调用方按 code 映射为 HTTP 状态或工具错误文案 */
 export class SkillMarketError extends Error {
@@ -79,8 +76,7 @@ function normalizeSkillHomepage(rawHomepage: string, canonicalName: string): str
   if (parsed.hostname !== 'api.skillhub.cn') return homepage;
   // 优先 canonicalName（@owner/slug）；缺失时用 URL 路径兜底
   const publicPath =
-    canonicalName.replace(/^@/, '').trim() ||
-    parsed.pathname.replace(/^\/+|\/+$/g, '');
+    canonicalName.replace(/^@/, '').trim() || parsed.pathname.replace(/^\/+|\/+$/g, '');
   return publicPath === '' ? homepage : `https://www.skillhub.cn/skills/${publicPath}`;
 }
 
@@ -110,7 +106,7 @@ interface SkillHubSkill {
 }
 
 /** 市场技能（前端列表 / set 工具共用形状） */
-export interface MarketSkill {
+interface MarketSkill {
   name: string;
   slug: string;
   canonicalName: string;
@@ -157,7 +153,7 @@ function toMarketSkill(s: SkillHubSkill): MarketSkill {
   };
 }
 
-export interface MarketQueryParams {
+interface MarketQueryParams {
   page?: number;
   pageSize?: number;
   keyword?: string;
@@ -180,7 +176,9 @@ export async function queryMarketSkills(
   );
   const keyword = typeof params.keyword === 'string' ? params.keyword.trim() : '';
   const category = typeof params.category === 'string' ? params.category.trim() : '';
-  const exclude = (params.exclude ?? []).filter((v): v is string => typeof v === 'string').slice(0, 500);
+  const exclude = (params.exclude ?? [])
+    .filter((v): v is string => typeof v === 'string')
+    .slice(0, 500);
 
   const search = new URLSearchParams({
     page: String(page),
@@ -224,12 +222,12 @@ export async function queryMarketSkills(
  *   GET /api/v1/skills/{slug}/file?path=xxx  → 单文件原文（纯文本）
  * ========================================================================== */
 
-export interface MarketSkillFileEntry {
+interface MarketSkillFileEntry {
   path: string;
   size: number;
 }
 
-export interface MarketSkillContent {
+interface MarketSkillContent {
   canonicalName: string;
   slug: string;
   name: string;
@@ -253,10 +251,7 @@ interface MarketSkillDetailPayload {
     summary_zh?: unknown;
     stats?: { downloads?: unknown; stars?: unknown; installs?: unknown; versions?: unknown };
   };
-  securityReports?: Record<
-    string,
-    { status?: unknown; statusText?: unknown; reportUrl?: unknown }
-  >;
+  securityReports?: Record<string, { status?: unknown; statusText?: unknown; reportUrl?: unknown }>;
 }
 
 interface MarketSkillFilesPayload {
@@ -296,9 +291,7 @@ async function fetchTextOrNull(url: string): Promise<string | null> {
  * 拉取市场技能内容（简介 / 文件 / SKILL.md 预览）。
  * 单个上游失败按空值降级；三项全部失败才抛 DOWNLOAD_FAILED。
  */
-export async function fetchMarketSkillContent(
-  canonicalName: string,
-): Promise<MarketSkillContent> {
+export async function fetchMarketSkillContent(canonicalName: string): Promise<MarketSkillContent> {
   const name = canonicalName.trim();
   if (!CANONICAL_NAME_RE.test(name)) {
     throw new SkillMarketError('INVALID_NAME', 'canonicalName must match @owner/slug');
@@ -414,7 +407,7 @@ function isSafeRelPath(rel: string): boolean {
   return !segs.some((s) => s === '__MACOSX' || s === '.DS_Store');
 }
 
-export interface InstallMarketSkillOptions {
+interface InstallMarketSkillOptions {
   canonicalName: string;
   /** 市场图标（写入 .market.json，管理面板优先展示） */
   iconUrl?: string;
@@ -438,7 +431,9 @@ export async function installMarketSkill(
 
   const { env, registry, config } = opts;
   const iconUrl =
-    typeof opts.iconUrl === 'string' && /^https?:\/\//i.test(opts.iconUrl) && opts.iconUrl.length <= 2048
+    typeof opts.iconUrl === 'string' &&
+    /^https?:\/\//i.test(opts.iconUrl) &&
+    opts.iconUrl.length <= 2048
       ? opts.iconUrl
       : undefined;
   const slug = canonicalName.slice(canonicalName.indexOf('/') + 1);
@@ -492,10 +487,7 @@ export async function installMarketSkill(
   for (const p of entries) {
     const rel = p.slice(prefix.length);
     if (!isSafeRelPath(rel)) continue;
-    const data =
-      rel === 'SKILL.md'
-        ? null
-        : await zip.files[p].async('nodebuffer');
+    const data = rel === 'SKILL.md' ? null : await zip.files[p].async('nodebuffer');
     if (data) files.push({ rel, data });
   }
   const skillMd = rewriteSkillName(await zip.files[`${prefix}SKILL.md`].async('text'), name);
@@ -530,10 +522,7 @@ export async function installMarketSkill(
     }
   } catch (err) {
     rmSync(skillDir, { recursive: true, force: true });
-    throw new SkillMarketError(
-      'IO_ERROR',
-      err instanceof Error ? err.message : String(err),
-    );
+    throw new SkillMarketError('IO_ERROR', err instanceof Error ? err.message : String(err));
   }
 
   // 显式重扫：接口返回时技能已注册，不依赖 fs.watch 的 300ms 防抖

@@ -1,9 +1,10 @@
 // src/modules/context/compressor/watermark.test.ts
 // 物理折叠后的记忆蒸馏水位重算：确保 slice(watermark) 不会跳过新消息或恒为空。
 
-import { describe, test, expect } from 'bun:test';
-import { rebaseDistillWatermark } from './watermark';
+import { describe, expect, test } from 'bun:test';
+
 import type { ContextMessage } from '../types';
+import { rebaseDistillWatermark } from './watermark';
 
 function msg(content: string): ContextMessage {
   return { role: 'user', content };

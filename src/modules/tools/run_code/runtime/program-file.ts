@@ -7,13 +7,13 @@
 //   - 临时目录放在 {cwd}/.cache/moss-ptc（.cache 已被文件监控忽略）；
 //   - 每次运行独立目录，运行结束由 host 清理；启动后清理过期残留。
 
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { randomUUID } from 'node:crypto';
 
-export interface ProgramFile {
+interface ProgramFile {
   /** 本次运行独占的临时目录 */
   dir: string;
   /** 生成的 program.ts 绝对路径 */
@@ -22,7 +22,7 @@ export interface ProgramFile {
   lineOffset: number;
 }
 
-export interface SplitImportsResult {
+interface SplitImportsResult {
   /** 程序开头（注释/空行/import）原样文本 */
   head: string;
   /** 去掉开头 import 后的程序主体 */
@@ -187,11 +187,13 @@ export function rewriteRelativeImports(head: string, cwd: string): string {
   return head
     .replace(
       /(\bfrom\s*)(['"])([^'"]+)\2/g,
-      (_match, prefix: string, quote: string, spec: string) => `${prefix}${quote}${rewrite(spec)}${quote}`,
+      (_match, prefix: string, quote: string, spec: string) =>
+        `${prefix}${quote}${rewrite(spec)}${quote}`,
     )
     .replace(
       /(\bimport\s*)(['"])([^'"]+)\2/g,
-      (_match, prefix: string, quote: string, spec: string) => `${prefix}${quote}${rewrite(spec)}${quote}`,
+      (_match, prefix: string, quote: string, spec: string) =>
+        `${prefix}${quote}${rewrite(spec)}${quote}`,
     );
 }
 

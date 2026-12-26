@@ -1,7 +1,8 @@
 // src/utils/port-guard.test.ts
 // 端口占用解析回归：netstat 输出、CIM JSON 形状、僵尸 PID 判定。
 
-import { describe, test, expect } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
+
 import { parseNetstatListeningPid, parseProcessInfoJson } from './port-guard';
 
 const NETSTAT = [

@@ -6,17 +6,17 @@
 // 聚合为单个动态 chunk 后，启动期只需一次文件打开与一次模块图求值。
 
 import type { Module } from '../core/types';
-import remote from './remote';
-import computer from './computer';
+import automation from './automation';
 import browser from './browser';
+import computer from './computer';
+import daemon from './daemon';
+import fileHistory from './file-history';
+import im from './im';
+import migration from './migration';
+import remote from './remote';
+import subagent from './subagent';
 import update from './update';
 import voice from './voice';
-import subagent from './subagent';
-import im from './im';
-import fileHistory from './file-history';
-import daemon from './daemon';
-import automation from './automation';
-import migration from './migration';
 
 export type DeferredModuleName =
   | 'remote'

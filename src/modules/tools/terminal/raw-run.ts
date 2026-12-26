@@ -8,7 +8,7 @@
 import { resolveInterpreter } from '../../terminal/interpreter';
 import type { InterpreterKind } from '../../terminal/types';
 
-export interface RawRunOptions {
+interface RawRunOptions {
   command: string;
   /** 绝对路径工作目录 */
   cwd: string;
@@ -20,7 +20,7 @@ export interface RawRunOptions {
   maxCaptureBytes?: number;
 }
 
-export interface RawRunResult {
+interface RawRunResult {
   stdout: string;
   stderr: string;
   exitCode: number | null;
@@ -111,10 +111,13 @@ export async function runCommandRaw(opts: RawRunOptions): Promise<RawRunResult> 
     killTree(proc, isWindows);
   };
 
-  let timer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
-    timedOut = true;
-    stop();
-  }, Math.max(1_000, opts.timeoutMs));
+  let timer: ReturnType<typeof setTimeout> | null = setTimeout(
+    () => {
+      timedOut = true;
+      stop();
+    },
+    Math.max(1_000, opts.timeoutMs),
+  );
 
   const onAbort = (): void => {
     aborted = true;
@@ -129,7 +132,10 @@ export async function runCommandRaw(opts: RawRunOptions): Promise<RawRunResult> 
     }
   }
 
-  const readStream = async (stream: ReadableStream<Uint8Array>, isStderr: boolean): Promise<void> => {
+  const readStream = async (
+    stream: ReadableStream<Uint8Array>,
+    isStderr: boolean,
+  ): Promise<void> => {
     const reader = stream.getReader();
     const decoder = new TextDecoder('utf-8', { fatal: false });
     try {

@@ -8,11 +8,11 @@
 //   POST   /api/hooks/:id/test        测试触发（body: { cwd, sampleInput }）
 //   GET    /api/hooks/history         执行历史（最新在前）
 
-import type { HttpRequest, HttpResponse, RouteHandler } from '../../server/types';
 import { ServiceNames } from '../../../core/types';
+import type { HttpRequest, HttpResponse, RouteHandler } from '../../server/types';
 import type { HooksEngineServiceImpl } from '../service';
-import { HOOK_EVENTS } from '../types';
 import type { HookEvent, HookScope } from '../types';
+import { HOOK_EVENTS } from '../types';
 
 type ServicesLike = { tryResolve: <T>(name: string) => T | null };
 
@@ -64,14 +64,17 @@ export function createCreateHookHandler(services: ServicesLike): RouteHandler {
       return { status: 400, body: { error: 'name required' } };
     }
     const event = parseEvent(body.event);
-    if (!event) return { status: 400, body: { error: `event must be one of ${HOOK_EVENTS.join(', ')}` } };
+    if (!event)
+      return { status: 400, body: { error: `event must be one of ${HOOK_EVENTS.join(', ')}` } };
     const type = body.type === 'module' ? 'module' : 'terminal';
     try {
       const cwd = cwdFromQuery(req);
       const record = engine.upsert(cwd, parseScope(body.scope), {
         name: body.name.trim(),
         event,
-        ...(typeof body.matcher === 'string' ? { matcher: body.matcher || null } : { matcher: null }),
+        ...(typeof body.matcher === 'string'
+          ? { matcher: body.matcher || null }
+          : { matcher: null }),
         type,
         ...(typeof body.command === 'string' ? { command: body.command } : {}),
         ...(typeof body.modulePath === 'string' ? { modulePath: body.modulePath } : {}),
@@ -117,14 +120,27 @@ export function createUpdateHookHandler(services: ServicesLike): RouteHandler {
         cwd,
         parseScope(body.scope ?? existing.scope),
         {
-          name: typeof body.name === 'string' && body.name.trim() !== '' ? body.name.trim() : existing.name,
+          name:
+            typeof body.name === 'string' && body.name.trim() !== ''
+              ? body.name.trim()
+              : existing.name,
           event,
-          ...(typeof body.matcher === 'string' ? { matcher: body.matcher || null } : { matcher: existing.matcher }),
+          ...(typeof body.matcher === 'string'
+            ? { matcher: body.matcher || null }
+            : { matcher: existing.matcher }),
           type,
-          ...(typeof body.command === 'string' ? { command: body.command } : { command: existing.command }),
-          ...(typeof body.modulePath === 'string' ? { modulePath: body.modulePath } : { modulePath: existing.modulePath }),
-          ...(typeof body.timeout === 'number' ? { timeout: body.timeout } : { timeout: existing.timeout }),
-          ...(typeof body.enabled === 'boolean' ? { enabled: body.enabled } : { enabled: existing.enabled }),
+          ...(typeof body.command === 'string'
+            ? { command: body.command }
+            : { command: existing.command }),
+          ...(typeof body.modulePath === 'string'
+            ? { modulePath: body.modulePath }
+            : { modulePath: existing.modulePath }),
+          ...(typeof body.timeout === 'number'
+            ? { timeout: body.timeout }
+            : { timeout: existing.timeout }),
+          ...(typeof body.enabled === 'boolean'
+            ? { enabled: body.enabled }
+            : { enabled: existing.enabled }),
         },
         id,
       );

@@ -2,6 +2,8 @@
 // 微内核类型契约：所有内核服务的接口定义。
 // 内核只定义契约，不包含业务逻辑。
 
+import type { UiKind } from './ui-environment';
+
 // ============================================================================
 // 日志服务
 // ============================================================================
@@ -182,12 +184,12 @@ export interface ServiceRegistry {
 // type-only import：编译时擦除，无运行时循环依赖
 // 工具配置是动态键（内置 19 个 + 自定义），启动路径不做 zod 推导，这里用宽松映射，
 // 具体字段约束由 src/core/config-schema.ts 在写入/变更时校验。
-export type ToolsConfig = Record<string, Record<string, unknown>>;
+type ToolsConfig = Record<string, Record<string, unknown>>;
+import type { ContextEngineConfig } from '../modules/context/types';
 import type { FileHistoryConfig } from '../modules/file-history/types';
 import type { FilesysConfig } from '../modules/filesys/types';
-import type { SafetyConfig } from '../modules/safety/types';
-import type { ContextEngineConfig } from '../modules/context/types';
 import type { RemoteConfig } from '../modules/remote/types';
+import type { SafetyConfig } from '../modules/safety/types';
 
 /** 应用配置（config.json）的结构 —— 由 config-service 中 Zod schema 严格校验 */
 export interface AppConfig {
@@ -200,6 +202,10 @@ export interface AppConfig {
   };
   daemon: {
     enabled: boolean;
+  };
+  /** 多形态 UI 配置：用户在设置中选定并持久化的默认启动 UI。 */
+  ui?: {
+    default?: UiKind;
   };
   /** 通用设置（UI「通用」页后端项：自动生成标题、思维链翻译等） */
   general?: {

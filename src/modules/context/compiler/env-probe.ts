@@ -10,19 +10,20 @@
 // 全部探测失败安全降级：解释器回退平台默认，工具链/编码为空——绝不阻塞主流程。
 
 import { execSync } from 'node:child_process';
+
 import type { Environment } from '../../../core/types';
 
 /** 终端解释器标识（terminal 工具 interpreter 之外还包括探测到的 git-bash / pwsh / zsh） */
-export type TerminalId = 'powershell' | 'pwsh' | 'cmd' | 'git-bash' | 'bash' | 'zsh' | 'sh';
+type TerminalId = 'powershell' | 'pwsh' | 'cmd' | 'git-bash' | 'bash' | 'zsh' | 'sh';
 
-export interface TerminalProbe {
+interface TerminalProbe {
   /** 默认解释器（未显式指定时 terminal 工具使用的解释器） */
   readonly defaultId: TerminalId;
   /** 可用解释器列表（含默认；按优先级排序） */
   readonly available: ReadonlyArray<TerminalId>;
 }
 
-export interface EnvProbeResult {
+interface EnvProbeResult {
   readonly terminals: TerminalProbe;
   /** 开发工具链版本行（如 "node v22.11.0"；未探测到/未就绪为空数组） */
   readonly devTools: ReadonlyArray<string>;
@@ -79,7 +80,6 @@ function which(bin: string): string | null {
 
 function fileExists(p: string): boolean {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
     const fs = require('node:fs') as typeof import('node:fs');
     return fs.existsSync(p);
   } catch {
@@ -221,7 +221,7 @@ function probeEncoding(env: Environment): string {
 
 /** 单工具版本探测：spawn <bin> <arg>，取 stdout/stderr 首个含版本号的行（exit 0 才采信） */
 async function probeOneTool(bin: string, arg: string): Promise<string | null> {
-  return new Promise<string | null>(resolve => {
+  return new Promise<string | null>((resolve) => {
     let settled = false;
     const finish = (v: string | null): void => {
       if (settled) return;
@@ -230,7 +230,11 @@ async function probeOneTool(bin: string, arg: string): Promise<string | null> {
       resolve(v);
     };
     const timer = setTimeout(() => {
-      try { proc.kill(); } catch { /* 已退出 */ }
+      try {
+        proc.kill();
+      } catch {
+        /* 已退出 */
+      }
       finish(null);
     }, PROBE_TIMEOUT_MS);
     type ProbeProc = {
@@ -255,8 +259,12 @@ async function probeOneTool(bin: string, arg: string): Promise<string | null> {
     void (async () => {
       try {
         const [outBuf, errBuf] = await Promise.all([
-          proc.stdout ? new Response(proc.stdout).arrayBuffer() : Promise.resolve(new ArrayBuffer(0)),
-          proc.stderr ? new Response(proc.stderr).arrayBuffer() : Promise.resolve(new ArrayBuffer(0)),
+          proc.stdout
+            ? new Response(proc.stdout).arrayBuffer()
+            : Promise.resolve(new ArrayBuffer(0)),
+          proc.stderr
+            ? new Response(proc.stderr).arrayBuffer()
+            : Promise.resolve(new ArrayBuffer(0)),
         ]);
         const exitCode = await proc.exited;
         // exit 0 才采信：dotnet/python-stub 等失败时的提示行（"could not be loaded"）不得混入
@@ -268,10 +276,11 @@ async function probeOneTool(bin: string, arg: string): Promise<string | null> {
         const out = Buffer.from(outBuf).toString('utf8');
         const err = Buffer.from(errBuf).toString('utf8');
         // 首个含语义版本号的非空行（过滤 corepack 切换提示等无版本号的干扰行）
-        const versionLine = [out, err]
-          .flatMap(s => s.split('\n'))
-          .map(l => l.trim())
-          .find(l => l.length > 0 && l.length <= 120 && /\d+(\.\d+)+/.test(l)) ?? null;
+        const versionLine =
+          [out, err]
+            .flatMap((s) => s.split('\n'))
+            .map((l) => l.trim())
+            .find((l) => l.length > 0 && l.length <= 120 && /\d+(\.\d+)+/.test(l)) ?? null;
         finish(versionLine ? `${bin}: ${versionLine}` : null);
       } catch {
         finish(null);
@@ -282,9 +291,7 @@ async function probeOneTool(bin: string, arg: string): Promise<string | null> {
 
 /** 工具链探测（并行；结果按命令清单顺序，只保留探测到的；python/python3 等同族保留首个命中） */
 async function probeDevTools(): Promise<ReadonlyArray<string>> {
-  const results = await Promise.all(
-    DEV_TOOL_COMMANDS.map(([bin, arg]) => probeOneTool(bin, arg)),
-  );
+  const results = await Promise.all(DEV_TOOL_COMMANDS.map(([bin, arg]) => probeOneTool(bin, arg)));
   const lines: string[] = [];
   const seen = new Set<string>();
   for (const line of results) {
@@ -304,7 +311,13 @@ export async function ensureEnvProbed(env: Environment): Promise<void> {
   if (devToolsPromise === null) {
     devToolsPromise = probeDevTools();
     // 缓存填充失败静默降级（空工具链）
-    void devToolsPromise.then(tools => { devToolsCache = tools; }).catch(() => { devToolsCache = []; });
+    void devToolsPromise
+      .then((tools) => {
+        devToolsCache = tools;
+      })
+      .catch(() => {
+        devToolsCache = [];
+      });
   }
   await devToolsPromise;
 }
@@ -313,7 +326,7 @@ export async function ensureEnvProbed(env: Environment): Promise<void> {
  * 同步读取探测结果（buildStaticSystemPrompt / terminal 工具共用）。
  * 工具链未就绪时返回空数组（ensureEnvProbed 之后恒完整；同步降级路径可接受）。
  */
-export function getEnvProbe(env: Environment): EnvProbeResult {
+function getEnvProbe(env: Environment): EnvProbeResult {
   return {
     terminals: probeTerminals(env.isWindows),
     devTools: devToolsCache ?? [],
@@ -337,13 +350,20 @@ function resolveLocale(): string {
 /** 解释器人类可读名（提示词展示用） */
 function terminalDisplayName(id: TerminalId): string {
   switch (id) {
-    case 'powershell': return 'PowerShell';
-    case 'pwsh': return 'PowerShell 7';
-    case 'cmd': return 'CMD';
-    case 'git-bash': return 'Git Bash';
-    case 'bash': return 'Bash';
-    case 'zsh': return 'Zsh';
-    default: return 'sh';
+    case 'powershell':
+      return 'PowerShell';
+    case 'pwsh':
+      return 'PowerShell 7';
+    case 'cmd':
+      return 'CMD';
+    case 'git-bash':
+      return 'Git Bash';
+    case 'bash':
+      return 'Bash';
+    case 'zsh':
+      return 'Zsh';
+    default:
+      return 'sh';
   }
 }
 
@@ -362,7 +382,9 @@ function buildTerminalInfoText(env: Environment): string {
   }
   // 环境配对指引：Windows 上 Git Bash 缺席时明说，防止模型假设 POSIX 可用
   if (env.isWindows && !available.includes('git-bash')) {
-    lines.push('- 本机没有检测到 Git Bash：不要使用 POSIX 专有语法（如 $()、单引号转义习惯），PowerShell/CMD 语法与 POSIX 有差异');
+    lines.push(
+      '- 本机没有检测到 Git Bash：不要使用 POSIX 专有语法（如 $()、单引号转义习惯），PowerShell/CMD 语法与 POSIX 有差异',
+    );
   }
   if (!env.isWindows && !available.includes('bash') && !available.includes('zsh')) {
     lines.push('- 本机没有检测到 bash/zsh：terminal 工具将以 /bin/sh 执行，避免使用 bash 专有语法');
@@ -374,7 +396,7 @@ function buildTerminalInfoText(env: Environment): string {
 function buildDevToolsText(env: Environment): string {
   const { devTools } = getEnvProbe(env);
   return devTools.length > 0
-    ? devTools.map(l => `- ${l}`).join('\n')
+    ? devTools.map((l) => `- ${l}`).join('\n')
     : '-（未探测到常用开发工具链；需要时先自行确认命令是否存在）';
 }
 

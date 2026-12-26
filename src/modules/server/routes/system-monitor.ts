@@ -4,16 +4,17 @@
 // 性能模型：HTTP 请求只读内存快照（毫秒返回）；慢采集（PowerShell / 磁盘遍历）在后台异步刷新。
 // 所有采集点独立 try/catch 降级，任一失败只影响对应字段（置 0/空），接口永不 5xx。
 
-import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
-import type { Environment } from '../../../core/types';
-import { cpus, totalmem, freemem, networkInterfaces } from 'node:os';
-import { readdir, stat } from 'node:fs/promises';
 import { statfsSync } from 'node:fs';
+import { readdir, stat } from 'node:fs/promises';
+import { cpus, freemem, loadavg, networkInterfaces, totalmem } from 'node:os';
 import { join } from 'node:path';
 
-export type MossProcessGroup = 'server' | 'terminal' | 'child' | 'other';
+import type { Environment } from '../../../core/types';
+import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
 
-export interface MossProcessInfo {
+type MossProcessGroup = 'server' | 'terminal' | 'child' | 'other';
+
+interface MossProcessInfo {
   pid: number;
   ppid: number;
   name: string;
@@ -26,12 +27,16 @@ export interface MossProcessInfo {
 export interface ResourceSnapshot {
   cpu: { usagePercent: number; cores: number; model: string; mossPercent: number };
   memory: { totalBytes: number; usedBytes: number; usedPercent: number; mossBytes: number };
+  /** 系统负载：Unix 为 1/5/15 分钟负载与按核数折算百分比；Windows 以 CPU 使用率近似百分比 */
+  load?: { avg1: number; avg5: number; avg15: number; percent: number };
   disk: {
     drive: string;
     totalBytes: number;
     freeBytes: number;
     usedPercent: number;
     categories: Array<{ key: string; bytes: number }>;
+    /** 磁盘读写速率（字节/秒） */
+    io?: { readRate: number; writeRate: number };
   };
   network: {
     interfaces: Array<{
@@ -87,9 +92,7 @@ async function runCommand(cmd: string[], timeoutMs = CMD_TIMEOUT_MS): Promise<st
   });
   const read = (async (): Promise<string | null> => {
     try {
-      const buf = proc.stdout
-        ? await new Response(proc.stdout).arrayBuffer()
-        : new ArrayBuffer(0);
+      const buf = proc.stdout ? await new Response(proc.stdout).arrayBuffer() : new ArrayBuffer(0);
       const code = await proc.exited;
       if (code !== 0) return null;
       return Buffer.from(buf.slice(0, CMD_MAX_BYTES)).toString('utf8');
@@ -187,14 +190,15 @@ let prevProcAt = 0;
 
 const PS_UTF8 = '[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; ';
 
-/** 一次 PowerShell 同时输出进程树与网卡累计字节（避免两次进程启动） */
+/** 一次 PowerShell 同时输出进程树、网卡累计字节与磁盘读写速率（避免多次进程启动） */
 const PS_RESOURCE =
   PS_UTF8 +
   '$c=@{}; ' +
   'Get-Process -ErrorAction SilentlyContinue | ForEach-Object { $c[[int]$_.Id]=[double]$_.CPU }; ' +
   '$p = Get-CimInstance Win32_Process | ForEach-Object { [PSCustomObject]@{ pid=[int]$_.ProcessId; ppid=[int]$_.ParentProcessId; name=[string]$_.Name; rss=[long]$_.WorkingSetSize; cpu=[double]($c[[int]$_.ProcessId]) } }; ' +
   '$n = Get-NetAdapterStatistics | Select-Object Name,ReceivedBytes,SentBytes; ' +
-  '[PSCustomObject]@{ processes=$p; net=$n } | ConvertTo-Json -Depth 5 -Compress';
+  '$d = Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq "_Total" } | Select-Object -First 1 DiskReadBytesPersec,DiskWriteBytesPersec; ' +
+  '[PSCustomObject]@{ processes=$p; net=$n; disk=$d } | ConvertTo-Json -Depth 5 -Compress';
 
 function parseWindowsProcesses(value: unknown): RawProcess[] {
   return toRecordArray(value).map((p) => ({
@@ -208,10 +212,19 @@ function parseWindowsProcesses(value: unknown): RawProcess[] {
 
 function parseWindowsNet(value: unknown): RawNet[] {
   return toRecordArray(value).map((r) => ({
-    name: typeof r.Name === 'string' ? r.Name : (typeof r.name === 'string' ? r.name : ''),
+    name: typeof r.Name === 'string' ? r.Name : typeof r.name === 'string' ? r.name : '',
     rx: toNum(r.ReceivedBytes),
     tx: toNum(r.SentBytes),
   }));
+}
+
+function parseWindowsDiskIo(value: unknown): { readRate: number; writeRate: number } {
+  const rec = toRecordArray(value)[0];
+  if (!rec) return { readRate: 0, writeRate: 0 };
+  return {
+    readRate: Math.max(0, Math.round(toNum(rec.DiskReadBytesPersec))),
+    writeRate: Math.max(0, Math.round(toNum(rec.DiskWriteBytesPersec))),
+  };
 }
 
 function parseUnixProcesses(out: string | null): RawProcess[] {
@@ -255,30 +268,83 @@ function parseUnixNet(out: string | null): RawNet[] {
 interface RawStats {
   processes: RawProcess[];
   net: RawNet[];
+  diskIo: { readRate: number; writeRate: number };
+}
+
+let prevDiskSectors: { read: number; write: number } | null = null;
+let prevDiskAt = 0;
+
+/** Unix 磁盘读写速率：读 /proc/diskstats 累计扇区差分（跳过 loop/ram/sr/dm 等虚拟设备） */
+async function sampleUnixDiskIo(now: number): Promise<{ readRate: number; writeRate: number }> {
+  const out = await runCommand(['cat', '/proc/diskstats']);
+  if (!out) return { readRate: 0, writeRate: 0 };
+  let read = 0;
+  let write = 0;
+  for (const line of out.split('\n')) {
+    const fields = line.trim().split(/\s+/);
+    if (fields.length < 14) continue;
+    const name = fields[2] ?? '';
+    if (/^(loop|ram|sr|fd|dm-)/.test(name)) continue;
+    read += Number(fields[5]) || 0;
+    write += Number(fields[9]) || 0;
+  }
+  const prev = prevDiskSectors;
+  const elapsedSec = prevDiskAt > 0 ? Math.max(0.001, (now - prevDiskAt) / 1000) : 0;
+  prevDiskSectors = { read, write };
+  prevDiskAt = now;
+  if (!prev || elapsedSec <= 0) return { readRate: 0, writeRate: 0 };
+  return {
+    readRate: Math.max(0, Math.round(((read - prev.read) * 512) / elapsedSec)),
+    writeRate: Math.max(0, Math.round(((write - prev.write) * 512) / elapsedSec)),
+  };
 }
 
 async function readStats(env: Environment): Promise<RawStats> {
   if (env.isWindows) {
-    const out = await runCommand(['powershell', '-NoProfile', '-NonInteractive', '-Command', PS_RESOURCE]);
+    const out = await runCommand([
+      'powershell',
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      PS_RESOURCE,
+    ]);
     const root = parseJsonObject(out);
     return {
       processes: parseWindowsProcesses(root?.processes),
       net: parseWindowsNet(root?.net),
+      diskIo: parseWindowsDiskIo(root?.disk),
     };
   }
-  const [procOut, netOut] = await Promise.all([
+  const [procOut, netOut, diskIo] = await Promise.all([
     runCommand(['ps', '-axo', 'pid=,ppid=,pcpu=,rss=,comm=']),
     runCommand(['cat', '/proc/net/dev']),
+    sampleUnixDiskIo(Date.now()),
   ]);
-  return { processes: parseUnixProcesses(procOut), net: parseUnixNet(netOut) };
+  return { processes: parseUnixProcesses(procOut), net: parseUnixNet(netOut), diskIo };
 }
 
 const SHELL_NAMES = new Set([
-  'powershell.exe', 'powershell', 'pwsh.exe', 'pwsh',
-  'cmd.exe', 'cmd', 'bash', 'bash.exe', 'zsh', 'sh', 'fish', 'wsl.exe', 'conhost.exe',
+  'powershell.exe',
+  'powershell',
+  'pwsh.exe',
+  'pwsh',
+  'cmd.exe',
+  'cmd',
+  'bash',
+  'bash.exe',
+  'zsh',
+  'sh',
+  'fish',
+  'wsl.exe',
+  'conhost.exe',
 ]);
 
-function collectProcesses(_env: Environment, raw: RawProcess[], cores: number, now: number): {
+function collectProcesses(
+  _env: Environment,
+  raw: RawProcess[],
+  cores: number,
+  now: number,
+): {
   processes: MossProcessInfo[];
   mossPercent: number;
   mossBytes: number;
@@ -327,7 +393,15 @@ function collectProcesses(_env: Environment, raw: RawProcess[], cores: number, n
       mossPercent += cpuPercent;
       mossBytes += p.rssBytes;
     }
-    return { pid: p.pid, ppid: p.ppid, name: p.name, cpuPercent, rssBytes: p.rssBytes, isMoss, group };
+    return {
+      pid: p.pid,
+      ppid: p.ppid,
+      name: p.name,
+      cpuPercent,
+      rssBytes: p.rssBytes,
+      isMoss,
+      group,
+    };
   });
 
   prevProcCpu = nextCpu;
@@ -399,12 +473,16 @@ const DISK_CATEGORIES: Array<{ key: string; rel: string }> = [
 async function sampleDisk(env: Environment): Promise<ResourceSnapshot['disk']> {
   const driveRoot = env.isWindows ? `${process.env.SystemDrive ?? 'C:'}\\` : '/';
   const cap = driveCapacity(driveRoot);
-  const usedPercent = cap.totalBytes > 0
-    ? Math.round(((cap.totalBytes - cap.freeBytes) / cap.totalBytes) * 1000) / 10
-    : 0;
+  const usedPercent =
+    cap.totalBytes > 0
+      ? Math.round(((cap.totalBytes - cap.freeBytes) / cap.totalBytes) * 1000) / 10
+      : 0;
 
   const known = await Promise.all(
-    DISK_CATEGORIES.map(async (c) => ({ key: c.key, bytes: await dirSize(join(env.dataDir, c.rel)) })),
+    DISK_CATEGORIES.map(async (c) => ({
+      key: c.key,
+      bytes: await dirSize(join(env.dataDir, c.rel)),
+    })),
   );
   const knownTotal = known.reduce((sum, c) => sum + c.bytes, 0);
   const totalData = await dirSize(env.dataDir);
@@ -452,7 +530,10 @@ function sampleNetwork(counters: RawNet[], now: number): ResourceSnapshot['netwo
     for (const [iname, infos] of Object.entries(addrByName)) {
       if (iname.toLowerCase() !== c.name.toLowerCase()) continue;
       const v4 = infos?.find((i) => i.family === 'IPv4' && !i.internal);
-      if (v4) { address = v4.address; break; }
+      if (v4) {
+        address = v4.address;
+        break;
+      }
     }
     interfaces.push({
       name: c.name,
@@ -486,6 +567,22 @@ let latestSnapshot: ResourceSnapshot | null = null;
 let latestAt = 0;
 let inflight: Promise<unknown> | null = null;
 
+/** 系统负载：Unix 用 loadavg/核数；Windows 以 CPU 使用率近似百分比 */
+function sampleLoad(cpuUsagePercent: number): NonNullable<ResourceSnapshot['load']> {
+  const [avg1, avg5, avg15] = loadavg();
+  const cores = Math.max(1, cpus().length);
+  const percent =
+    process.platform === 'win32'
+      ? Math.max(0, Math.min(100, cpuUsagePercent))
+      : Math.max(0, Math.min(100, (avg1 / cores) * 100));
+  return {
+    avg1: Math.round(avg1 * 100) / 100,
+    avg5: Math.round(avg5 * 100) / 100,
+    avg15: Math.round(avg15 * 100) / 100,
+    percent: Math.round(percent * 10) / 10,
+  };
+}
+
 async function fullSample(env: Environment): Promise<ResourceSnapshot> {
   const now = Date.now();
   const cpuSample = sampleCpu();
@@ -494,7 +591,11 @@ async function fullSample(env: Environment): Promise<ResourceSnapshot> {
   const usedBytes = Math.max(0, total - free);
 
   const [stats, disk] = await Promise.all([
-    readStats(env).catch((): RawStats => ({ processes: [], net: [] })),
+    readStats(env).catch((): RawStats => ({
+      processes: [],
+      net: [],
+      diskIo: { readRate: 0, writeRate: 0 },
+    })),
     sampleDiskCached(env).catch((): ResourceSnapshot['disk'] => ({
       drive: env.isWindows ? `${process.env.SystemDrive ?? 'C:'}\\` : '/',
       totalBytes: 0,
@@ -531,7 +632,8 @@ async function fullSample(env: Environment): Promise<ResourceSnapshot> {
       usedPercent: total > 0 ? Math.round((usedBytes / total) * 1000) / 10 : 0,
       mossBytes,
     },
-    disk,
+    load: sampleLoad(cpuSample.usagePercent),
+    disk: { ...disk, io: stats.diskIo },
     network,
     moss: { pid: process.pid, processes },
     sampledAt: new Date().toISOString(),
@@ -555,9 +657,10 @@ function buildFastSnapshot(env: Environment): ResourceSnapshot {
     drive: driveRoot,
     totalBytes: cap.totalBytes,
     freeBytes: cap.freeBytes,
-    usedPercent: cap.totalBytes > 0
-      ? Math.round(((cap.totalBytes - cap.freeBytes) / cap.totalBytes) * 1000) / 10
-      : 0,
+    usedPercent:
+      cap.totalBytes > 0
+        ? Math.round(((cap.totalBytes - cap.freeBytes) / cap.totalBytes) * 1000) / 10
+        : 0,
     categories: [] as Array<{ key: string; bytes: number }>,
   };
   return {
@@ -568,6 +671,7 @@ function buildFastSnapshot(env: Environment): ResourceSnapshot {
       usedPercent: total > 0 ? Math.round((usedBytes / total) * 1000) / 10 : 0,
       mossBytes: latestSnapshot?.memory.mossBytes ?? 0,
     },
+    load: sampleLoad(cpuSample.usagePercent),
     disk,
     network: latestSnapshot?.network ?? { interfaces: [] },
     moss: latestSnapshot?.moss ?? { pid: process.pid, processes: [] },

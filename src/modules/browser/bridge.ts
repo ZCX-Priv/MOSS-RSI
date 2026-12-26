@@ -3,6 +3,7 @@
 // 命令模型：MOSS 发 {type:cmd,id,method,params}，扩展回 {type:reply,id,ok,result|error}。
 
 import type { Server, ServerWebSocket } from 'bun';
+
 import type { Logger } from '../../core/types';
 import type { BridgeHello, BrowserInstanceInfo, BrowserInstanceKind, NativeTabInfo } from './types';
 
@@ -17,7 +18,7 @@ const SERVER_PING_MS = 20_000;
  */
 const INSTANCE_IDLE_MS = 180_000;
 
-export interface BridgeSocketData {
+interface BridgeSocketData {
   connectionId: string;
   instanceId: string | null;
 }
@@ -81,7 +82,7 @@ export interface BridgeExtensionUpdate {
   crxName: string;
 }
 
-export interface BrowserBridgeDeps {
+interface BrowserBridgeDeps {
   logger: Logger;
   /** 实时读取访问令牌（token 热更新后新连接立即生效） */
   getToken: () => string;
@@ -185,7 +186,12 @@ export class BrowserBridgeServer {
   }
 
   /** 向扩展发送命令并等待回复 */
-  async send(instanceId: string, method: string, params: Record<string, unknown>, timeoutMs = 30_000): Promise<unknown> {
+  async send(
+    instanceId: string,
+    method: string,
+    params: Record<string, unknown>,
+    timeoutMs = 30_000,
+  ): Promise<unknown> {
     const instance = this.instances.get(instanceId);
     if (!instance) throw new Error('浏览器实例已断开');
     const id = ++instance.seq;
@@ -232,12 +238,15 @@ export class BrowserBridgeServer {
     }
     if (req.method === 'GET' && url.pathname === '/blank') {
       // 扩展建页时的本地空白着陆页：保证 chrome.debugger 在 attach 时拥有 host 权限
-      return new Response('<!doctype html><html><head><meta charset="utf-8"><title>MOSS</title></head><body></body></html>', {
-        headers: {
-          'content-type': 'text/html; charset=utf-8',
-          'cache-control': 'no-store',
+      return new Response(
+        '<!doctype html><html><head><meta charset="utf-8"><title>MOSS</title></head><body></body></html>',
+        {
+          headers: {
+            'content-type': 'text/html; charset=utf-8',
+            'cache-control': 'no-store',
+          },
         },
-      });
+      );
     }
     if (url.pathname !== '/browser') {
       return new Response('Not Found', { status: 404 });
@@ -298,9 +307,10 @@ export class BrowserBridgeServer {
       instance.pending.delete(id);
       clearTimeout(pending.timer);
       if (message.ok === false) {
-        const error = isObject(message.error) && typeof message.error.message === 'string'
-          ? message.error.message
-          : '浏览器命令执行失败';
+        const error =
+          isObject(message.error) && typeof message.error.message === 'string'
+            ? message.error.message
+            : '浏览器命令执行失败';
         pending.reject(new Error(error));
       } else {
         pending.resolve(message.result ?? null);
@@ -439,7 +449,8 @@ export class BrowserBridgeServer {
     const instanceId = this.resolveInstanceId(hello);
     const tag = this.deps.getBuiltinTag();
     const builtinTag = typeof hello.builtinTag === 'string' ? hello.builtinTag : '';
-    const kind: BrowserInstanceKind = tag && builtinTag && builtinTag === tag ? 'builtin' : 'external';
+    const kind: BrowserInstanceKind =
+      tag && builtinTag && builtinTag === tag ? 'builtin' : 'external';
     const browser = hello.browser ?? {};
     const info: BrowserInstanceInfo = {
       id: instanceId,
@@ -492,7 +503,9 @@ export class BrowserBridgeServer {
     } catch {
       // ignore
     }
-    this.deps.logger.info(`[browser] 扩展已连接: ${info.browserName} ${info.browserVersion} (${kind})`);
+    this.deps.logger.info(
+      `[browser] 扩展已连接: ${info.browserName} ${info.browserVersion} (${kind})`,
+    );
     this.deps.onInstanceConnected(info);
   }
 

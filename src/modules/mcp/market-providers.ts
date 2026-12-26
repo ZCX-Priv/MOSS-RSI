@@ -13,7 +13,7 @@ import { spawnSync } from 'node:child_process';
 
 export type McpMarketSource = 'mcpmarket' | 'official' | 'modelscope';
 
-export type McpMarketErrorCode =
+type McpMarketErrorCode =
   | 'SOURCE_INVALID'
   | 'UPSTREAM_UNAVAILABLE'
   | 'NOT_FOUND'
@@ -99,7 +99,11 @@ export interface McpMarketQueryResult {
 
 export interface McpMarketProvider {
   id: McpMarketSource;
-  query(keyword: string, pageToken: string | undefined, pageSize: number): Promise<McpMarketQueryResult>;
+  query(
+    keyword: string,
+    pageToken: string | undefined,
+    pageSize: number,
+  ): Promise<McpMarketQueryResult>;
   detail(id: string): Promise<McpMarketDetail>;
 }
 
@@ -110,7 +114,7 @@ export interface McpMarketProvider {
 const FETCH_TIMEOUT_MS = 15_000;
 
 /** 统一 JSON 请求：15s 超时，非 2xx 抛错 */
-export async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
+async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
     res = await fetch(url, { ...init, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
@@ -130,16 +134,16 @@ export async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> 
   }
 }
 
-export function asString(v: unknown, fallback = ''): string {
+function asString(v: unknown, fallback = ''): string {
   return typeof v === 'string' ? v : fallback;
 }
 
-export function asNumber(v: unknown): number | undefined {
+function asNumber(v: unknown): number | undefined {
   return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
 }
 
 /** 取本地化文本（{zh,en} / 字符串） */
-export function localizedText(v: unknown, lang: 'zh' | 'en' = 'zh'): string {
+function localizedText(v: unknown, lang: 'zh' | 'en' = 'zh'): string {
   if (typeof v === 'string') return v;
   if (v && typeof v === 'object') {
     const rec = v as Record<string, unknown>;
@@ -161,7 +165,7 @@ export function sanitizeServerName(raw: string): string {
 }
 
 /** 取 id 最后一段（owner/name → name） */
-export function lastSegment(raw: string): string {
+function lastSegment(raw: string): string {
   const parts = raw.split('/').filter(Boolean);
   return (parts[parts.length - 1] ?? raw).replace(/^@+/, '');
 }
@@ -177,21 +181,21 @@ export function isPlaceholderValue(value: string): boolean {
 }
 
 /** 提取文本中的第一个 http(s) URL */
-export function firstUrl(text?: string): string | undefined {
+function firstUrl(text?: string): string | undefined {
   if (!text) return undefined;
   const m = text.match(/https?:\/\/[^\s"'<>()\]]+/i);
   return m?.[0];
 }
 
 /** 推断环境变量是否敏感 */
-export function isSecretName(name: string): boolean {
+function isSecretName(name: string): boolean {
   return /KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL/i.test(name);
 }
 
 const commandCache = new Map<string, boolean>();
 
 /** 命令是否可用（where/which；shell:false） */
-export function commandExists(cmd: string): boolean {
+function commandExists(cmd: string): boolean {
   const cached = commandCache.get(cmd);
   if (cached !== undefined) return cached;
   const probe = process.platform === 'win32' ? 'where' : 'which';
@@ -202,7 +206,7 @@ export function commandExists(cmd: string): boolean {
 }
 
 /** stdio 命令支持度判定 */
-export function stdioCommandSupport(command: string): { supported: boolean; reason?: string } {
+function stdioCommandSupport(command: string): { supported: boolean; reason?: string } {
   const base = command.toLowerCase().replace(/\.cmd$/, '');
   if (base === 'npx' || base === 'bunx') return { supported: true };
   if (base === 'uvx') {
@@ -219,7 +223,7 @@ export function stdioCommandSupport(command: string): { supported: boolean; reas
 }
 
 /** 从 header 模板中提取 {VAR} 变量名 */
-export function extractTemplateVars(templates: Record<string, string> | undefined): string[] {
+function extractTemplateVars(templates: Record<string, string> | undefined): string[] {
   const out = new Set<string>();
   for (const template of Object.values(templates ?? {})) {
     const re = /\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
@@ -255,7 +259,9 @@ export function applyHeaderTemplates(
 }
 
 /** 由 config.headers 生成模板（字面值直接固定） */
-export function headerTemplatesFromHeaders(headers: Record<string, unknown> | undefined): Record<string, string> {
+function headerTemplatesFromHeaders(
+  headers: Record<string, unknown> | undefined,
+): Record<string, string> {
   const out: Record<string, string> = {};
   if (!headers || typeof headers !== 'object' || Array.isArray(headers)) return out;
   for (const [name, value] of Object.entries(headers)) {
@@ -341,7 +347,7 @@ function dedupeOptions(options: McpMarketInstallOption[]): McpMarketInstallOptio
 // 这里统一转成 {VAR} 模板 + 必填 env 字段，安装时由后端替换成用户输入。
 // ============================================================================
 
-export interface TemplateOutcome {
+interface TemplateOutcome {
   text: string;
   names: string[];
 }
@@ -450,10 +456,7 @@ export function mergePlaceholderFields(
 }
 
 /** 把字符串中的占位符替换为 {VAR}，返回模板与变量名 */
-export function templateizeText(
-  text: string,
-  envFields: McpMarketEnvField[],
-): TemplateOutcome {
+export function templateizeText(text: string, envFields: McpMarketEnvField[]): TemplateOutcome {
   const names: string[] = [];
   const resolve = (raw: string): string | null => {
     const normalized = normalizePlaceholderToken(raw);
@@ -492,7 +495,7 @@ export function templateizeText(
 }
 
 /** args 模板化（URL 参数走 URL 解析，其他走文本 token 识别） */
-export function templateizeArgs(
+function templateizeArgs(
   args: string[],
   envFields: McpMarketEnvField[],
 ): { args: string[]; names: string[] } {
@@ -518,7 +521,7 @@ function headerFieldName(headerName: string): string {
 }
 
 /** headers 模板化（支持 Bearer YOUR_API_KEY / Bearer ***） */
-export function templateizeHeaders(
+function templateizeHeaders(
   headers: Record<string, string>,
   envFields: McpMarketEnvField[],
 ): { templates: Record<string, string>; names: string[] } {
@@ -556,10 +559,7 @@ function safeDecode(value: string): string {
 }
 
 /** URL 模板化：查询参数值中的占位符优先用查询键命名（apikey=*** → {API_KEY}） */
-export function templateizeUrl(
-  url: string,
-  envFields: McpMarketEnvField[],
-): TemplateOutcome {
+export function templateizeUrl(url: string, envFields: McpMarketEnvField[]): TemplateOutcome {
   const names: string[] = [];
   const add = (name: string): void => {
     if (!names.includes(name)) names.push(name);
@@ -605,9 +605,7 @@ function isEnvMapped(
   };
   collect(urlTemplate);
   for (const value of Object.values(headerTemplates ?? {})) collect(value);
-  return envFields.every(
-    (field) => field.fixedValue !== undefined || refs.has(field.name),
-  );
+  return envFields.every((field) => field.fixedValue !== undefined || refs.has(field.name));
 }
 
 /** 确保至少有一条可安装路径：没有 supported 时追加手动配置兜底 */
@@ -664,9 +662,7 @@ function optionFromConfigEntry(
         ? { headerTemplates: headerOutcome.templates }
         : {}),
       supported: mapped,
-      ...(mapped
-        ? {}
-        : { unsupportedReason: '该远程地址需要认证，请使用手动配置填写请求头' }),
+      ...(mapped ? {} : { unsupportedReason: '该远程地址需要认证，请使用手动配置填写请求头' }),
     };
   }
   const command = asString(cfg.command);
@@ -793,9 +789,7 @@ export function inferOptionsFromText(
       url: urlOutcome.text,
       env,
       supported: mapped,
-      ...(mapped
-        ? {}
-        : { unsupportedReason: '该远程地址需要认证，请使用手动配置填写请求头' }),
+      ...(mapped ? {} : { unsupportedReason: '该远程地址需要认证，请使用手动配置填写请求头' }),
     });
   }
 
@@ -969,7 +963,11 @@ function isMcpMarketProxyUrl(url: string): boolean {
 class McpMarketCnProvider implements McpMarketProvider {
   readonly id = 'mcpmarket' as const;
 
-  async query(keyword: string, pageToken: string | undefined, pageSize: number): Promise<McpMarketQueryResult> {
+  async query(
+    keyword: string,
+    pageToken: string | undefined,
+    pageSize: number,
+  ): Promise<McpMarketQueryResult> {
     const page = Math.max(1, Number.parseInt(pageToken ?? '1', 10) || 1);
     const params = new URLSearchParams({
       page: String(page),
@@ -983,9 +981,7 @@ class McpMarketCnProvider implements McpMarketProvider {
       total_servers?: unknown;
     }>(`${MCPMARKET_BASE}/api/servers?${params.toString()}`);
     const rawServers = Array.isArray(data.servers) ? (data.servers as McpMarketCnServer[]) : [];
-    const items = rawServers
-      .map(cnToItem)
-      .filter((item) => item.id && item.name);
+    const items = rawServers.map(cnToItem).filter((item) => item.id && item.name);
     const current = asNumber(data.current_page) ?? page;
     const totalPages = asNumber(data.total_pages) ?? 0;
     return {
@@ -996,7 +992,9 @@ class McpMarketCnProvider implements McpMarketProvider {
   }
 
   async detail(id: string): Promise<McpMarketDetail> {
-    const raw = await fetchJson<McpMarketCnDetail>(`${MCPMARKET_BASE}/api/servers/${encodeURIComponent(id)}`);
+    const raw = await fetchJson<McpMarketCnDetail>(
+      `${MCPMARKET_BASE}/api/servers/${encodeURIComponent(id)}`,
+    );
     const item = cnToItem(raw);
     // 详情响应偶发缺少 _id：用请求 id 兜底，保证 installed 匹配稳定
     if (!item.id) item.id = id;
@@ -1011,7 +1009,9 @@ class McpMarketCnProvider implements McpMarketProvider {
     if (configServers && typeof configServers === 'object') {
       for (const cfg of Object.values(configServers)) {
         const base = mergeConfigEnv(baseEnv, cfg.env as Record<string, unknown> | undefined, true);
-        const configHeaders = headerTemplatesFromHeaders(cfg.headers as Record<string, unknown> | undefined);
+        const configHeaders = headerTemplatesFromHeaders(
+          cfg.headers as Record<string, unknown> | undefined,
+        );
         const rawUrl = asString(cfg.url);
         if (rawUrl) {
           const transport = asString(cfg.type).toLowerCase() === 'sse' ? 'sse' : 'http';
@@ -1168,8 +1168,10 @@ function officialToItem(server: OfficialServer): McpMarketItem {
   const packages = Array.isArray(server.packages) ? server.packages : [];
   const remotes = Array.isArray(server.remotes) ? server.remotes : [];
   const icons = Array.isArray(server.icons) ? server.icons : [];
-  const firstIcon = icons[0] && typeof icons[0] === 'object' ? icons[0] as Record<string, unknown> : null;
-  const repository = server.repository && typeof server.repository === 'object' ? server.repository : null;
+  const firstIcon =
+    icons[0] && typeof icons[0] === 'object' ? (icons[0] as Record<string, unknown>) : null;
+  const repository =
+    server.repository && typeof server.repository === 'object' ? server.repository : null;
   return {
     source: 'official',
     id: name,
@@ -1180,7 +1182,8 @@ function officialToItem(server: OfficialServer): McpMarketItem {
     description: asString(server.description),
     version: asString(server.version) || undefined,
     iconUrl: firstIcon ? asString(firstIcon.src) || undefined : undefined,
-    homepage: asString(server.websiteUrl) || (repository ? asString(repository.url) : '') || undefined,
+    homepage:
+      asString(server.websiteUrl) || (repository ? asString(repository.url) : '') || undefined,
     verified: false,
     hosted: remotes.length > 0 && packages.length === 0,
     updatedAt: undefined,
@@ -1208,14 +1211,17 @@ function officialEnvFields(raw: unknown): McpMarketEnvField[] {
         placeholder: asString(item.placeholder) || undefined,
         choices: Array.isArray(item.choices) ? item.choices.map(String) : undefined,
         format,
-        ...(value && !isPlaceholderValue(value) && !value.includes('{') ? { fixedValue: value } : {}),
+        ...(value && !isPlaceholderValue(value) && !value.includes('{')
+          ? { fixedValue: value }
+          : {}),
       });
     })
     .filter((field) => field.name);
 }
 
 function substituteVars(text: string, variables: unknown, values: Record<string, string>): string {
-  const vars = variables && typeof variables === 'object' ? (variables as Record<string, OfficialInput>) : {};
+  const vars =
+    variables && typeof variables === 'object' ? (variables as Record<string, OfficialInput>) : {};
   return text.replace(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (match, key: string) => {
     const provided = values[key];
     if (provided !== undefined && provided !== '') return provided;
@@ -1248,14 +1254,19 @@ function officialObtainUrl(env: McpMarketEnvField[], server: OfficialServer): st
     const url = firstUrl(field.description);
     if (url) return url;
   }
-  const repository = server.repository && typeof server.repository === 'object' ? server.repository : null;
+  const repository =
+    server.repository && typeof server.repository === 'object' ? server.repository : null;
   return asString(server.websiteUrl) || (repository ? asString(repository.url) : '') || undefined;
 }
 
 class OfficialRegistryProvider implements McpMarketProvider {
   readonly id = 'official' as const;
 
-  async query(keyword: string, pageToken: string | undefined, pageSize: number): Promise<McpMarketQueryResult> {
+  async query(
+    keyword: string,
+    pageToken: string | undefined,
+    pageSize: number,
+  ): Promise<McpMarketQueryResult> {
     const params = new URLSearchParams({ version: 'latest', limit: String(pageSize) });
     const keywordTrimmed = keyword.trim();
     // 官方 Registry 要求搜索词至少 3 个字符；更短的输入退化为浏览
@@ -1274,7 +1285,7 @@ class OfficialRegistryProvider implements McpMarketProvider {
       const server = rec.server;
       if (!server || typeof server !== 'object') continue;
       const meta = rec._meta?.['io.modelcontextprotocol.registry/official'];
-      const official = meta && typeof meta === 'object' ? meta as Record<string, unknown> : null;
+      const official = meta && typeof meta === 'object' ? (meta as Record<string, unknown>) : null;
       if (official && (official.status === 'deleted' || official.status === 'deprecated')) continue;
       if (official && official.isLatest === false) continue;
       const item = officialToItem(server);
@@ -1299,7 +1310,7 @@ class OfficialRegistryProvider implements McpMarketProvider {
     if (!item.id) item.id = id;
     const options: McpMarketInstallOption[] = [];
 
-    // packages
+    // 包
     if (Array.isArray(server.packages)) {
       for (const raw of server.packages) {
         if (!raw || typeof raw !== 'object') continue;
@@ -1321,7 +1332,11 @@ class OfficialRegistryProvider implements McpMarketProvider {
           const command = asString(pkg.runtimeHint) || 'npx';
           const spec = version ? `${identifier}@${version}` : identifier;
           const args = [...runtimeArgs, spec, ...packageArgs];
-          if (command.replace(/\.cmd$/i, '') === 'npx' && !args.includes('-y') && !args.includes('--yes')) {
+          if (
+            command.replace(/\.cmd$/i, '') === 'npx' &&
+            !args.includes('-y') &&
+            !args.includes('--yes')
+          ) {
             args.unshift('-y');
           }
           const support = stdioCommandSupport(command);
@@ -1382,7 +1397,7 @@ class OfficialRegistryProvider implements McpMarketProvider {
       }
     }
 
-    // remotes
+    // 远程源
     if (Array.isArray(server.remotes)) {
       for (const raw of server.remotes) {
         if (!raw || typeof raw !== 'object') continue;
@@ -1526,9 +1541,12 @@ interface JsonSchemaProperty {
 
 function modelscopeToItem(raw: ModelScopeServer): McpMarketItem {
   const id = asString(raw.id);
-  const locales = raw.locales && typeof raw.locales === 'object' ? raw.locales as Record<string, unknown> : {};
-  const zh = locales.zh && typeof locales.zh === 'object' ? locales.zh as Record<string, unknown> : {};
-  const en = locales.en && typeof locales.en === 'object' ? locales.en as Record<string, unknown> : {};
+  const locales =
+    raw.locales && typeof raw.locales === 'object' ? (raw.locales as Record<string, unknown>) : {};
+  const zh =
+    locales.zh && typeof locales.zh === 'object' ? (locales.zh as Record<string, unknown>) : {};
+  const en =
+    locales.en && typeof locales.en === 'object' ? (locales.en as Record<string, unknown>) : {};
   const slug = lastSegment(id);
   return {
     source: 'modelscope',
@@ -1547,12 +1565,14 @@ function modelscopeToItem(raw: ModelScopeServer): McpMarketItem {
 }
 
 function modelscopeEnvFields(detail: ModelScopeDetail): McpMarketEnvField[] {
-  const schema = detail.env_schema && typeof detail.env_schema === 'object'
-    ? detail.env_schema as { properties?: unknown; required?: unknown }
-    : {};
-  const properties = schema.properties && typeof schema.properties === 'object'
-    ? schema.properties as Record<string, JsonSchemaProperty>
-    : {};
+  const schema =
+    detail.env_schema && typeof detail.env_schema === 'object'
+      ? (detail.env_schema as { properties?: unknown; required?: unknown })
+      : {};
+  const properties =
+    schema.properties && typeof schema.properties === 'object'
+      ? (schema.properties as Record<string, JsonSchemaProperty>)
+      : {};
   const required = new Set(Array.isArray(schema.required) ? schema.required.map(String) : []);
   return Object.entries(properties).map(([name, prop]) => {
     const typeRaw = Array.isArray(prop.type) ? prop.type[0] : prop.type;
@@ -1562,7 +1582,8 @@ function modelscopeEnvFields(detail: ModelScopeDetail): McpMarketEnvField[] {
       description: asString(prop.description) || undefined,
       required: required.has(name),
       secret: isSecretName(name),
-      default: prop.default !== undefined && prop.default !== null ? String(prop.default) : undefined,
+      default:
+        prop.default !== undefined && prop.default !== null ? String(prop.default) : undefined,
       choices: Array.isArray(prop.enum) ? prop.enum.map(String) : undefined,
       format: type === 'number' ? 'number' : type === 'boolean' ? 'boolean' : 'string',
     });
@@ -1578,9 +1599,10 @@ function modelscopeReadme(detail: ModelScopeDetail): string {
   const parts: string[] = [];
   const direct = asString(detail.readme);
   if (direct.trim()) parts.push(direct.trim());
-  const locales = detail.locales && typeof detail.locales === 'object'
-    ? detail.locales as Record<string, unknown>
-    : {};
+  const locales =
+    detail.locales && typeof detail.locales === 'object'
+      ? (detail.locales as Record<string, unknown>)
+      : {};
   for (const lang of ['zh', 'en']) {
     const localized = locales[lang];
     if (!localized || typeof localized !== 'object') continue;
@@ -1593,7 +1615,11 @@ function modelscopeReadme(detail: ModelScopeDetail): string {
 class ModelScopeProvider implements McpMarketProvider {
   readonly id = 'modelscope' as const;
 
-  async query(keyword: string, pageToken: string | undefined, pageSize: number): Promise<McpMarketQueryResult> {
+  async query(
+    keyword: string,
+    pageToken: string | undefined,
+    pageSize: number,
+  ): Promise<McpMarketQueryResult> {
     const page = Math.max(1, Number.parseInt(pageToken ?? '1', 10) || 1);
     // ModelScope 限制 page_number * page_size <= 100；固定 20/页，最多 5 页
     const size = Math.min(20, pageSize);
@@ -1639,11 +1665,17 @@ class ModelScopeProvider implements McpMarketProvider {
         const servers = (entry as { mcpServers?: unknown }).mcpServers;
         if (!servers || typeof servers !== 'object') continue;
         for (const cfg of Object.values(servers as Record<string, ModelScopeConfigEntry>)) {
-          const base = mergeConfigEnv(baseEnv, cfg.env as Record<string, unknown> | undefined, false);
+          const base = mergeConfigEnv(
+            baseEnv,
+            cfg.env as Record<string, unknown> | undefined,
+            false,
+          );
           const rawUrl = asString(cfg.url);
           if (rawUrl) {
             const transport = asString(cfg.type).toLowerCase() === 'sse' ? 'sse' : 'http';
-            const rawHeaders = headerTemplatesFromHeaders(cfg.headers as Record<string, unknown> | undefined);
+            const rawHeaders = headerTemplatesFromHeaders(
+              cfg.headers as Record<string, unknown> | undefined,
+            );
             const urlOutcome = templateizeUrl(rawUrl, base);
             let env = mergePlaceholderFields(base, urlOutcome.names);
             const headerOutcome = templateizeHeaders(rawHeaders, env);

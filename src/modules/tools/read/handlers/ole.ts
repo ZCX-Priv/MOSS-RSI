@@ -1,4 +1,4 @@
-// read/handlers/ole.ts
+// src/modules/tools/read/handlers/ole.ts
 // OLE/CFB 复合文档的「尽力文本提取」——专治 Word/PPT 旧版（含 Word 6/95）与 OLE 版 WPS
 // （.wps/.wpt 文字、.dps/.dpt 演示）无法被现代解析库识别而报错的问题。
 //
@@ -12,10 +12,11 @@
 // 以彻底消除 "Invalid magic number: a5dc" 这类面向旧格式的报错。仅供后端文本提取使用。
 
 import { readFileSync } from 'node:fs';
+
 import * as CFB from 'cfb';
 
 /** 处理的 OLE 文档类别 */
-export type OleKind = 'word' | 'ppt' | 'auto';
+type OleKind = 'word' | 'ppt' | 'auto';
 
 // ── 小端读取 ────────────────────────────────────────────────────────────────
 function readU16(b: Uint8Array, o: number): number {
@@ -63,7 +64,12 @@ function decodeRange(bytes: Uint8Array): string {
 
 // ── Word 二进制 ─────────────────────────────────────────────────────────────
 /** 解析 CLX（位于 table 流），取出分片文本 */
-function parsePieceTable(table: Uint8Array, start: number, lcb: number, wordDoc: Uint8Array): string {
+function parsePieceTable(
+  table: Uint8Array,
+  start: number,
+  lcb: number,
+  wordDoc: Uint8Array,
+): string {
   if (lcb < 12) return '';
   const n = Math.floor((lcb - 4) / 12);
   if (n <= 0) return '';
@@ -224,7 +230,7 @@ function scanUtf16(b: Uint8Array, minRun = 4): string[] {
 function extractGenericStrings(entries: CFB.CFB$Entry[]): string {
   const chunks: string[] = [];
   for (const e of entries) {
-    if (e.type !== 2 || !e.content) continue; // 2 = stream
+    if (e.type !== 2 || !e.content) continue; // 2 = 流
     const bytes = toU8(e.content);
     if (bytes.length === 0) continue;
     const ascii = scanAscii(bytes);
@@ -304,7 +310,9 @@ export function extractOleText(path: string, kind: OleKind = 'auto'): string {
         const flags = wordDoc.length >= 12 ? readU16(wordDoc, 10) : 0;
         const whichTable = (flags & 0x0200) !== 0;
         const table =
-          findEntry(cfb, whichTable ? '1Table' : '0Table') ?? findEntry(cfb, '0Table') ?? findEntry(cfb, '1Table');
+          findEntry(cfb, whichTable ? '1Table' : '0Table') ??
+          findEntry(cfb, '0Table') ??
+          findEntry(cfb, '1Table');
         text = extractWordText(wordDoc, table);
       }
     } else {

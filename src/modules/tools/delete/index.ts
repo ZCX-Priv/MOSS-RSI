@@ -1,4 +1,4 @@
-// tools/delete/index.ts
+// src/modules/tools/delete/index.ts
 // delete 工具 execute 逻辑：删除文件或目录。
 // 强化点：
 //   1. trash 优先（默认送系统回收站，撤回可恢复原位；系统回收站不可用时回退应用内回收站）
@@ -8,20 +8,17 @@
 //   5. read-before-delete（文件需本会话先 read 过，force=true 可跳过）
 //   6. force 控制 rmSync force 参数，覆盖只读文件
 
+import { existsSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync } from 'node:fs';
+import { join } from 'node:path';
+
+import sendToTrash from 'trash';
+
 import { t } from '../../../core/i18n';
 import { ServiceNames } from '../../../core/types';
-import { existsSync, statSync, unlinkSync, rmSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { computeDeletedFileDiff } from '../../file-history/diff';
-import {
-  isPathInside,
-  realpathSafe,
-  isRootPath,
-  containsVcsMarker,
-} from '../../../utils/fs';
-import sendToTrash from 'trash';
-import { moveToTrash } from '../../file-history/trash';
+import { containsVcsMarker, isPathInside, isRootPath, realpathSafe } from '../../../utils/fs';
 import type { FileHistoryService, FilesysService } from '../../contracts';
+import { computeDeletedFileDiff } from '../../file-history/diff';
+import { moveToTrash } from '../../file-history/trash';
 import type { ChangeTracker } from '../../file-history/types';
 import type { ToolContext, ToolResult } from '../types';
 
@@ -112,7 +109,12 @@ export default {
     const trashDir = fileHistory?.getTrashDir();
 
     const results: PathResult[] = [];
-    const dryRunList: Array<{ path: string; type: 'file' | 'directory'; bytes: number; action: string }> = [];
+    const dryRunList: Array<{
+      path: string;
+      type: 'file' | 'directory';
+      bytes: number;
+      action: string;
+    }> = [];
     let totalBytes = 0;
 
     for (const rawPath of inputPaths) {
@@ -130,8 +132,8 @@ export default {
 
     // dryRun 模式：返回清单不执行
     if (dryRun) {
-      const lines = dryRunList.map(
-        (d) => t('tools.deleteDryRunLine', {
+      const lines = dryRunList.map((d) =>
+        t('tools.deleteDryRunLine', {
           path: d.path,
           type: t(d.type === 'directory' ? 'tools.deleteTypeDirectory' : 'tools.deleteTypeFile'),
           bytes: d.bytes,
@@ -169,10 +171,17 @@ export default {
       content: [{ type: 'text', text: `${summary}\n${lines.join('\n')}` }],
       metadata: {
         results,
-        summary: { total: results.length, success: successCount, failed: failCount, trashed: trashedCount, hardDeleted: hardDeletedCount, backedUp: backedUpCount },
+        summary: {
+          total: results.length,
+          success: successCount,
+          failed: failCount,
+          trashed: trashedCount,
+          hardDeleted: hardDeletedCount,
+          backedUp: backedUpCount,
+        },
       },
     };
-  }
+  },
 };
 
 /**
@@ -181,7 +190,13 @@ export default {
 async function deleteSingle(
   rawPath: string,
   ctx: ToolContext,
-  opts: { trash: boolean; force: boolean; dryRun: boolean; recursive: boolean; trackHistory: boolean },
+  opts: {
+    trash: boolean;
+    force: boolean;
+    dryRun: boolean;
+    recursive: boolean;
+    trackHistory: boolean;
+  },
   fileHistory: FileHistoryService | null,
   trashDir: string | undefined,
   dryRunList: Array<{ path: string; type: 'file' | 'directory'; bytes: number; action: string }>,

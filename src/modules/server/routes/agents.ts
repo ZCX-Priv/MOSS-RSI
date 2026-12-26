@@ -7,11 +7,11 @@
 // DELETE /api/agents/:id     —— 删除 Agent
 // PUT    /api/agents/default —— 设置默认 Agent
 
-import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
+import { ErrorCode } from '../../../core/error-codes';
 import type { ServiceRegistry } from '../../../core/types';
 import { ServiceNames } from '../../../core/types';
-import type { AgentRegistry, AgentDetail } from '../../subagent/types';
-import { ErrorCode } from '../../../core/error-codes';
+import type { AgentDetail, AgentRegistry } from '../../subagent/types';
+import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
 
 function resolveRegistry(services: ServiceRegistry): AgentRegistry | null {
   return services.tryResolve<AgentRegistry>(ServiceNames.AGENT_REGISTRY);

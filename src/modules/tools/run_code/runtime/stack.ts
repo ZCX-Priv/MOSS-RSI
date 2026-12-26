@@ -41,9 +41,14 @@ function stripTypeAnnotations(line: string): string {
   // `as Type` / `as const`
   out = out.replace(/\bas\s+[A-Za-z_$][A-Za-z0-9_$<>[\].| ,]*/g, 'as ');
   // 仅在明显是声明/参数/返回值的位置剥离 `: Type`
-  const looksLikeDeclaration = /\b(const|let|var|function|=>|class|interface|type)\b/[Symbol.match](out);
+  const looksLikeDeclaration = /\b(const|let|var|function|=>|class|interface|type)\b/[Symbol.match](
+    out,
+  );
   if (looksLikeDeclaration) {
-    out = out.replace(/:[\s]*([A-Za-z_$][A-Za-z0-9_$.<>[\]]*(?:\s*\|[^=,;)}]*)?)\s*(?=[=,;)}])/g, '');
+    out = out.replace(
+      /:[\s]*([A-Za-z_$][A-Za-z0-9_$.<>[\]]*(?:\s*\|[^=,;)}]*)?)\s*(?=[=,;)}])/g,
+      '',
+    );
   }
   return out;
 }
@@ -51,7 +56,8 @@ function stripTypeAnnotations(line: string): string {
 /** 在原文里定位与转译行等价的行号（1 基）；找不到返回 null */
 function findOriginalLine(program: string, jsLine: string): number | null {
   const target = compact(jsLine);
-  if (target === '' || target === '}' || target === '{' || target === ');' || target === '];') return null;
+  if (target === '' || target === '}' || target === '{' || target === ');' || target === '];')
+    return null;
 
   const lines = program.split(/\r\n|\r|\n/);
   const exact: number[] = [];
@@ -106,7 +112,7 @@ export function rewriteRuntimeStack(
 
       const reported = Number(match[1]);
       const column = Number(match[2]);
-      // new Function body: line 1 = "use strict"; js line J = body line J+1
+      // new Function 函数体：第 1 行 = "use strict"；js 第 J 行 = 函数体第 J+1 行
       const jsLineNumber = reported - 1 - wrapperExtraLines;
       const jsLine = jsLines[Math.max(0, jsLineNumber - 1)]?.trim() ?? '';
       const original = jsLine.trim() === '' ? null : findOriginalLine(program, jsLine);

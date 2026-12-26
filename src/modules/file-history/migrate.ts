@@ -7,19 +7,13 @@
 //     （移入后重写其中 backupPath 的旧绝对路径前缀，保证旧 undo/restore 历史可用）
 // 旧位置不存在则跳过（二次启动零 IO）；单项失败记 warn 不阻断启动。
 
-import {
-  existsSync,
-  readdirSync,
-  renameSync,
-  mkdirSync,
-  statSync,
-  rmSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
-import type { Logger, Environment } from '../../core/types';
+
+import type { Environment, Logger } from '../../core/types';
 import { readEntries, rewriteAllEntries } from './transcript';
 
-export interface MigrationResult {
+interface MigrationResult {
   /** 成功迁入根目录的旧平级目录名（backups/trash/ledger） */
   movedDirs: string[];
   /** 迁入 transcripts/ 的 .jsonl 文件数 */
@@ -81,12 +75,7 @@ function rewriteTranscriptBackupPaths(
  * - 新旧并存（上次迁移中断/用户手动干预）→ 逐项搬移，同名保留新位置版本并记 skipped
  * 搬移后旧目录已空则移除；仍有残留（跳过项）则保留，下次启动继续幂等处理。
  */
-function mergeMoveDir(
-  oldDir: string,
-  newDir: string,
-  name: string,
-  result: MigrationResult,
-): void {
+function mergeMoveDir(oldDir: string, newDir: string, name: string, result: MigrationResult): void {
   mkdirSync(dirname(newDir), { recursive: true });
   if (!existsSync(newDir)) {
     renameSync(oldDir, newDir);
@@ -168,11 +157,7 @@ export function migrateLegacyLayout(
         renameSync(src, dest);
         result.movedTranscripts++;
         // backupPath 前缀重写（undo/restore 依赖备份路径可达，字符串替换不依赖文件存在）
-        result.rewroteEntries += rewriteTranscriptBackupPaths(
-          dest,
-          oldBackupDir,
-          newBackupDir,
-        );
+        result.rewroteEntries += rewriteTranscriptBackupPaths(dest, oldBackupDir, newBackupDir);
       } catch (err) {
         logger.warn('file-history: transcript migration failed', {
           file: ent,

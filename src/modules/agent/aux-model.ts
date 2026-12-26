@@ -5,8 +5,8 @@
 //   - 配置了模型 id 但找不到 → 回退主模型（不阻断主链路）；
 //   - reasoningEffort 为 off/none/空 → 关闭思考，其余原样透传 provider。
 
-import type { ThinkingConfig } from '../llm/types';
 import { resolveSummaryModel } from '../context/compressor';
+import type { ThinkingConfig } from '../llm/types';
 
 /** 推理挡位 → UnifiedRequest.thinking */
 export function effortToThinking(effort: string | undefined): ThinkingConfig {

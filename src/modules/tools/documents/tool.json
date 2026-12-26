@@ -1,21 +1,21 @@
 {
   "name": "documents",
-  "parallelSafe": true,
-  "description": "能力文档库检索工具（只读）。action=list 列出 ~/.moss/agent/documents 下的主题与文档；action=search 按关键词全文检索（返回 路径:行号）；action=read 读取指定文档（path 相对文档库根，如 browser/best-practices.md）。覆盖 browser / computer / ptc / terminal / subagent / memory / mcp / skills / context / safety / musicxml 十一个主题。遇到这些能力的具体接口、推荐流程、失败恢复与验收标准问题时，先检索再执行；文档以当轮工具 schema、用户指令与安全策略为准。",
-  "description_en": "Read-only capability document library. action=list lists topics and documents under ~/.moss/agent/documents; action=search full-text searches by keyword (returns path:line); action=read reads a document (path relative to the library root, e.g. browser/best-practices.md). Covers eleven topics: browser / computer / ptc / terminal / subagent / memory / mcp / skills / context / safety / musicxml. Search these docs before acting on capability details, recommended flows, failure recovery, or acceptance criteria; the current tool schema, user instructions, and safety policy take precedence.",
+  "description": "能力文档库（读 + 维护）。action=list 列出 ~/.moss/agent/documents 下的主题与文档；action=search 按关键词全文检索（返回 路径:行号）；action=read 读取指定文档；action=write 新建或整篇覆盖；action=patch 精确替换（oldText→newText，默认要求唯一命中）；action=append 追加；action=delete 删除（送入系统回收站，INDEX.md 不可删）。写入位置自动解析：当前工作台有 documents 时写工作台目录，否则写 ~/.moss/agent/documents；永不写安装包内目录。覆盖/删除属于写操作，默认需要确认。覆盖 browser / computer / ptc / terminal / subagent / memory / mcp / skills / context / safety / musicxml 十一个主题。遇到这些能力的具体接口、推荐流程、失败恢复与验收标准问题时，先检索再执行；使用中发现文档与实际不符（接口变化、步骤失效、示例过时）时，用 patch/append 立即修正，不要只在回复里说明；文档以当轮工具 schema、用户指令与安全策略为准。",
+  "description_en": "Capability document library (read + maintain). action=list lists topics and documents under ~/.moss/agent/documents; action=search full-text searches by keyword (returns path:line); action=read reads a document; action=write creates or overwrites a document; action=patch replaces exact text (oldText→newText, unique match required by default); action=append appends content; action=delete moves a document to the system trash (INDEX.md is protected). Write location is resolved automatically: the current workspace documents directory when present, otherwise ~/.moss/agent/documents; the installed package directory is never written. Overwrite/delete are write operations and require confirmation by default. Covers eleven topics: browser / computer / ptc / terminal / subagent / memory / mcp / skills / context / safety / musicxml. Search these docs before acting on capability details, recommended flows, failure recovery, or acceptance criteria. When a doc is outdated or wrong (changed interface, broken steps, stale examples), fix it immediately with patch/append rather than only mentioning it in the reply. The current tool schema, user instructions, and safety policy take precedence.",
   "icon": "book-open",
   "annotations": {
-    "readOnlyHint": true,
-    "idempotentHint": true
+    "readOnlyHint": false,
+    "idempotentHint": false,
+    "destructiveHint": true
   },
   "inputSchema": {
     "type": "object",
     "properties": {
       "action": {
         "type": "string",
-        "enum": ["list", "search", "read"],
-        "description": "操作类型：list=列出主题与文档；search=关键词检索；read=读取文档",
-        "description_en": "Operation: list = list topics/documents; search = keyword search; read = read a document"
+        "enum": ["list", "search", "read", "write", "patch", "append", "delete"],
+        "description": "操作类型：list=列出主题与文档；search=关键词检索；read=读取文档；write=新建或整篇覆盖；patch=精确替换；append=追加；delete=删除（送回收站）",
+        "description_en": "Operation: list = list topics/documents; search = keyword search; read = read a document; write = create/overwrite; patch = exact replacement; append = append; delete = move to trash"
       },
       "topic": {
         "type": "string",
@@ -29,8 +29,28 @@
       },
       "path": {
         "type": "string",
-        "description": "read：文档相对路径（如 browser/best-practices.md 或 INDEX.md）",
-        "description_en": "read: document path relative to the library root (e.g. browser/best-practices.md or INDEX.md)"
+        "description": "read / write / patch / append / delete：文档相对路径（如 browser/best-practices.md 或 INDEX.md），必须以 .md 结尾",
+        "description_en": "read / write / patch / append / delete: document path relative to the library root (e.g. browser/best-practices.md or INDEX.md); must end with .md"
+      },
+      "content": {
+        "type": "string",
+        "description": "write / append：完整 Markdown 内容；write 为整篇覆盖，append 为追加到文末",
+        "description_en": "write / append: Markdown content; write overwrites the whole file, append adds it to the end"
+      },
+      "oldText": {
+        "type": "string",
+        "description": "patch：要被替换的原文，必须与文件内容完全一致（含空白与换行）",
+        "description_en": "patch: exact original text to replace (including whitespace and newlines)"
+      },
+      "newText": {
+        "type": "string",
+        "description": "patch：替换后的文本；空字符串表示删除该段",
+        "description_en": "patch: replacement text; an empty string removes the matched segment"
+      },
+      "replaceAll": {
+        "type": "boolean",
+        "description": "patch：oldText 命中多处时是否全部替换（默认 false；多处命中且未开启会报错）",
+        "description_en": "patch: replace all matches when oldText occurs multiple times (default false; multiple matches without this flag return an error)"
       }
     },
     "required": ["action"],

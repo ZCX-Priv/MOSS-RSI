@@ -1,0 +1,41 @@
+{
+  "compilerOptions": {
+    "target": "es2023",
+    "module": "esnext",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["vite/client", "node"],
+    "skipLibCheck": true,
+
+    /* 路径别名：仅保留 @/* 供 shadcn CLI 兼容；代码内统一使用相对路径，禁止使用别名 */
+    "paths": {
+      "@/*": ["./src/*"],
+      /* UI/GUI 位于 WebUI 同级目录：外部依赖统一解析到 WebUI/node_modules */
+      "react": ["./node_modules/@types/react"],
+      "react/jsx-runtime": ["./node_modules/@types/react/jsx-runtime"],
+      "react/jsx-dev-runtime": ["./node_modules/@types/react/jsx-dev-runtime"],
+      "react-i18next": ["./node_modules/react-i18next"]
+    },
+
+    /* Bundler mode */
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": false,
+    "moduleDetection": "force",
+    "noEmit": true,
+
+    /* JSX */
+    "jsx": "react-jsx",
+
+    /* Linting */
+    "strict": true,
+    "noImplicitAny": true,
+    "strictNullChecks": true,
+    "forceConsistentCasingInFileNames": true,
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "noFallthroughCasesInSwitch": true,
+    "erasableSyntaxOnly": false
+  },
+  "include": ["src", "../GUI/src"],
+  "exclude": ["node_modules", "dist", "src/**/*.test.ts"]
+}

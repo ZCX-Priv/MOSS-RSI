@@ -38,7 +38,7 @@ export interface UnifiedToolCall {
   };
 }
 
-export type UnifiedMessageRole = 'system' | 'user' | 'assistant' | 'tool';
+type UnifiedMessageRole = 'system' | 'user' | 'assistant' | 'tool';
 
 /** 随消息发送的图片（data 为纯 base64，不含 data URI 前缀） */
 export interface UnifiedImage {

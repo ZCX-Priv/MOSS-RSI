@@ -7,13 +7,18 @@
 // - 完整 zod 校验延后到后台（且仅在配置文件指纹变化时执行），失败回退默认配置；
 // - 配置文件的 watch 也延后启动，不占启动关键路径。
 
+import { join } from 'node:path';
+
+import { DEFAULT_CONTEXT_CONFIG } from '../modules/context/types';
+import { DEFAULT_FILE_HISTORY_CONFIG } from '../modules/file-history/types';
+import { DEFAULT_FILESYS_CONFIG } from '../modules/filesys/types';
+import { buildToolsDefaults } from '../modules/tools/manifest';
+import { atomicWriteFile } from '../utils/fs-atomic';
 import { setBackendLocale, t } from './i18n';
 import { migrateLegacyApiConfig, stripRemovedProviders } from './provider-utils';
-import { join } from 'node:path';
-import { atomicWriteFile } from '../utils/fs-atomic';
 import type {
-  AppConfig,
   ApiConfig,
+  AppConfig,
   ConfigService,
   Environment,
   EventBus,
@@ -21,10 +26,6 @@ import type {
   Logger,
   LogLevel,
 } from './types';
-import { buildToolsDefaults } from '../modules/tools/manifest';
-import { DEFAULT_FILE_HISTORY_CONFIG } from '../modules/file-history/types';
-import { DEFAULT_FILESYS_CONFIG } from '../modules/filesys/types';
-import { DEFAULT_CONTEXT_CONFIG } from '../modules/context/types';
 
 /** 校验指纹文件（记录最近一次 zod 校验成功时的文件 mtime+size） */
 const VALIDATED_MARKER = '.validated.json';
@@ -42,6 +43,7 @@ export function defaultAppConfig(): AppConfig {
     version: 1,
     server: { host: '127.0.0.1', port: 7766, autoPort: true, locale: 'zh' },
     daemon: { enabled: true },
+    ui: {},
     general: {
       autoTitle: { enabled: true, model: '', reasoningEffort: 'off' },
       thinkingTranslation: {
@@ -85,7 +87,13 @@ export function defaultAppConfig(): AppConfig {
     tools: buildToolsDefaults() as AppConfig['tools'],
     mcpServers: {},
     mcp: { callTimeoutMs: 120000, allowSampling: true },
-    mcpServer: { enabled: false, allowedTools: [], responseMode: 'sse', exposeInternalTools: false, trackSummary: true },
+    mcpServer: {
+      enabled: false,
+      allowedTools: [],
+      responseMode: 'sse',
+      exposeInternalTools: false,
+      trackSummary: true,
+    },
     skills: {},
     security: { authToken: '', bindLocalhostOnly: true },
     remote: { enabled: false, lanEnabled: true, lanPasswordEnabled: true, lanIpOverride: '' },
@@ -128,7 +136,7 @@ export function defaultAppConfig(): AppConfig {
   };
 }
 
-export function defaultApiConfig(): ApiConfig {
+function defaultApiConfig(): ApiConfig {
   return {
     version: 2,
     providers: [],
@@ -289,8 +297,10 @@ class ConfigServiceImpl implements ConfigService {
     const newApp = await this.readAndValidateApp(appPath);
     const newApi = await this.readAndValidateApi(apiPath);
     // 内容对比守卫：与内存中配置逐字对比，未变化的文件跳过通知。
-    const appChanged = this.appConfig === null || JSON.stringify(newApp) !== JSON.stringify(this.appConfig);
-    const apiChanged = this.apiConfig === null || JSON.stringify(newApi) !== JSON.stringify(this.apiConfig);
+    const appChanged =
+      this.appConfig === null || JSON.stringify(newApp) !== JSON.stringify(this.appConfig);
+    const apiChanged =
+      this.apiConfig === null || JSON.stringify(newApi) !== JSON.stringify(this.apiConfig);
     this.setAppConfig(newApp);
     this.setApiConfig(newApi);
     this.applyLocale();
@@ -362,7 +372,9 @@ class ConfigServiceImpl implements ConfigService {
     try {
       raw = JSON.parse(text);
     } catch (err) {
-      throw new Error(t('config.configJsonInvalid', { error: err instanceof Error ? err.message : String(err) }));
+      throw new Error(
+        t('config.configJsonInvalid', { error: err instanceof Error ? err.message : String(err) }),
+      );
     }
     const record = raw as Record<string, unknown>;
     migrateLegacyLogLevel(record);
@@ -380,7 +392,9 @@ class ConfigServiceImpl implements ConfigService {
     try {
       raw = JSON.parse(text);
     } catch (err) {
-      throw new Error(t('config.apiJsonInvalid', { error: err instanceof Error ? err.message : String(err) }));
+      throw new Error(
+        t('config.apiJsonInvalid', { error: err instanceof Error ? err.message : String(err) }),
+      );
     }
     let dirty = false;
     if (migrateLegacyApiConfig(raw as Record<string, unknown>)) {
@@ -406,7 +420,9 @@ class ConfigServiceImpl implements ConfigService {
     try {
       raw = JSON.parse(text);
     } catch (err) {
-      throw new Error(t('config.configJsonInvalid', { error: err instanceof Error ? err.message : String(err) }));
+      throw new Error(
+        t('config.configJsonInvalid', { error: err instanceof Error ? err.message : String(err) }),
+      );
     }
     migrateLegacyLogLevel(raw as Record<string, unknown>);
     migrateLegacyShellNaming(raw as Record<string, unknown>);
@@ -417,7 +433,7 @@ class ConfigServiceImpl implements ConfigService {
     const result = appConfigSchema.safeParse(raw);
     if (!result.success) {
       const issues = result.error.issues
-        .map(i => `  - ${i.path.join('.')}: ${i.message}`)
+        .map((i) => `  - ${i.path.join('.')}: ${i.message}`)
         .join('\n');
       throw new Error(t('config.configJsonValidationFailed', { issues }));
     }
@@ -430,7 +446,9 @@ class ConfigServiceImpl implements ConfigService {
     try {
       raw = JSON.parse(text);
     } catch (err) {
-      throw new Error(t('config.apiJsonInvalid', { error: err instanceof Error ? err.message : String(err) }));
+      throw new Error(
+        t('config.apiJsonInvalid', { error: err instanceof Error ? err.message : String(err) }),
+      );
     }
     if (migrateLegacyApiConfig(raw as Record<string, unknown>)) {
       this.logger.info(t('config.apiConfigMigrated'));
@@ -440,7 +458,7 @@ class ConfigServiceImpl implements ConfigService {
     const result = apiConfigSchema.safeParse(raw);
     if (!result.success) {
       const issues = result.error.issues
-        .map(i => `  - ${i.path.join('.')}: ${i.message}`)
+        .map((i) => `  - ${i.path.join('.')}: ${i.message}`)
         .join('\n');
       throw new Error(t('config.apiJsonValidationFailed', { issues }));
     }
@@ -489,10 +507,7 @@ class ConfigServiceImpl implements ConfigService {
     const api = this.fs.stat(apiPath);
     if (!app || !api) return;
     try {
-      this.fs.writeText(
-        this.markerPath(),
-        JSON.stringify({ version: 1, app, api }, null, 2),
-      );
+      this.fs.writeText(this.markerPath(), JSON.stringify({ version: 1, app, api }, null, 2));
     } catch {
       // 指纹写失败只影响下次启动是否重复校验，不影响运行
     }
@@ -528,9 +543,7 @@ class ConfigServiceImpl implements ConfigService {
 
   private startWatcher(appPath: string, apiPath: string): void {
     try {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
       const fs = require('node:fs');
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
       const { basename } = require('node:path');
       // 监听目录而非单个文件：编辑器/同步盘的原子替换（写临时文件后 rename）会让
       // fs.watch(file) 丢失后续事件，目录监听不受影响
@@ -544,7 +557,7 @@ class ConfigServiceImpl implements ConfigService {
         const which = Array.from(pending).join(',') || 'unknown';
         pending.clear();
         this.logger.debug(t('config.fileChangedReloading', { which }));
-        this.reload().catch(err => {
+        this.reload().catch((err) => {
           this.logger.error(t('config.reloadFailed'), {
             error: err instanceof Error ? err.message : String(err),
           });
@@ -622,7 +635,12 @@ function migrateLegacyShellNaming(raw: Record<string, unknown> | null): void {
   }
 
   const filesys = raw.filesys as Record<string, unknown> | undefined;
-  if (filesys && typeof filesys === 'object' && 'shellWatch' in filesys && !('terminalWatch' in filesys)) {
+  if (
+    filesys &&
+    typeof filesys === 'object' &&
+    'shellWatch' in filesys &&
+    !('terminalWatch' in filesys)
+  ) {
     filesys.terminalWatch = filesys.shellWatch;
     delete filesys.shellWatch;
   }
@@ -675,9 +693,7 @@ function deepMerge(target: unknown, patch: unknown): unknown {
 // ============================================================================
 
 function createNodeFsOps(): FsOps {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
   const fs = require('node:fs');
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
   const path = require('node:path');
   return {
     exists: (p: string) => {
@@ -717,5 +733,4 @@ export function createConfigService(
   return new ConfigServiceImpl(env, eventBus, logger, createNodeFsOps());
 }
 
-export type { FsOps };
 export type { LogLevel };

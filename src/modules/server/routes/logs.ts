@@ -4,19 +4,21 @@
 //   GET  /api/logs         日志行查询（file/minLevel/search/limit/offset 过滤分页，最新优先）
 //   POST /api/logs/cleanup 立即清理过期日志
 
-import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
+import type { LogLevel, LogService } from '../../../core/types';
 import { ServiceNames } from '../../../core/types';
-import type { LogService, LogLevel } from '../../../core/types';
+import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
 
 const VALID_LEVELS: readonly LogLevel[] = ['debug', 'info', 'warn', 'error', 'fatal'];
 
-function resolveLogService(services: { tryResolve: <T>(name: string) => T | null }): LogService | null {
+function resolveLogService(services: {
+  tryResolve: <T>(name: string) => T | null;
+}): LogService | null {
   return services.tryResolve<LogService>(ServiceNames.LOGGER);
 }
 
-export function createLogFilesHandler(
-  services: { tryResolve: <T>(name: string) => T | null },
-): RouteHandler {
+export function createLogFilesHandler(services: {
+  tryResolve: <T>(name: string) => T | null;
+}): RouteHandler {
   return async (_req: HttpRequest): Promise<HttpResponse> => {
     const log = resolveLogService(services);
     if (!log) {
@@ -26,9 +28,9 @@ export function createLogFilesHandler(
   };
 }
 
-export function createQueryLogsHandler(
-  services: { tryResolve: <T>(name: string) => T | null },
-): RouteHandler {
+export function createQueryLogsHandler(services: {
+  tryResolve: <T>(name: string) => T | null;
+}): RouteHandler {
   return async (req: HttpRequest): Promise<HttpResponse> => {
     const log = resolveLogService(services);
     if (!log) {
@@ -57,9 +59,9 @@ export function createQueryLogsHandler(
   };
 }
 
-export function createCleanupLogsHandler(
-  services: { tryResolve: <T>(name: string) => T | null },
-): RouteHandler {
+export function createCleanupLogsHandler(services: {
+  tryResolve: <T>(name: string) => T | null;
+}): RouteHandler {
   return async (_req: HttpRequest): Promise<HttpResponse> => {
     const log = resolveLogService(services);
     if (!log) {

@@ -13,11 +13,12 @@
 // 包内 agent/workspace/ 只作为播种源；运行期唯一加载源是用户目录。
 // 安装状态写入用户目录的 .install.json，绝不写入包内目录。
 
-import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+
 import type { Environment, Logger } from '../../../core/types';
-import { seedBuiltinAgentPrompts } from './agent-seed';
 import type { McpMarketEnvField, McpMarketSource } from '../../mcp/market';
+import { seedBuiltinAgentPrompts } from './agent-seed';
 
 /** 工作台 id：文件夹名，限制为安全的小写标识 */
 export const WORKSPACE_ID_RE = /^[a-z0-9][a-z0-9-]*$/;
@@ -61,7 +62,7 @@ export interface WorkspaceMcpRef {
   envFields?: McpMarketEnvField[];
 }
 
-export interface WorkspaceInstallState {
+interface WorkspaceInstallState {
   version: 1;
   installedAt: string;
   skills: string[];
@@ -144,7 +145,9 @@ function normalizeEnvFields(raw: unknown): McpMarketEnvField[] {
     out.push({
       name,
       ...(asTrimmedString(obj.label) ? { label: asTrimmedString(obj.label) } : {}),
-      ...(asTrimmedString(obj.description) ? { description: asTrimmedString(obj.description) } : {}),
+      ...(asTrimmedString(obj.description)
+        ? { description: asTrimmedString(obj.description) }
+        : {}),
       required: obj.required === true,
       secret: obj.secret === true,
       ...(typeof obj.default === 'string' ? { default: obj.default } : {}),
@@ -217,7 +220,8 @@ function normalizeMcpRefs(raw: unknown): WorkspaceMcpRef[] {
         marketSourceRaw === 'official' || marketSourceRaw === 'modelscope'
           ? marketSourceRaw
           : 'mcpmarket';
-      const prefer = obj.prefer === 'stdio' ? 'stdio' : obj.prefer === 'remote' ? 'remote' : undefined;
+      const prefer =
+        obj.prefer === 'stdio' ? 'stdio' : obj.prefer === 'remote' ? 'remote' : undefined;
       const requiredEnv = asStringList(obj.requiredEnv).filter((key) =>
         /^[A-Za-z_][A-Za-z0-9_]*$/.test(key),
       );

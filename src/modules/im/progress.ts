@@ -4,6 +4,7 @@
 // 纯函数、无 IO，便于单测。
 
 import { isAbsolute, relative, resolve, sep } from 'node:path';
+
 import type { ToolResult } from '../tools/types';
 
 const PATH_LIMIT = 80;
@@ -16,7 +17,7 @@ const MAX_CODE_CALLS = 6;
 const FAILED_SUFFIX = '（失败）';
 
 /** 一次工具调用的播报输入 */
-export interface ToolProgressInput {
+interface ToolProgressInput {
   toolName: string;
   args: Record<string, unknown>;
   /** 会话工作目录（绝对路径时才能相对化；__system__ 等逻辑作用域保持原样） */
@@ -81,12 +82,18 @@ function displayPath(value: unknown, cwd: string): string {
   if (!isAbsolute(cwd)) return truncate(raw, PATH_LIMIT);
   const abs = isAbsolute(raw) ? raw : resolve(cwd, raw);
   const rel = relative(cwd, abs);
-  const shown = rel === '' ? '.' : rel.startsWith('..') || isAbsolute(rel) ? raw : rel.split(sep).join('/');
+  const shown =
+    rel === '' ? '.' : rel.startsWith('..') || isAbsolute(rel) ? raw : rel.split(sep).join('/');
   return truncate(shown, PATH_LIMIT);
 }
 
 /** 单文件单行；多文件「已读取N个文件：」+ 每行一个路径 */
-function fileListText(prefix: string, paths: string[], unit: string, isError: boolean): string | null {
+function fileListText(
+  prefix: string,
+  paths: string[],
+  unit: string,
+  isError: boolean,
+): string | null {
   if (paths.length === 0) return null;
   // 单行由外层统一追加失败后缀；多行把后缀放在首行的数量后
   if (paths.length === 1) return `${prefix} ${paths[0]}`;
@@ -170,22 +177,42 @@ function computerText(args: Record<string, unknown>): string | null {
   const action = textOf(args.action);
   const target = computerTarget(args);
   switch (action) {
-    case 'status': return '已检查驱动状态';
-    case 'list_apps': return '已列出应用';
-    case 'list_windows': return '已列出窗口';
-    case 'get_window_state': return '已读取窗口内容';
-    case 'get_desktop_state': return '已读取桌面内容';
-    case 'get_screen_size': return '已获取屏幕尺寸';
-    case 'get_cursor_position': return '已获取光标位置';
-    case 'zoom': return '已放大查看';
-    case 'focus': return `已聚焦${target}`;
-    case 'click': return `已点击${target}`;
-    case 'double_click': return `已双击${target}`;
-    case 'right_click': return `已右键点击${target}`;
-    case 'drag': return `已拖拽${target}`;
+    case 'status':
+      return '已检查驱动状态';
+    case 'list_apps':
+      return '已列出应用';
+    case 'list_windows':
+      return '已列出窗口';
+    case 'get_window_state':
+      return '已读取窗口内容';
+    case 'get_desktop_state':
+      return '已读取桌面内容';
+    case 'get_screen_size':
+      return '已获取屏幕尺寸';
+    case 'get_cursor_position':
+      return '已获取光标位置';
+    case 'zoom':
+      return '已放大查看';
+    case 'focus':
+      return `已聚焦${target}`;
+    case 'click':
+      return `已点击${target}`;
+    case 'double_click':
+      return `已双击${target}`;
+    case 'right_click':
+      return `已右键点击${target}`;
+    case 'drag':
+      return `已拖拽${target}`;
     case 'scroll': {
       const direction = textOf(args.direction);
-      const label = direction === 'up' ? '上' : direction === 'left' ? '左' : direction === 'right' ? '右' : '下';
+      const label =
+        direction === 'up'
+          ? '上'
+          : direction === 'left'
+            ? '左'
+            : direction === 'right'
+              ? '右'
+              : '下';
       return `已向${label}滚动`;
     }
     case 'type_text': {
@@ -212,8 +239,10 @@ function computerText(args: Record<string, unknown>): string | null {
       const app = textOf(args.app);
       return app ? `已关闭「${truncate(app, QUERY_LIMIT)}」` : '已关闭应用';
     }
-    case 'clipboard_read': return '已读取剪贴板';
-    case 'clipboard_write': return '已写入剪贴板';
+    case 'clipboard_read':
+      return '已读取剪贴板';
+    case 'clipboard_write':
+      return '已写入剪贴板';
     case 'run_steps': {
       const steps = Array.isArray(args.steps) ? args.steps.length : 0;
       return steps > 0 ? `已连续执行 ${steps} 步操作` : '已执行连续操作';
@@ -222,7 +251,8 @@ function computerText(args: Record<string, unknown>): string | null {
       const ms = numberText(args.wait_ms);
       return ms ? `已等待 ${ms} 毫秒` : '已等待';
     }
-    default: return null;
+    default:
+      return null;
   }
 }
 
@@ -242,15 +272,20 @@ function browserText(args: Record<string, unknown>): string | null {
   const action = textOf(args.action);
   const target = browserTarget(args);
   switch (action) {
-    case 'status': return '已检查浏览器状态';
-    case 'setup': return '已安装浏览器扩展';
+    case 'status':
+      return '已检查浏览器状态';
+    case 'setup':
+      return '已安装浏览器扩展';
     case 'open': {
       const url = textOf(args.url);
       return url ? `已打开 ${truncate(url, PATH_LIMIT)}` : '已打开浏览器';
     }
-    case 'tabs': return '已列出标签页';
-    case 'focus': return '已切换标签页';
-    case 'close': return '已关闭标签页';
+    case 'tabs':
+      return '已列出标签页';
+    case 'focus':
+      return '已切换标签页';
+    case 'close':
+      return '已关闭标签页';
     case 'navigate': {
       if (args.back === true) return '已后退';
       if (args.forward === true) return '已前进';
@@ -258,10 +293,14 @@ function browserText(args: Record<string, unknown>): string | null {
       const url = textOf(args.url);
       return url ? `已访问 ${truncate(url, PATH_LIMIT)}` : '已切换页面';
     }
-    case 'snapshot': return '已读取页面结构';
-    case 'screenshot': return '已截图';
-    case 'click': return target ? `已点击${target}` : '已点击页面';
-    case 'hover': return target ? `已悬停${target}` : '已悬停页面元素';
+    case 'snapshot':
+      return '已读取页面结构';
+    case 'screenshot':
+      return '已截图';
+    case 'click':
+      return target ? `已点击${target}` : '已点击页面';
+    case 'hover':
+      return target ? `已悬停${target}` : '已悬停页面元素';
     case 'type': {
       const text = textOf(args.text);
       return text ? `已输入「${truncate(text, TEXT_LIMIT)}」` : '已输入文字';
@@ -272,7 +311,9 @@ function browserText(args: Record<string, unknown>): string | null {
     }
     case 'select': {
       const values = stringsOf(args.values);
-      return values.length > 0 ? `已选择「${truncate(values.join('、'), TEXT_LIMIT)}」` : '已选择选项';
+      return values.length > 0
+        ? `已选择「${truncate(values.join('、'), TEXT_LIMIT)}」`
+        : '已选择选项';
     }
     case 'scroll': {
       const deltaX = typeof args.delta_x === 'number' ? args.delta_x : 0;
@@ -280,11 +321,16 @@ function browserText(args: Record<string, unknown>): string | null {
       if (Math.abs(deltaX) > Math.abs(deltaY)) return deltaX > 0 ? '已向右滚动' : '已向左滚动';
       return deltaY >= 0 ? '已向下滚动' : '已向上滚动';
     }
-    case 'drag': return '已拖拽页面元素';
-    case 'evaluate': return '已执行页面脚本';
-    case 'wait': return '已等待页面就绪';
-    case 'console': return '已读取控制台';
-    default: return null;
+    case 'drag':
+      return '已拖拽页面元素';
+    case 'evaluate':
+      return '已执行页面脚本';
+    case 'wait':
+      return '已等待页面就绪';
+    case 'console':
+      return '已读取控制台';
+    default:
+      return null;
   }
 }
 
@@ -307,7 +353,7 @@ function buildProgressText(
   switch (toolName) {
     case 'read': {
       const paths = [...stringsOf(args.path), ...stringsOf(args.paths)]
-        .map(path => displayPath(path, cwd))
+        .map((path) => displayPath(path, cwd))
         .filter(Boolean);
       return fileListText('已读取', paths, '个文件', isError);
     }
@@ -317,16 +363,16 @@ function buildProgressText(
     }
     case 'edit': {
       const files = Array.isArray(args.files)
-        ? args.files.map(item => (isRecord(item) ? textOf(item.path) : textOf(item)))
+        ? args.files.map((item) => (isRecord(item) ? textOf(item.path) : textOf(item)))
         : [];
       const paths = [...stringsOf(args.path), ...files]
-        .map(path => displayPath(path, cwd))
+        .map((path) => displayPath(path, cwd))
         .filter(Boolean);
       return fileListText('已编辑', paths, '个文件', isError);
     }
     case 'delete': {
       const paths = [...stringsOf(args.path), ...stringsOf(args.paths)]
-        .map(path => displayPath(path, cwd))
+        .map((path) => displayPath(path, cwd))
         .filter(Boolean);
       return fileListText('已删除', paths, '项', isError);
     }
@@ -362,14 +408,22 @@ function buildProgressText(
       const action = textOf(args.action);
       const command = truncate(textOf(args.command), COMMAND_LIMIT);
       switch (action) {
-        case 'exec': return command ? `已执行命令：${command}` : '已执行命令';
-        case 'create': return '已创建终端';
-        case 'send': return command ? `已向终端发送：${command}` : '已向终端发送输入';
-        case 'read': return '已读取终端输出';
-        case 'list': return '已列出终端';
-        case 'kill': return '已关闭终端';
-        case 'restart': return '已重启终端';
-        default: return '已操作终端';
+        case 'exec':
+          return command ? `已执行命令：${command}` : '已执行命令';
+        case 'create':
+          return '已创建终端';
+        case 'send':
+          return command ? `已向终端发送：${command}` : '已向终端发送输入';
+        case 'read':
+          return '已读取终端输出';
+        case 'list':
+          return '已列出终端';
+        case 'kill':
+          return '已关闭终端';
+        case 'restart':
+          return '已重启终端';
+        default:
+          return '已操作终端';
       }
     }
     case 'computer': {
@@ -420,13 +474,20 @@ function buildProgressText(
       const action = textOf(args.action);
       const title = truncate(textOf(args.title), QUERY_LIMIT);
       switch (action) {
-        case 'create': return title ? `已创建自动化任务「${title}」` : '已创建自动化任务';
-        case 'update': return title ? `已更新自动化任务「${title}」` : '已更新自动化任务';
-        case 'delete': return '已删除自动化任务';
-        case 'trigger': return title ? `已触发自动化任务「${title}」` : '已触发自动化任务';
-        case 'pause': return title ? `已暂停自动化任务「${title}」` : '已暂停自动化任务';
-        case 'resume': return title ? `已恢复自动化任务「${title}」` : '已恢复自动化任务';
-        default: return '已查看自动化任务';
+        case 'create':
+          return title ? `已创建自动化任务「${title}」` : '已创建自动化任务';
+        case 'update':
+          return title ? `已更新自动化任务「${title}」` : '已更新自动化任务';
+        case 'delete':
+          return '已删除自动化任务';
+        case 'trigger':
+          return title ? `已触发自动化任务「${title}」` : '已触发自动化任务';
+        case 'pause':
+          return title ? `已暂停自动化任务「${title}」` : '已暂停自动化任务';
+        case 'resume':
+          return title ? `已恢复自动化任务「${title}」` : '已恢复自动化任务';
+        default:
+          return '已查看自动化任务';
       }
     }
     // todo 已有清单推送、ask 已有提问消息、agent 走子智能体批次播报

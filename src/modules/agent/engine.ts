@@ -1,25 +1,40 @@
 // src/modules/agent/engine.ts
 // Agent ReAct 循环引擎。
 
+import { existsSync, type FSWatcher, mkdirSync, statSync, watch, writeFileSync } from 'node:fs';
+import { totalmem } from 'node:os';
+import { isAbsolute, join, resolve as resolvePath } from 'node:path';
+
 import { t } from '../../core/i18n';
 import { flattenModels } from '../../core/provider-utils';
-import { statSync, watch, mkdirSync, existsSync, writeFileSync, type FSWatcher } from 'node:fs';
-import { isAbsolute, join, resolve as resolvePath } from 'node:path';
-import { totalmem } from 'node:os';
-import { Semaphore } from '../../utils/semaphore';
-import { isRecentInternalWrite } from '../../utils/internal-writes';
-import { buildTools } from './context';
-import { SessionStore, type ContextFile, type Session } from './session';
-import { TaskStore, type TaskItem, type TaskGroup } from './task-store';
-import { LiveDraftStore, type LiveDraft } from './live-draft';
-import { ThinkingTranslator } from './thinking-translator';
-import { computeHistorySlice, describeSlice } from './history-page';
-import { searchHistoryDocs, type HistorySearchDoc } from './history-search';
-import type { UnifiedRequest, UnifiedMessage, ThinkingConfig } from '../llm/types';
 import type {
-  AgentMessage,
+  ApiConfig,
+  ConfigService,
+  Environment,
+  EventBus,
+  Logger,
+  ServiceRegistry,
+} from '../../core/types';
+import { ServiceNames } from '../../core/types';
+import { isRecentInternalWrite } from '../../utils/internal-writes';
+import { Semaphore } from '../../utils/semaphore';
+import type { AgentBus } from '../agent-bus/types';
+import { estimateTextTokens } from '../context/budgeter/estimator';
+import type { PromptExtraSection } from '../context/compiler';
+import {
+  buildRequestView,
+  buildStaticSystemPrompt,
+  ENV_CONTEXT_MSG_NAME,
+  MAX_TURNS_NOTICE_MSG_NAME,
+  todayDate,
+} from '../context/compiler';
+import { loadPromptFileOrNull, renderTemplate } from '../context/prompt-loader';
+import { buildClampedToolResult, DEFAULT_TOOL_RESULT_MAX_BYTES } from '../context/tool-results';
+import type { ContextMessage } from '../context/types';
+import type {
   AgentEngine,
   AgentEvent,
+  AgentMessage,
   AgentProfileLike,
   AgentRegistryLike,
   AgentRunInput,
@@ -31,42 +46,43 @@ import type {
   RunPhase,
   RunStats,
   TruncatePreview,
-  TruncateResult,
   TruncateRestoreResult,
+  TruncateResult,
   WorkspaceRegistryLike,
 } from '../contracts';
-import type { AgentBus } from '../agent-bus/types';
-import type { AutoModelState, ModelArchiveService } from '../model-archive/types';
-import { availableLevels, defaultEffort } from '../model-archive/selector';
-import type { LLMRouter, ToolRegistry, MCPManager, FileHistoryService, FilesysService } from '../contracts';
+import type {
+  FileHistoryService,
+  FilesysService,
+  LLMRouter,
+  MCPManager,
+  ToolRegistry,
+} from '../contracts';
 import type { SafetyService } from '../contracts';
-import type { PermissionMode, RiskClass, SafetyDecision } from '../safety/types';
+import type { FileChangeEvent } from '../filesys/types';
+import type { HooksEngineServiceImpl } from '../hooks/service';
+import type { ThinkingConfig, UnifiedMessage, UnifiedRequest } from '../llm/types';
+import type { MemoryEngineServiceImpl } from '../memory/service';
+import { availableLevels, defaultEffort } from '../model-archive/selector';
+import type { AutoModelState, ModelArchiveService } from '../model-archive/types';
+import type { RulesEngineServiceImpl } from '../rules/service';
 import { classifyRisk } from '../safety/policy';
 import { SafetyReviewer, type SafetyReviewResult } from '../safety/reviewer';
-import type { FileChangeEvent } from '../filesys/types';
-import type { ConfigService, EventBus, Logger, ServiceRegistry, Environment, ApiConfig } from '../../core/types';
-import { ServiceNames } from '../../core/types';
-import type { AskOutcome, AskPayload, AskQuestion, ToolResult } from '../tools/types';
+import type { PermissionMode, RiskClass, SafetyDecision } from '../safety/types';
 import { lightenToolResultForEvent } from '../server/routes/history-light';
-import { readSessionTodoStore, getSessionTodoPath } from '../tools/todo/shared/store';
-import {
-  buildStaticSystemPrompt,
-  buildRequestView,
-  MAX_TURNS_NOTICE_MSG_NAME,
-  ENV_CONTEXT_MSG_NAME,
-  todayDate,
-} from '../context/compiler';
-import type { PromptExtraSection } from '../context/compiler';
-import { loadPromptFileOrNull, renderTemplate } from '../context/prompt-loader';
-import { buildPtcPromptExtras } from '../tools/run_code/sdk';
 import { isPtcForbiddenTool } from '../tools/run_code/forbidden';
-import type { RulesEngineServiceImpl } from '../rules/service';
-import type { HooksEngineServiceImpl } from '../hooks/service';
-import type { MemoryEngineServiceImpl } from '../memory/service';
+import { buildPtcPromptExtras } from '../tools/run_code/sdk';
+import { getSessionTodoPath, readSessionTodoStore } from '../tools/todo/shared/store';
+import type { AskOutcome, AskPayload, AskQuestion, ToolResult } from '../tools/types';
+import { buildTools } from './context';
+import { computeHistorySlice, describeSlice } from './history-page';
+import { type HistorySearchDoc, searchHistoryDocs } from './history-search';
+import { type LiveDraft, LiveDraftStore } from './live-draft';
+import { type ContextFile, type Session, SessionStore } from './session';
+import { buildSideChatParentContextMessage } from './side-chat-context';
+import { type TaskGroup, type TaskItem, TaskStore } from './task-store';
+import { ThinkingTranslator } from './thinking-translator';
 import { generateSessionTitle } from './title';
 import { summarizeToolResult, type ToolResultMode } from './tool-result-summary';
-import { buildClampedToolResult, DEFAULT_TOOL_RESULT_MAX_BYTES } from '../context/tool-results';
-import { estimateTextTokens } from '../context/budgeter/estimator';
 
 /** 规则引擎关注的文件访问类工具（recordFileAccess 触发源） */
 const FILE_ACCESS_TOOLS = new Set(['read', 'write', 'edit', 'glob', 'grep']);
@@ -214,7 +230,11 @@ function extractResultMode(
 }
 
 /** 并发执行（上限 limit；limit <= 0 表示不限制），保持每个任务的错误隔离由调用方 runOne 负责 */
-async function runWithLimit<T>(items: readonly T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
+async function runWithLimit<T>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<void>,
+): Promise<void> {
   if (limit <= 0) {
     await Promise.all(items.map((item) => fn(item)));
     return;
@@ -299,32 +319,38 @@ export class AgentEngineImpl implements AgentEngine {
   /** filesys 事件订阅取消函数（destroy 时调用） */
   private unsubFilesys: (() => void) | null = null;
   /** pending ask 调用：复合键 sessionId+toolCallId -> { resolve, reject, timer?, sessionId, toolCallId, payload } */
-  private readonly pendingAsks = new Map<string, {
-    resolve: (outcome: AskOutcome) => void;
-    reject: (err: Error) => void;
-    timer: ReturnType<typeof setTimeout> | null;
-    sessionId: string;
-    /** 原始 toolCallId（复合键后缀；对外恢复/回包必须用它，不能暴露复合键） */
-    toolCallId: string;
-    payload: AskPayload;
-  }>();
+  private readonly pendingAsks = new Map<
+    string,
+    {
+      resolve: (outcome: AskOutcome) => void;
+      reject: (err: Error) => void;
+      timer: ReturnType<typeof setTimeout> | null;
+      sessionId: string;
+      /** 原始 toolCallId（复合键后缀；对外恢复/回包必须用它，不能暴露复合键） */
+      toolCallId: string;
+      payload: AskPayload;
+    }
+  >();
 
   /** pending confirm 调用：复合键 sessionId+toolCallId -> { resolve, reject, timer, sessionId, toolCallId, question, ruleSuggestion } */
-  private readonly pendingConfirms = new Map<string, {
-    resolve: (ok: boolean) => void;
-    reject: (err: Error) => void;
-    timer: ReturnType<typeof setTimeout>;
-    sessionId: string;
-    /** 原始 toolCallId（复合键后缀；对外恢复/回包必须用它，不能暴露复合键） */
-    toolCallId: string;
-    question: string;
-    /** 「始终允许」规则建议（confirm-required 事件携带，前端卡片展示） */
-    ruleSuggestion?: string;
-    /** 发起确认的工作目录（「始终允许(本项目)」写入 {cwd}/.moss/permissions.json） */
-    cwd: string;
-    /** 权限来源（主会话 / 子代理），前端中控岛据此区分同时发起的申请 */
-    source: ConfirmSource;
-  }>();
+  private readonly pendingConfirms = new Map<
+    string,
+    {
+      resolve: (ok: boolean) => void;
+      reject: (err: Error) => void;
+      timer: ReturnType<typeof setTimeout>;
+      sessionId: string;
+      /** 原始 toolCallId（复合键后缀；对外恢复/回包必须用它，不能暴露复合键） */
+      toolCallId: string;
+      question: string;
+      /** 「始终允许」规则建议（confirm-required 事件携带，前端卡片展示） */
+      ruleSuggestion?: string;
+      /** 发起确认的工作目录（「始终允许(本项目)」写入 {cwd}/.moss/permissions.json） */
+      cwd: string;
+      /** 权限来源（主会话 / 子代理），前端中控岛据此区分同时发起的申请 */
+      source: ConfirmSource;
+    }
+  >();
 
   /** 自动审查执行器（懒加载：首次需要 review 时解析 LLM 路由并构造） */
   private safetyReviewer: SafetyReviewer | null = null;
@@ -385,9 +411,10 @@ export class AgentEngineImpl implements AgentEngine {
       const memMb = totalmem() / (1024 * 1024);
       const autoLimit = memMb < 2048 ? 2 : 4;
       const configured = agentCfg.maxConcurrentRuns;
-      const limit = typeof configured === 'number' && Number.isFinite(configured)
-        ? Math.max(1, Math.min(8, Math.floor(configured)))
-        : autoLimit;
+      const limit =
+        typeof configured === 'number' && Number.isFinite(configured)
+          ? Math.max(1, Math.min(8, Math.floor(configured)))
+          : autoLimit;
       this.runLimiter = new Semaphore(limit);
     }
     // TaskStore 先建：SessionStore 路径解析依赖总管索引（task↔session 归属目录）。
@@ -413,10 +440,12 @@ export class AgentEngineImpl implements AgentEngine {
    */
   whenReady(): Promise<void> {
     if (!this.readiness) {
-      this.readiness = Promise.all([this.tasks.whenReady(), this.sessions.whenIndexed()]).then(() => {
-        // 索引就绪后启动磁盘热同步（外部修改无需重启后端即可静默生效）
-        this.startTaskWatcher();
-      });
+      this.readiness = Promise.all([this.tasks.whenReady(), this.sessions.whenIndexed()]).then(
+        () => {
+          // 索引就绪后启动磁盘热同步（外部修改无需重启后端即可静默生效）
+          this.startTaskWatcher();
+        },
+      );
     }
     return this.readiness;
   }
@@ -557,7 +586,7 @@ export class AgentEngineImpl implements AgentEngine {
       this.sessions.invalidate(sid);
       // 同一批次里出现的「新增」或磁盘其它目录仍有同名文件 → 内部移组/归位，不是删除
       if (sessionIds.has(sid) || this.sessions.hasSessionFile(sid)) continue;
-      if (this.tasks.deleteTask(sid)) {
+      if (this.deleteTask(sid)) {
         removedTask = true;
         server?.broadcastWS?.({ type: 'task.deleted', payload: { taskId: sid } });
       }
@@ -565,7 +594,7 @@ export class AgentEngineImpl implements AgentEngine {
     if (removedTask) {
       server?.broadcastWS?.({
         type: 'task-groups.changed',
-        payload: { groups: this.tasks.listGroups().filter(group => group.hidden !== true) },
+        payload: { groups: this.tasks.listGroups().filter((group) => group.hidden !== true) },
       });
     }
   }
@@ -581,7 +610,13 @@ export class AgentEngineImpl implements AgentEngine {
     try {
       // 变更路径进 contextFiles（moved：旧路径记录迁移到新路径；delete/move/copy 首次纳入轨迹）
       const reason = e.source as ContextFile['reason'];
-      if (reason === 'write' || reason === 'edit' || reason === 'delete' || reason === 'move' || reason === 'copy') {
+      if (
+        reason === 'write' ||
+        reason === 'edit' ||
+        reason === 'delete' ||
+        reason === 'move' ||
+        reason === 'copy'
+      ) {
         if (e.kind === 'moved' && e.destPath) {
           // move：旧路径记录（相对/绝对形态统一匹配）迁移到新路径，避免旧路径残留被误判为丢失
           this.sessions.migrateContextFilesForMove(e.sessionId, e.absPath, e.destPath);
@@ -601,31 +636,36 @@ export class AgentEngineImpl implements AgentEngine {
       switch (e.kind) {
         case 'created':
           server.sendToSession(e.sessionId, {
-            type: 'file-created', sessionId: e.sessionId,
+            type: 'file-created',
+            sessionId: e.sessionId,
             payload: { path: e.absPath, source: e.source },
           });
           break;
         case 'edited':
           server.sendToSession(e.sessionId, {
-            type: 'file-edited', sessionId: e.sessionId,
+            type: 'file-edited',
+            sessionId: e.sessionId,
             payload: { path: e.absPath, source: e.source },
           });
           break;
         case 'deleted':
           server.sendToSession(e.sessionId, {
-            type: 'file-deleted', sessionId: e.sessionId,
+            type: 'file-deleted',
+            sessionId: e.sessionId,
             payload: { path: e.absPath, source: e.source },
           });
           break;
         case 'moved':
           server.sendToSession(e.sessionId, {
-            type: 'file-moved', sessionId: e.sessionId,
+            type: 'file-moved',
+            sessionId: e.sessionId,
             payload: { path: e.absPath, destPath: e.destPath, source: e.source },
           });
           break;
         case 'terminal-changed':
           server.sendToSession(e.sessionId, {
-            type: 'terminal-changed', sessionId: e.sessionId,
+            type: 'terminal-changed',
+            sessionId: e.sessionId,
             payload: { report: e.report },
           });
           break;
@@ -754,7 +794,10 @@ export class AgentEngineImpl implements AgentEngine {
       const server = this.services.tryResolve<{ broadcastWS?: (message: unknown) => void }>(
         ServiceNames.SERVER_INSTANCE,
       );
-      server?.broadcastWS?.({ type: 'task.updated', payload: { taskId: updated.id, task: updated } });
+      server?.broadcastWS?.({
+        type: 'task.updated',
+        payload: { taskId: updated.id, task: updated },
+      });
       this.logger.info('agent: auto title generated', { sessionId: input.sessionId, title });
     } catch (err) {
       this.logger.warn('agent: auto title generation failed', {
@@ -790,14 +833,14 @@ export class AgentEngineImpl implements AgentEngine {
     // Agent 模板配置：子代理/自定义 Agent 的 systemPrompt / tools / model / maxTurns / maxTokens
     const agentRegistry = this.services.tryResolve<AgentRegistryLike>(ServiceNames.AGENT_REGISTRY);
     const agentProfile: AgentProfileLike | null = input.agentId
-      ? agentRegistry?.get(input.agentId) ?? null
+      ? (agentRegistry?.get(input.agentId) ?? null)
       : null;
     // 工作台：未安装/无效按无工作台处理；unrestricted 工作台只追加提示词，不限制工具
     const workspaceRegistry = this.services.tryResolve<WorkspaceRegistryLike>(
       ServiceNames.WORKSPACE_REGISTRY,
     );
     const workspace = input.workspaceId
-      ? workspaceRegistry?.get(input.workspaceId) ?? null
+      ? (workspaceRegistry?.get(input.workspaceId) ?? null)
       : null;
     const activeWorkspace = workspace?.installed ? workspace : null;
     const restrictedWorkspace =
@@ -807,8 +850,6 @@ export class AgentEngineImpl implements AgentEngine {
       input.model === 'auto' && agentProfile?.model
         ? agentProfile.model
         : (input.model ?? agentProfile?.model ?? cfg.defaultModel);
-
-
 
     this.logger.info(t('agent.runStart'), {
       sessionId,
@@ -934,7 +975,8 @@ export class AgentEngineImpl implements AgentEngine {
             });
             return;
           }
-          const offset = d.toolCalls.find((tc) => tc.id === event.toolCallId)?.arguments.length ?? 0;
+          const offset =
+            d.toolCalls.find((tc) => tc.id === event.toolCallId)?.arguments.length ?? 0;
           onEvent({
             type: 'tool-call-delta',
             sessionId: event.sessionId,
@@ -945,7 +987,11 @@ export class AgentEngineImpl implements AgentEngine {
             offset,
             total: offset + event.argumentsDelta.length,
           });
-          this.liveDraft.appendToolArguments(event.sessionId, event.toolCallId, event.argumentsDelta);
+          this.liveDraft.appendToolArguments(
+            event.sessionId,
+            event.toolCallId,
+            event.argumentsDelta,
+          );
           return;
         }
         case 'tool-call-start': {
@@ -1017,7 +1063,10 @@ export class AgentEngineImpl implements AgentEngine {
         });
         if (promptDecision.decision === 'deny') {
           const msg = `Blocked by hook: ${promptDecision.reason ?? 'prompt denied'}`;
-          this.logger.info('agent: prompt blocked by hook', { sessionId, reason: promptDecision.reason });
+          this.logger.info('agent: prompt blocked by hook', {
+            sessionId,
+            reason: promptDecision.reason,
+          });
           onEvent({ type: 'error', sessionId, message: msg });
           return {
             sessionId,
@@ -1112,7 +1161,9 @@ export class AgentEngineImpl implements AgentEngine {
       sessionId,
       content: userMessage,
       timestamp: persistedUserMessage.timestamp ?? new Date().toISOString(),
-      ...(input.attachments && input.attachments.length > 0 ? { attachments: input.attachments } : {}),
+      ...(input.attachments && input.attachments.length > 0
+        ? { attachments: input.attachments }
+        : {}),
       clientMessageId: userClientMessageId,
       ...(input.runId ? { runId: input.runId } : {}),
     });
@@ -1147,7 +1198,12 @@ export class AgentEngineImpl implements AgentEngine {
     this.sessions.setPermissionMode(session, permissionMode);
 
     // 工具集（含 MCP 工具）
-    let mcpTools: Array<{ server: string; name: string; description?: string; inputSchema?: unknown }> = [];
+    let mcpTools: Array<{
+      server: string;
+      name: string;
+      description?: string;
+      inputSchema?: unknown;
+    }> = [];
     try {
       mcpTools = mcpManager?.listTools() ?? [];
     } catch (err) {
@@ -1259,8 +1315,7 @@ export class AgentEngineImpl implements AgentEngine {
               content: renderTemplate(availableTemplate, {
                 AGENTS: lines.join('\n'),
                 MAX_DEPTH: maxSubagentDepth === 0 ? '不限制' : `${maxSubagentDepth} 层`,
-                MAX_PARALLEL:
-                  maxParallelSubagents === 0 ? '不限制' : String(maxParallelSubagents),
+                MAX_PARALLEL: maxParallelSubagents === 0 ? '不限制' : String(maxParallelSubagents),
               }).trimEnd(),
             });
           }
@@ -1305,6 +1360,8 @@ export class AgentEngineImpl implements AgentEngine {
     let overflowRetried = false;
     // 最后一轮自然结束标记：最后一轮恰好无工具调用时是正常完成，不应判为触顶
     let completedNaturally = false;
+    // 侧边对话：解析父主会话 id，每轮构建只读背景上下文（ephemeral，不持久化）
+    const sideChatParentId = this.tasks.getTask(sessionId)?.sideChatParentId ?? '';
 
     // 会话级累计统计：以 session.lastRunStats 为种子跨 run 累加（刷新/重启后继续累计；
     // 轮/工具结束与 done 时推送 stats-updated）
@@ -1363,6 +1420,11 @@ export class AgentEngineImpl implements AgentEngine {
       currentTurnIndex = turn;
       resetStreamAccount();
 
+      // 侧边对话：每轮重新构建主会话上下文（ephemeral：仅本次请求视图、不持久化、不参与压缩）
+      const sideChatEphemeral = sideChatParentId
+        ? this.buildSideChatParentEphemeral(sideChatParentId)
+        : [];
+
       // 构建请求：context 引擎每轮流水线（env 保障 → 压缩决策 → 缓存对齐视图）
       // 服务不可用/异常时降级为纯函数 fallback（静态提示 + 视图构建，无压缩）
       let messages: UnifiedMessage[];
@@ -1375,6 +1437,7 @@ export class AgentEngineImpl implements AgentEngine {
             maxOutputTokens,
             toolsTokensEstimate,
             ...(promptExtras.length > 0 ? { promptExtras } : {}),
+            ...(sideChatEphemeral.length > 0 ? { ephemeralMessages: sideChatEphemeral } : {}),
           });
           messages = prepared.messages;
           if (prepared.degradedReason) {
@@ -1388,10 +1451,24 @@ export class AgentEngineImpl implements AgentEngine {
             sessionId,
             error: err instanceof Error ? err.message : String(err),
           });
-          messages = this.buildFallbackMessages(session, cwd, model, modelDisplayName, promptExtras);
+          messages = this.buildFallbackMessages(
+            session,
+            cwd,
+            model,
+            modelDisplayName,
+            promptExtras,
+            sideChatEphemeral,
+          );
         }
       } else {
-        messages = this.buildFallbackMessages(session, cwd, model, modelDisplayName, promptExtras);
+        messages = this.buildFallbackMessages(
+          session,
+          cwd,
+          model,
+          modelDisplayName,
+          promptExtras,
+          sideChatEphemeral,
+        );
       }
 
       // 最后一轮收尾提醒：有限轮数模式下，本轮是最后一个允许的轮次时注入 user 提醒
@@ -1427,7 +1504,12 @@ export class AgentEngineImpl implements AgentEngine {
       let thinkingEndMs = -1;
       const computeThinkingMs = (): number | undefined =>
         thinkingStartMs >= 0
-          ? Math.max(0, Math.round((thinkingEndMs >= 0 ? thinkingEndMs : performance.now()) - thinkingStartMs))
+          ? Math.max(
+              0,
+              Math.round(
+                (thinkingEndMs >= 0 ? thinkingEndMs : performance.now()) - thinkingStartMs,
+              ),
+            )
           : undefined;
 
       try {
@@ -1435,7 +1517,10 @@ export class AgentEngineImpl implements AgentEngine {
           if (signal?.aborted) break;
 
           // TTFT：首个内容型 delta（text/thinking/tool_call）
-          if (ttftMs < 0 && (delta.type === 'text' || delta.type === 'thinking' || delta.type === 'tool_call')) {
+          if (
+            ttftMs < 0 &&
+            (delta.type === 'text' || delta.type === 'thinking' || delta.type === 'tool_call')
+          ) {
             ttftMs = performance.now() - turnStart;
           }
 
@@ -1558,7 +1643,13 @@ export class AgentEngineImpl implements AgentEngine {
         // 前端 WS 临时错误消息与持久化历史消息据此同 id → mergeHistory 原位 patch，
         // 实时与刷新后都只有一条错误卡片（根治「运行时两条、刷新后一条」）。
         const errorMessageId = `${turnMessageId}#error`;
-        onEvent({ type: 'error', sessionId, message: msg, providerError: msg, messageId: errorMessageId });
+        onEvent({
+          type: 'error',
+          sessionId,
+          message: msg,
+          providerError: msg,
+          messageId: errorMessageId,
+        });
         finishReason = 'error';
         // 把已收集的文本作为最终输出
         finalText = assistantText || `Error: ${msg}`;
@@ -1730,13 +1821,9 @@ export class AgentEngineImpl implements AgentEngine {
         if (signal?.aborted) {
           // abort 时补一个错误 tool 结果，保持 tool_calls 配对完整
           // 否则 assistant 消息已带 tool_calls 但缺少对应 tool 结果，session 复用时会触发 HTTP 400
-          this.sessions.addToolMessage(
-            session,
-            tc.id,
-            'Error: aborted by user',
-            tc.name,
-            { isError: true },
-          );
+          this.sessions.addToolMessage(session, tc.id, 'Error: aborted by user', tc.name, {
+            isError: true,
+          });
           finishReason = 'aborted';
           abortedInTools = true;
           return;
@@ -1805,7 +1892,8 @@ export class AgentEngineImpl implements AgentEngine {
       // 0 = 不限制；其余钳制到 1..32。这里是同轮启动上限；
       // 实际运行并发由 SubagentRunner 的动态闸门统一控制（sync/async 都生效）。
       const maxConcurrentSubagents =
-        typeof configuredSubagentParallel === 'number' && Number.isFinite(configuredSubagentParallel)
+        typeof configuredSubagentParallel === 'number' &&
+        Number.isFinite(configuredSubagentParallel)
           ? Math.max(0, Math.min(32, Math.floor(configuredSubagentParallel)))
           : MAX_CONCURRENT_SUBAGENT_RUNS;
       const isParallelSafeCall = (p: PreparedToolCall): boolean => {
@@ -1840,7 +1928,10 @@ export class AgentEngineImpl implements AgentEngine {
           if (segment.length > 1) {
             await runWithLimit(segment, maxParallelTools, runOne);
             // 并行完成顺序 ≠ 调用顺序；按 toolCalls 顺序重排结果，模型看到稳定的配对序列
-            this.reorderToolMessages(sessionId, segment.map((s) => s.tc));
+            this.reorderToolMessages(
+              sessionId,
+              segment.map((s) => s.tc),
+            );
           } else if (segment.length === 1) {
             await runOne(segment[0]);
           }
@@ -1857,11 +1948,11 @@ export class AgentEngineImpl implements AgentEngine {
       for (const m of session.messages) {
         if (m.role === 'tool' && m.toolCallId) persistedToolIds.add(m.toolCallId);
       }
-      const missingToolIds = toolCalls.filter(tc => !persistedToolIds.has(tc.id));
+      const missingToolIds = toolCalls.filter((tc) => !persistedToolIds.has(tc.id));
       if (missingToolIds.length > 0) {
         this.logger.warn('agent: detected dangling tool_calls, auto-appending error tool results', {
           sessionId,
-          missing: missingToolIds.map(tc => tc.id),
+          missing: missingToolIds.map((tc) => tc.id),
         });
         for (const tc of missingToolIds) {
           this.sessions.addToolMessage(
@@ -1942,16 +2033,16 @@ export class AgentEngineImpl implements AgentEngine {
     // ===== 钩子事件：Stop（通知型）+ 记忆蒸馏调度（finishReason=stop 时） =====
     if (finishReason === 'stop') {
       if (hooksEngine) {
-        void hooksEngine
-          .dispatch('Stop', { sessionId, cwd })
-          .catch(err => {
-            this.logger.warn('agent: Stop hook failed (fail-open)', {
-              sessionId,
-              error: err instanceof Error ? err.message : String(err),
-            });
+        void hooksEngine.dispatch('Stop', { sessionId, cwd }).catch((err) => {
+          this.logger.warn('agent: Stop hook failed (fail-open)', {
+            sessionId,
+            error: err instanceof Error ? err.message : String(err),
           });
+        });
       }
-      const memoryEngine = this.services.tryResolve<MemoryEngineServiceImpl>(ServiceNames.MEMORY_ENGINE);
+      const memoryEngine = this.services.tryResolve<MemoryEngineServiceImpl>(
+        ServiceNames.MEMORY_ENGINE,
+      );
       if (memoryEngine) {
         try {
           memoryEngine.scheduleDistill(session, cwd);
@@ -1986,8 +2077,13 @@ export class AgentEngineImpl implements AgentEngine {
   // ========================================================================
 
   /** 列出所有会话（供 Server 路由调用） */
-  listSessions(): Array<{ id: string; createdAt: string; updatedAt: string; messageCount: number }> {
-    return this.sessions.list().map(s => ({
+  listSessions(): Array<{
+    id: string;
+    createdAt: string;
+    updatedAt: string;
+    messageCount: number;
+  }> {
+    return this.sessions.list().map((s) => ({
       id: s.id,
       createdAt: s.createdAt,
       updatedAt: s.updatedAt,
@@ -2040,10 +2136,17 @@ export class AgentEngineImpl implements AgentEngine {
     }
     const key = `${sessionId}#${messageKey}`;
     if (this.thinkingTranslations.has(key)) return { started: true };
-    const task = this.runThinkingTranslation(session, message, messageKey, targetLang, {
-      model: translateCfg.model,
-      reasoningEffort: translateCfg.reasoningEffort,
-    }, index)
+    const task = this.runThinkingTranslation(
+      session,
+      message,
+      messageKey,
+      targetLang,
+      {
+        model: translateCfg.model,
+        reasoningEffort: translateCfg.reasoningEffort,
+      },
+      index,
+    )
       .catch((err) => {
         this.logger.warn('agent: thinking translation task failed', {
           sessionId,
@@ -2094,7 +2197,8 @@ export class AgentEngineImpl implements AgentEngine {
     const send = (event: AgentEvent): void => {
       try {
         // 全局广播：子代理会话的订阅者不在主页面连接上，按 sessionId 路由由前端完成
-        if (server?.broadcastWS) server.broadcastWS({ type: event.type, sessionId, payload: { ...event } });
+        if (server?.broadcastWS)
+          server.broadcastWS({ type: event.type, sessionId, payload: { ...event } });
         else server?.sendAgentEvent?.(sessionId, event);
       } catch (err) {
         this.logger.warn('agent: thinking translation broadcast failed', {
@@ -2290,9 +2394,7 @@ export class AgentEngineImpl implements AgentEngine {
       // 它们在模型视图可见，但不应出现在「对话节点」导航中。
       if (m.name) continue;
       const id =
-        typeof m.clientMessageId === 'string' && m.clientMessageId
-          ? m.clientMessageId
-          : `h${i}`;
+        typeof m.clientMessageId === 'string' && m.clientMessageId ? m.clientMessageId : `h${i}`;
       nodes.push({
         id,
         index: i,
@@ -2366,9 +2468,7 @@ export class AgentEngineImpl implements AgentEngine {
       enabled: session.autoModelEnabled === true,
       ...(session.autoModelId ? { modelId: session.autoModelId } : {}),
       ...(selected ? { modelName: selected.name } : {}),
-      ...(session.autoReasoningEffort
-        ? { reasoningEffort: session.autoReasoningEffort }
-        : {}),
+      ...(session.autoReasoningEffort ? { reasoningEffort: session.autoReasoningEffort } : {}),
       ...(session.autoReasoningLabel ? { reasoningLabel: session.autoReasoningLabel } : {}),
       ...(session.autoModelReason ? { reason: session.autoModelReason } : {}),
       ...(session.autoModelFallback ? { fallback: true } : {}),
@@ -2457,8 +2557,7 @@ export class AgentEngineImpl implements AgentEngine {
     // —— 首次自动选择：模型 + 挡位 ——
     if (!service) {
       const app = this.config.getAppConfig();
-      const fallback =
-        available.find((m) => m.id === app.agent.defaultModel) ?? available[0];
+      const fallback = available.find((m) => m.id === app.agent.defaultModel) ?? available[0];
       if (!fallback) {
         throw new Error('没有可用模型：请先在设置中添加服务商/模型并填写 API Key');
       }
@@ -2503,8 +2602,7 @@ export class AgentEngineImpl implements AgentEngine {
       return { modelId: result.modelId, reasoningEffort: result.reasoningEffort };
     } catch (err) {
       const app = this.config.getAppConfig();
-      const fallback =
-        available.find((m) => m.id === app.agent.defaultModel) ?? available[0];
+      const fallback = available.find((m) => m.id === app.agent.defaultModel) ?? available[0];
       if (!fallback) throw err;
       const effort = defaultEffort(fallback);
       this.sessions.setAutoModelSelection(session, {
@@ -2574,15 +2672,20 @@ export class AgentEngineImpl implements AgentEngine {
   // 消息撤回（截断）与恢复（redo）
   // ========================================================================
 
-  previewTruncate(sessionId: string, messageTimestamp: string, content: string): TruncatePreview | null {
+  previewTruncate(
+    sessionId: string,
+    messageTimestamp: string,
+    content: string,
+  ): TruncatePreview | null {
     const session = this.sessions.get(sessionId);
     if (!session) return null;
     // 预览只读：不做任何物理清除（旧版在此 purge 软删除会破坏既有恢复窗口）
     const idx = this.sessions.locateUserMessage(session, messageTimestamp, content);
     if (idx === -1) return null;
 
-    const messagesToRemove = session.messages.slice(idx)
-      .filter(m => !m.deletedAt)
+    const messagesToRemove = session.messages
+      .slice(idx)
+      .filter((m) => !m.deletedAt)
       .map((m, i) => ({
         index: idx + i,
         role: m.role,
@@ -2613,7 +2716,12 @@ export class AgentEngineImpl implements AgentEngine {
           if (e.toolName === 'rollback' || e.rolledBackAt) continue;
           const ts = Date.parse(e.timestamp);
           if (Number.isNaN(ts) || ts < fromMs || ts > toMs) continue;
-          fileChanges.push({ absPath: e.absPath, operation: e.operation, toolName: e.toolName, timestamp: e.timestamp });
+          fileChanges.push({
+            absPath: e.absPath,
+            operation: e.operation,
+            toolName: e.toolName,
+            timestamp: e.timestamp,
+          });
         }
       } else {
         rollbackSkippedReason = 'no-file-history';
@@ -2621,7 +2729,11 @@ export class AgentEngineImpl implements AgentEngine {
     } else {
       rollbackSkippedReason = 'no-timestamp';
     }
-    return { messagesToRemove, fileChanges, ...(rollbackSkippedReason ? { rollbackSkippedReason } : {}) };
+    return {
+      messagesToRemove,
+      fileChanges,
+      ...(rollbackSkippedReason ? { rollbackSkippedReason } : {}),
+    };
   }
 
   async truncateFrom(
@@ -2694,7 +2806,9 @@ export class AgentEngineImpl implements AgentEngine {
     this.sessions.persistSession(session);
 
     // 通知前端
-    const server = this.services.tryResolve<{ sendToSession: (sid: string, msg: unknown) => void }>(ServiceNames.SERVER_INSTANCE);
+    const server = this.services.tryResolve<{ sendToSession: (sid: string, msg: unknown) => void }>(
+      ServiceNames.SERVER_INSTANCE,
+    );
     server?.sendToSession(sessionId, {
       type: 'session-truncated',
       sessionId,
@@ -2751,11 +2865,16 @@ export class AgentEngineImpl implements AgentEngine {
 
     // pop 窗口 + 仅恢复该窗口区间内的消息（更早窗口保持撤回状态）
     session.lastTruncations!.pop();
-    const restoredCount = this.sessions.restoreTruncatedWindow(session, info.truncatedBeforeTimestamp);
+    const restoredCount = this.sessions.restoreTruncatedWindow(
+      session,
+      info.truncatedBeforeTimestamp,
+    );
     // 恢复可能把错误卡片重新带回尾部 → 重算错误态
     this.sessions.recomputeLastError(session);
 
-    const server = this.services.tryResolve<{ sendToSession: (sid: string, msg: unknown) => void }>(ServiceNames.SERVER_INSTANCE);
+    const server = this.services.tryResolve<{ sendToSession: (sid: string, msg: unknown) => void }>(
+      ServiceNames.SERVER_INSTANCE,
+    );
     server?.sendToSession(sessionId, {
       type: 'session-restored',
       sessionId,
@@ -2767,7 +2886,11 @@ export class AgentEngineImpl implements AgentEngine {
       },
     });
 
-    this.logger.info('agent: session truncation restored', { sessionId, restoredCount, restoredFiles });
+    this.logger.info('agent: session truncation restored', {
+      sessionId,
+      restoredCount,
+      restoredFiles,
+    });
 
     return { restoredCount, restoredFiles, restoreFailed };
   }
@@ -2780,7 +2903,7 @@ export class AgentEngineImpl implements AgentEngine {
   getContextFiles(sessionId: string): ContextFile[] {
     const files = this.sessions.getContextFiles(sessionId);
     const base = this.sessions.get(sessionId)?.lastCwd ?? process.cwd();
-    return files.map(f => ({ ...f, missing: !fileExistsAsFile(f.path, base) }));
+    return files.map((f) => ({ ...f, missing: !fileExistsAsFile(f.path, base) }));
   }
 
   /** 估算会话上下文文件累计 token 数（阶段5.1：供 session-context 路由回填） */
@@ -2825,6 +2948,27 @@ export class AgentEngineImpl implements AgentEngine {
     return task;
   }
 
+  /** 创建侧边对话任务（隐藏 sidechat 分组；id 即 sessionId） */
+  createSideChat(parentId: string, id?: string): TaskItem | null {
+    const task = this.tasks.createSideChat(parentId, id);
+    if (!task) return null;
+    this.sessions.relocate(task.id);
+    return task;
+  }
+
+  /** 某主对话下的全部侧边对话任务（createdAt 升序） */
+  listSideChats(parentId: string): TaskItem[] {
+    return this.tasks.listSideChats(parentId);
+  }
+
+  /** 更新侧边对话标题/状态（open/closed） */
+  updateSideChat(
+    id: string,
+    patch: { title?: string; status?: 'open' | 'closed' },
+  ): TaskItem | null {
+    return this.tasks.updateSideChat(id, patch);
+  }
+
   /**
    * 批量导入会话（数据迁移：外部 Agent 转换结果 / MOSS 备份恢复）。
    * 已存在同 id 会话一律跳过（合并策略：不覆盖目标机现有数据）。
@@ -2863,6 +3007,11 @@ export class AgentEngineImpl implements AgentEngine {
   }
 
   deleteTask(id: string): boolean {
+    // 父任务删除：先级联清理其侧边对话（会话文件 + 隐藏任务），避免孤儿数据
+    for (const sideChat of this.tasks.listSideChats(id)) {
+      this.deleteSession(sideChat.id);
+      this.tasks.deleteTask(sideChat.id);
+    }
     return this.tasks.deleteTask(id);
   }
 
@@ -2891,7 +3040,11 @@ export class AgentEngineImpl implements AgentEngine {
     // 连任务一起删：先逐个删除 session 文件（文件路径依赖任务总管 index 定位，
     // 必须先于 deleteGroup 清索引执行），再删除分组定义与整组目录
     if (opts?.deleteTasks) {
-      for (const tk of this.tasks.listTasks().filter(item => item.groupId === id)) {
+      for (const tk of this.tasks.listTasks().filter((item) => item.groupId === id)) {
+        for (const sideChat of this.tasks.listSideChats(tk.id)) {
+          this.deleteSession(sideChat.id);
+          this.tasks.deleteTask(sideChat.id);
+        }
         this.deleteSession(tk.id);
       }
     }
@@ -3058,12 +3211,17 @@ export class AgentEngineImpl implements AgentEngine {
       if (!heal.executable) {
         const errorText = heal.errorText ?? `Error: tool call "${tc.name}" could not be repaired`;
         return {
-          tc, healedName, args, healLogText, resultMode, mcpMatch: null,
+          tc,
+          healedName,
+          args,
+          healLogText,
+          resultMode,
+          mcpMatch: null,
           outcome: { kind: 'denied', text: errorText },
         };
       }
       if (heal.healLog.length > 0) {
-        healLogText = `\n\n[自愈] ${heal.healLog.map(h => h.detail).join('; ')}`;
+        healLogText = `\n\n[自愈] ${heal.healLog.map((h) => h.detail).join('; ')}`;
       }
     } else {
       try {
@@ -3091,10 +3249,7 @@ export class AgentEngineImpl implements AgentEngine {
           sessionId,
           cwd,
           toolName: healedName,
-          toolInput:
-            args && typeof args === 'object'
-              ? (args as Record<string, unknown>)
-              : {},
+          toolInput: args && typeof args === 'object' ? (args as Record<string, unknown>) : {},
         });
         if (pre.decision === 'deny') {
           this.logger.info('agent: tool call blocked by hook', {
@@ -3103,8 +3258,16 @@ export class AgentEngineImpl implements AgentEngine {
             reason: pre.reason,
           });
           return {
-            tc, healedName, args, healLogText, resultMode, mcpMatch,
-            outcome: { kind: 'denied', text: `Blocked by hook: ${pre.reason ?? 'tool call denied'}` },
+            tc,
+            healedName,
+            args,
+            healLogText,
+            resultMode,
+            mcpMatch,
+            outcome: {
+              kind: 'denied',
+              text: `Blocked by hook: ${pre.reason ?? 'tool call denied'}`,
+            },
           };
         }
       } catch (err) {
@@ -3118,7 +3281,12 @@ export class AgentEngineImpl implements AgentEngine {
 
     if (signal?.aborted) {
       return {
-        tc, healedName, args, healLogText, resultMode, mcpMatch,
+        tc,
+        healedName,
+        args,
+        healLogText,
+        resultMode,
+        mcpMatch,
         outcome: { kind: 'denied', text: 'Error: aborted by user' },
       };
     }
@@ -3126,7 +3294,15 @@ export class AgentEngineImpl implements AgentEngine {
     // ===== 统一权限决策（safety 模块）：本预检取代工具内部权限检查 =====
     const safety = this.services.tryResolve<SafetyService>(ServiceNames.SAFETY);
     if (!safety) {
-      return { tc, healedName, args, healLogText, resultMode, mcpMatch, outcome: { kind: 'ready' } };
+      return {
+        tc,
+        healedName,
+        args,
+        healLogText,
+        resultMode,
+        mcpMatch,
+        outcome: { kind: 'ready' },
+      };
     }
 
     let decision: SafetyDecision;
@@ -3138,14 +3314,27 @@ export class AgentEngineImpl implements AgentEngine {
       const mcpManager = this.services.tryResolve<MCPManager>(ServiceNames.MCP_MANAGER);
       if (!mcpManager) {
         return {
-          tc, healedName, args, healLogText, resultMode, mcpMatch,
+          tc,
+          healedName,
+          args,
+          healLogText,
+          resultMode,
+          mcpMatch,
           outcome: { kind: 'denied', text: 'Error: MCP manager not available' },
         };
       }
       if (mcpManager.isServerEnabled(serverName) !== true) {
         return {
-          tc, healedName, args, healLogText, resultMode, mcpMatch,
-          outcome: { kind: 'denied', text: `Error: MCP server "${serverName}" is disabled or not found` },
+          tc,
+          healedName,
+          args,
+          healLogText,
+          resultMode,
+          mcpMatch,
+          outcome: {
+            kind: 'denied',
+            text: `Error: MCP server "${serverName}" is disabled or not found`,
+          },
         };
       }
       const annotations = mcpManager.getToolAnnotations(serverName, toolName);
@@ -3168,7 +3357,12 @@ export class AgentEngineImpl implements AgentEngine {
       const toolRegistry = this.services.tryResolve<ToolRegistry>(ServiceNames.TOOL_REGISTRY);
       if (!toolRegistry) {
         return {
-          tc, healedName, args, healLogText, resultMode, mcpMatch,
+          tc,
+          healedName,
+          args,
+          healLogText,
+          resultMode,
+          mcpMatch,
           outcome: { kind: 'denied', text: 'Error: tool registry not available' },
         };
       }
@@ -3192,23 +3386,52 @@ export class AgentEngineImpl implements AgentEngine {
 
     if (decision.action === 'deny') {
       return {
-        tc, healedName, args, healLogText, resultMode, mcpMatch,
-        outcome: { kind: 'denied', text: this.formatDenyReason(confirmMeta.toolName, decision.reason) },
+        tc,
+        healedName,
+        args,
+        healLogText,
+        resultMode,
+        mcpMatch,
+        outcome: {
+          kind: 'denied',
+          text: this.formatDenyReason(confirmMeta.toolName, decision.reason),
+        },
       };
     }
     if (decision.action === 'allow') {
-      return { tc, healedName, args, healLogText, resultMode, mcpMatch, outcome: { kind: 'ready' } };
+      return {
+        tc,
+        healedName,
+        args,
+        healLogText,
+        resultMode,
+        mcpMatch,
+        outcome: { kind: 'ready' },
+      };
     }
 
-    // ask / review
+    // 询问 / 审查
     if (decision.action === 'review') {
       const verdict = await this.reviewToolCall(healedName, args, ctx);
       if (verdict.decision === 'allow') {
-        return { tc, healedName, args, healLogText, resultMode, mcpMatch, outcome: { kind: 'ready' } };
+        return {
+          tc,
+          healedName,
+          args,
+          healLogText,
+          resultMode,
+          mcpMatch,
+          outcome: { kind: 'ready' },
+        };
       }
       if (safety.getReviewConfig().onReviewFailure === 'deny') {
         return {
-          tc, healedName, args, healLogText, resultMode, mcpMatch,
+          tc,
+          healedName,
+          args,
+          healLogText,
+          resultMode,
+          mcpMatch,
           outcome: { kind: 'denied', text: `Error: [safety][auto-review] ${verdict.reason}` },
         };
       }
@@ -3217,7 +3440,12 @@ export class AgentEngineImpl implements AgentEngine {
     }
 
     return {
-      tc, healedName, args, healLogText, resultMode, mcpMatch,
+      tc,
+      healedName,
+      args,
+      healLogText,
+      resultMode,
+      mcpMatch,
       outcome: { kind: 'confirm', meta: confirmMeta },
     };
   }
@@ -3227,7 +3455,12 @@ export class AgentEngineImpl implements AgentEngine {
     if (this.safetyReviewer) return this.safetyReviewer;
     const llm = this.services.tryResolve<LLMRouter>(ServiceNames.LLM_ROUTER);
     if (!llm) return null;
-    this.safetyReviewer = new SafetyReviewer({ env: this.env, config: this.config, logger: this.logger, llm });
+    this.safetyReviewer = new SafetyReviewer({
+      env: this.env,
+      config: this.config,
+      logger: this.logger,
+      llm,
+    });
     return this.safetyReviewer;
   }
 
@@ -3241,7 +3474,12 @@ export class AgentEngineImpl implements AgentEngine {
     ctx: Omit<ToolCallContext, 'session'>,
   ): Promise<SafetyReviewResult> {
     const { sessionId, toolCallId, onEvent, signal, parentSessionId } = ctx;
-    const base = { sessionId, toolCallId, toolName, ...(parentSessionId ? { parentSessionId } : {}) };
+    const base = {
+      sessionId,
+      toolCallId,
+      toolName,
+      ...(parentSessionId ? { parentSessionId } : {}),
+    };
     onEvent({ type: 'review-start', ...base });
 
     const reviewer = this.getSafetyReviewer();
@@ -3353,26 +3591,18 @@ export class AgentEngineImpl implements AgentEngine {
 
     // 工具执行前再次检查 abort（防止在确认等待期间被 abort）
     if (signal?.aborted) {
-      this.sessions.addToolMessage(
-        session,
-        toolCallId,
-        'Error: aborted by user',
-        healedName,
-        { isError: true },
-      );
+      this.sessions.addToolMessage(session, toolCallId, 'Error: aborted by user', healedName, {
+        isError: true,
+      });
       return;
     }
 
     // 预检拒绝（hook / safety deny / 自愈失败）：补错误结果，不执行
     if (prepared.outcome.kind === 'denied') {
       const text = prepared.outcome.text;
-      this.sessions.addToolMessage(
-        session,
-        toolCallId,
-        text + healLogText,
-        healedName,
-        { isError: true },
-      );
+      this.sessions.addToolMessage(session, toolCallId, text + healLogText, healedName, {
+        isError: true,
+      });
       onEvent({
         type: 'tool-call-end',
         sessionId,
@@ -3390,13 +3620,9 @@ export class AgentEngineImpl implements AgentEngine {
         const reason = this.headlessSessions.has(sessionId)
           ? `Tool "${healedName}" canceled: permission prompt unavailable in a headless subagent session (timed out)`
           : `Tool "${healedName}" canceled (user declined the permission prompt)`;
-        this.sessions.addToolMessage(
-          session,
-          toolCallId,
-          reason + healLogText,
-          healedName,
-          { isError: true },
-        );
+        this.sessions.addToolMessage(session, toolCallId, reason + healLogText, healedName, {
+          isError: true,
+        });
         onEvent({
           type: 'tool-call-end',
           sessionId,
@@ -3418,7 +3644,10 @@ export class AgentEngineImpl implements AgentEngine {
     let result: ToolResult;
     try {
       if (mcpMatch) {
-        result = await this.executeMcpTool(mcpMatch[1], mcpMatch[2], args, { ...ctx, prechecked: true });
+        result = await this.executeMcpTool(mcpMatch[1], mcpMatch[2], args, {
+          ...ctx,
+          prechecked: true,
+        });
       } else {
         result = await this.executeBuiltinTool(healedName, args, { ...ctx, prechecked: true });
       }
@@ -3426,7 +3655,12 @@ export class AgentEngineImpl implements AgentEngine {
       // 工具执行抛异常时，补一个错误 ToolResult，确保 addToolMessage 一定执行
       // 否则 assistant 消息已带 tool_calls 但缺少对应 tool 结果，session 复用时会触发 HTTP 400
       result = {
-        content: [{ type: 'text', text: `Error executing tool ${healedName}: ${err instanceof Error ? err.message : String(err)}` }],
+        content: [
+          {
+            type: 'text',
+            text: `Error executing tool ${healedName}: ${err instanceof Error ? err.message : String(err)}`,
+          },
+        ],
         isError: true,
       };
     }
@@ -3440,7 +3674,7 @@ export class AgentEngineImpl implements AgentEngine {
     const imagePaths: string[] = [];
     try {
       resultText = result.content
-        .map(c => {
+        .map((c) => {
           if (c.type === 'text') return c.text;
           if (c.path) imagePaths.push(c.path);
           return `[image: ${c.source?.mimeType ?? 'unknown'}]`;
@@ -3451,7 +3685,9 @@ export class AgentEngineImpl implements AgentEngine {
     }
     // 空结果必须显式化：模型看不到任何观察时容易反复调用或直接放弃。
     if (!resultText.trim()) {
-      resultText = result.isError ? 'Error: 工具执行失败（无错误详情）' : '（工具执行成功，无文本输出）';
+      resultText = result.isError
+        ? 'Error: 工具执行失败（无错误详情）'
+        : '（工具执行成功，无文本输出）';
     }
     if (result.isError) {
       this.logger.warn('agent: tool call failed', {
@@ -3518,12 +3754,12 @@ export class AgentEngineImpl implements AgentEngine {
       const summaryLlm = this.services.tryResolve<LLMRouter>(ServiceNames.LLM_ROUTER);
       if (summaryLlm) {
         try {
-          const apiModels = flattenModels(this.config.getApiConfig()).map(m => ({
+          const apiModels = flattenModels(this.config.getApiConfig()).map((m) => ({
             id: m.id,
             model: m.model,
           }));
           // ctx.model 是模型 id；LLM 请求需要 provider 请求名
-          const mainRequestModel = apiModels.find(m => m.id === ctx.model)?.model ?? ctx.model;
+          const mainRequestModel = apiModels.find((m) => m.id === ctx.model)?.model ?? ctx.model;
           const summary = await summarizeToolResult({
             env: this.env,
             llm: summaryLlm,
@@ -3589,12 +3825,9 @@ export class AgentEngineImpl implements AgentEngine {
           sessionId,
           cwd,
           toolName: healedName,
-          toolInput:
-            args && typeof args === 'object'
-              ? (args as Record<string, unknown>)
-              : {},
+          toolInput: args && typeof args === 'object' ? (args as Record<string, unknown>) : {},
         })
-        .catch(err => {
+        .catch((err) => {
           this.logger.warn('agent: PostToolUse hook failed (fail-open)', {
             sessionId,
             toolName: healedName,
@@ -3606,7 +3839,9 @@ export class AgentEngineImpl implements AgentEngine {
     // ===== 规则引擎：文件访问登记（read/write/edit/glob/grep 成功后触发 paths 规则注入） =====
     if (FILE_ACCESS_TOOLS.has(healedName)) {
       try {
-        const rulesEngine = this.services.tryResolve<RulesEngineServiceImpl>(ServiceNames.RULES_ENGINE);
+        const rulesEngine = this.services.tryResolve<RulesEngineServiceImpl>(
+          ServiceNames.RULES_ENGINE,
+        );
         if (rulesEngine) {
           const paths = extractToolPaths(healedName, args);
           const session = this.sessions.get(sessionId);
@@ -3629,10 +3864,10 @@ export class AgentEngineImpl implements AgentEngine {
    * 不影响会话落库的图片路径（发送给 LLM 时由 view-builder 按路径重新读盘编码）。
    */
   private stripImagesForWs(result: ToolResult): ToolResult {
-    if (!result.content?.some(c => c.type === 'image')) return result;
+    if (!result.content?.some((c) => c.type === 'image')) return result;
     return {
       ...result,
-      content: result.content.map(c =>
+      content: result.content.map((c) =>
         c.type === 'image'
           ? {
               type: 'text' as const,
@@ -3672,7 +3907,12 @@ export class AgentEngineImpl implements AgentEngine {
    *   （onFilesysChange，避免双发且天然覆盖 delete/move 等旧版无通知的工具）
    * server 模块未加载时静默跳过，不阻断工具执行。
    */
-  private notifyToolSideEffects(toolName: string, args: unknown, session: Session, toolCallId: string): void {
+  private notifyToolSideEffects(
+    toolName: string,
+    args: unknown,
+    session: Session,
+    toolCallId: string,
+  ): void {
     const sessionId = session.id;
     const server = this.services.tryResolve<{
       sendToSession: (sid: string, msg: unknown) => void;
@@ -3816,10 +4056,15 @@ export class AgentEngineImpl implements AgentEngine {
       });
       if (decision.action === 'deny') {
         await this.eventBus.emit('tool:after', {
-          name, args, sessionId: ctx.sessionId,
+          name,
+          args,
+          sessionId: ctx.sessionId,
           result: { content: [{ type: 'text', text: 'denied' }], isError: true },
         });
-        return { content: [{ type: 'text', text: this.formatDenyReason(name, decision.reason) }], isError: true };
+        return {
+          content: [{ type: 'text', text: this.formatDenyReason(name, decision.reason) }],
+          isError: true,
+        };
       }
       if (decision.action === 'review') {
         const verdict = await this.reviewToolCall(name, args, {
@@ -3849,7 +4094,12 @@ export class AgentEngineImpl implements AgentEngine {
           );
           if (!ok) {
             return {
-              content: [{ type: 'text', text: `Tool "${name}" canceled (user declined the permission prompt)` }],
+              content: [
+                {
+                  type: 'text',
+                  text: `Tool "${name}" canceled (user declined the permission prompt)`,
+                },
+              ],
               isError: true,
             };
           }
@@ -3876,7 +4126,7 @@ export class AgentEngineImpl implements AgentEngine {
       }
     }
 
-    // tool:before hook
+    // tool:before 钩子
     await this.eventBus.emit('tool:before', { name, args, sessionId: ctx.sessionId });
 
     const result = await toolRegistry.execute(name, args, {
@@ -3914,20 +4164,32 @@ export class AgentEngineImpl implements AgentEngine {
           // 超时从 config.tools.ask.timeoutMinutes 读取（0/缺省 = 永不超时），兜底上限 24h
           let timeoutMs = 0;
           try {
-            const askCfg = (this.config.getAppConfig().tools as Record<string, Record<string, unknown>>)?.['ask'];
+            const askCfg = (
+              this.config.getAppConfig().tools as Record<string, Record<string, unknown>>
+            )?.['ask'];
             const raw = askCfg?.timeoutMinutes;
             if (typeof raw === 'number' && raw > 0) timeoutMs = raw * 60 * 1000;
           } catch {
             // config 不可用：永不超时
           }
           const pendingKey = this.pendingKey(ctx.sessionId, ctx.toolCallId);
-          const timer = timeoutMs > 0 ? setTimeout(() => {
-            if (this.pendingAsks.delete(pendingKey)) {
-              reject(new Error(`ask timeout after ${Math.round(timeoutMs / 60000)}min`));
-              // 通知前端移除残留卡片
-              ctx.onEvent({ type: 'ask-timeout', sessionId: ctx.sessionId, toolCallId: ctx.toolCallId });
-            }
-          }, Math.min(timeoutMs, ASK_TIMEOUT_CEILING_MS)) : null;
+          const timer =
+            timeoutMs > 0
+              ? setTimeout(
+                  () => {
+                    if (this.pendingAsks.delete(pendingKey)) {
+                      reject(new Error(`ask timeout after ${Math.round(timeoutMs / 60000)}min`));
+                      // 通知前端移除残留卡片
+                      ctx.onEvent({
+                        type: 'ask-timeout',
+                        sessionId: ctx.sessionId,
+                        toolCallId: ctx.toolCallId,
+                      });
+                    }
+                  },
+                  Math.min(timeoutMs, ASK_TIMEOUT_CEILING_MS),
+                )
+              : null;
           this.pendingAsks.set(pendingKey, {
             resolve,
             reject,
@@ -3945,7 +4207,11 @@ export class AgentEngineImpl implements AgentEngine {
                 if (pending) {
                   if (pending.timer) clearTimeout(pending.timer);
                   this.pendingAsks.delete(pendingKey);
-                  ctx.onEvent({ type: 'ask-timeout', sessionId: ctx.sessionId, toolCallId: ctx.toolCallId });
+                  ctx.onEvent({
+                    type: 'ask-timeout',
+                    sessionId: ctx.sessionId,
+                    toolCallId: ctx.toolCallId,
+                  });
                   reject(new Error('aborted'));
                 }
               },
@@ -3991,7 +4257,7 @@ export class AgentEngineImpl implements AgentEngine {
       permissionDecision,
     });
 
-    // tool:after hook
+    // tool:after 钩子
     await this.eventBus.broadcast('tool:after', {
       name,
       args,
@@ -4059,11 +4325,16 @@ export class AgentEngineImpl implements AgentEngine {
           sessionId: ctx.sessionId,
           cwd: ctx.cwd,
           toolName: name,
-          toolInput: args && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : {},
+          toolInput:
+            args && typeof args === 'object' && !Array.isArray(args)
+              ? (args as Record<string, unknown>)
+              : {},
         });
         if (pre.decision === 'deny') {
           return {
-            content: [{ type: 'text', text: `Blocked by hook: ${pre.reason ?? 'tool call denied'}` }],
+            content: [
+              { type: 'text', text: `Blocked by hook: ${pre.reason ?? 'tool call denied'}` },
+            ],
             isError: true,
           };
         }
@@ -4108,13 +4379,21 @@ export class AgentEngineImpl implements AgentEngine {
       } else {
         const registry = this.services.tryResolve<ToolRegistry>(ServiceNames.TOOL_REGISTRY);
         if (!registry?.get(name)) {
-          return { content: [{ type: 'text', text: `Error: tool "${name}" not found` }], isError: true };
+          return {
+            content: [{ type: 'text', text: `Error: tool "${name}" not found` }],
+            isError: true,
+          };
         }
         result = await this.executeBuiltinTool(name, args, nestedCtx);
       }
     } catch (err) {
       result = {
-        content: [{ type: 'text', text: `Error executing tool "${name}": ${err instanceof Error ? err.message : String(err)}` }],
+        content: [
+          {
+            type: 'text',
+            text: `Error executing tool "${name}": ${err instanceof Error ? err.message : String(err)}`,
+          },
+        ],
         isError: true,
       };
     }
@@ -4126,7 +4405,10 @@ export class AgentEngineImpl implements AgentEngine {
           sessionId: ctx.sessionId,
           cwd: ctx.cwd,
           toolName: name,
-          toolInput: args && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : {},
+          toolInput:
+            args && typeof args === 'object' && !Array.isArray(args)
+              ? (args as Record<string, unknown>)
+              : {},
         })
         .catch((err: unknown) => {
           this.logger.warn('agent: nested PostToolUse hook failed (fail-open)', {
@@ -4140,11 +4422,17 @@ export class AgentEngineImpl implements AgentEngine {
     // 规则引擎：文件访问登记（与主路径同口径）
     if (FILE_ACCESS_TOOLS.has(name)) {
       try {
-        const rulesEngine = this.services.tryResolve<RulesEngineServiceImpl>(ServiceNames.RULES_ENGINE);
+        const rulesEngine = this.services.tryResolve<RulesEngineServiceImpl>(
+          ServiceNames.RULES_ENGINE,
+        );
         if (rulesEngine) {
           const paths = extractToolPaths(name, args);
           const session = this.sessions.get(ctx.sessionId);
-          if (paths.length > 0 && session && rulesEngine.recordFileAccess(session, paths, ctx.cwd)) {
+          if (
+            paths.length > 0 &&
+            session &&
+            rulesEngine.recordFileAccess(session, paths, ctx.cwd)
+          ) {
             this.sessions.persistSession(session);
           }
         }
@@ -4186,11 +4474,17 @@ export class AgentEngineImpl implements AgentEngine {
   }
 
   /** 列出某 session 的待答 ask（供 WS 重连恢复 pending asks，携带完整提问载荷）。 */
-  getPendingAsks(sessionId: string): Array<{ toolCallId: string; sessionId: string; payload: AskPayload }> {
+  getPendingAsks(
+    sessionId: string,
+  ): Array<{ toolCallId: string; sessionId: string; payload: AskPayload }> {
     const out: Array<{ toolCallId: string; sessionId: string; payload: AskPayload }> = [];
     for (const [, pending] of this.pendingAsks) {
       if (pending.sessionId === sessionId) {
-        out.push({ toolCallId: pending.toolCallId, sessionId: pending.sessionId, payload: pending.payload });
+        out.push({
+          toolCallId: pending.toolCallId,
+          sessionId: pending.sessionId,
+          payload: pending.payload,
+        });
       }
     }
     return out;
@@ -4200,7 +4494,12 @@ export class AgentEngineImpl implements AgentEngine {
    * 前端回复 confirm 确认。匹配到本会话的 pending 则 resolve 并返回 true。
    * @param remember 「始终允许」级别：session=会话规则（内存）；project=项目规则（{cwd}/.moss/permissions.json）；global=全局规则（持久+广播）
    */
-  resolveConfirm(sessionId: string, toolCallId: string, ok: boolean, remember?: 'session' | 'project' | 'global'): boolean {
+  resolveConfirm(
+    sessionId: string,
+    toolCallId: string,
+    ok: boolean,
+    remember?: 'session' | 'project' | 'global',
+  ): boolean {
     const key = this.pendingKey(sessionId, toolCallId);
     const pending = this.pendingConfirms.get(key);
     if (!pending) return false;
@@ -4330,15 +4629,21 @@ export class AgentEngineImpl implements AgentEngine {
       const pendingKey = this.pendingKey(ctx.sessionId, ctx.toolCallId);
       const source = this.resolveConfirmSource(ctx.sessionId);
       // timeoutMs=0 表示永不超时：不能把 0 传给 setTimeout（会立即触发）
-      const timer = timeoutMs > 0
-        ? setTimeout(() => {
-            this.pendingConfirms.delete(pendingKey);
-            // 超时同样要通知前端/IM 移除确认卡片；否则卡片会残留到用户下次回复才暴露
-            ctx.onEvent({ type: 'confirm-cancel', sessionId: ctx.sessionId, toolCallId: ctx.toolCallId });
-            resolve(false);
-          }, timeoutMs)
-        : (null as unknown as ReturnType<typeof setTimeout>);
-      const question = customQuestion ?? `Tool "${toolName}" requires confirmation (permission mode)`;
+      const timer =
+        timeoutMs > 0
+          ? setTimeout(() => {
+              this.pendingConfirms.delete(pendingKey);
+              // 超时同样要通知前端/IM 移除确认卡片；否则卡片会残留到用户下次回复才暴露
+              ctx.onEvent({
+                type: 'confirm-cancel',
+                sessionId: ctx.sessionId,
+                toolCallId: ctx.toolCallId,
+              });
+              resolve(false);
+            }, timeoutMs)
+          : (null as unknown as ReturnType<typeof setTimeout>);
+      const question =
+        customQuestion ?? `Tool "${toolName}" requires confirmation (permission mode)`;
       this.pendingConfirms.set(pendingKey, {
         resolve,
         reject,
@@ -4357,7 +4662,11 @@ export class AgentEngineImpl implements AgentEngine {
             if (this.pendingConfirms.has(pendingKey)) {
               clearTimeout(timer);
               this.pendingConfirms.delete(pendingKey);
-              ctx.onEvent({ type: 'confirm-cancel', sessionId: ctx.sessionId, toolCallId: ctx.toolCallId });
+              ctx.onEvent({
+                type: 'confirm-cancel',
+                sessionId: ctx.sessionId,
+                toolCallId: ctx.toolCallId,
+              });
               reject(new Error('aborted'));
             }
           },
@@ -4458,6 +4767,33 @@ export class AgentEngineImpl implements AgentEngine {
   }
 
   /**
+   * 侧边对话：构建父主会话上下文的 ephemeral 背景消息（失败/父会话不存在返回空）。
+   * 每轮重新构建，父会话新消息在下一轮自动可见；不写入侧边对话持久化历史。
+   */
+  private buildSideChatParentEphemeral(parentId: string): ContextMessage[] {
+    try {
+      const parent = this.sessions.get(parentId);
+      if (!parent) return [];
+      const parentTask = this.tasks.getTask(parentId);
+      return [
+        buildSideChatParentContextMessage({
+          parentId,
+          title: parentTask?.title,
+          messages: parent.messages,
+          contextBlocks: parent.contextBlocks,
+          compactions: parent.compactions,
+        }),
+      ];
+    } catch (err) {
+      this.logger.warn('agent: side chat parent context build failed', {
+        parentId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return [];
+    }
+  }
+
+  /**
    * 降级 fallback：context 引擎服务不可用/异常时的最小拼接逻辑。
    * 复用 context/compiler 纯函数（静态提示 + 视图构建），不含压缩/遥测——
    * 保证主循环永不因基础设施故障而中断。
@@ -4468,11 +4804,13 @@ export class AgentEngineImpl implements AgentEngine {
     _model: string,
     _modelDisplayName: string,
     promptExtras?: PromptExtraSection[] | null,
+    ephemeralMessages?: ContextMessage[],
   ): UnifiedMessage[] {
     const systemContent = buildStaticSystemPrompt(this.env, null, promptExtras ?? null);
     const view = buildRequestView(session, systemContent, {
       // 降级路径同样保留全部 thinking：DeepSeek 带 tools 时必须完整回传历史 reasoning_content
       includeThinking: true,
+      ...(ephemeralMessages && ephemeralMessages.length > 0 ? { ephemeralMessages } : {}),
     });
     return view.messages;
   }
@@ -4527,7 +4865,10 @@ export class AgentEngineImpl implements AgentEngine {
       if (ws?.installed && !ws.unrestricted && !ws.mcpNames.includes(serverName)) {
         return {
           content: [
-            { type: 'text', text: `Error: MCP server "${serverName}" is not available in the current workspace` },
+            {
+              type: 'text',
+              text: `Error: MCP server "${serverName}" is not available in the current workspace`,
+            },
           ],
           isError: true,
         };
@@ -4537,7 +4878,9 @@ export class AgentEngineImpl implements AgentEngine {
     // 1. server 启用检查（null=未定义，false=禁用）
     if (mcpManager.isServerEnabled(serverName) !== true) {
       return {
-        content: [{ type: 'text', text: `Error: MCP server "${serverName}" is disabled or not found` }],
+        content: [
+          { type: 'text', text: `Error: MCP server "${serverName}" is disabled or not found` },
+        ],
         isError: true,
       };
     }
@@ -4628,14 +4971,16 @@ export class AgentEngineImpl implements AgentEngine {
       );
       if (!ok) {
         return {
-          content: [{ type: 'text', text: 'Canceled: user declined the destructive MCP tool call' }],
+          content: [
+            { type: 'text', text: 'Canceled: user declined the destructive MCP tool call' },
+          ],
           isError: true,
           metadata: { server: serverName, tool: toolName, canceled: true },
         };
       }
     }
 
-    // 3. tool:before hook
+    // 3. tool:before 钩子
     await this.eventBus.emit('tool:before', {
       name: fullToolName,
       args,
@@ -4652,61 +4997,79 @@ export class AgentEngineImpl implements AgentEngine {
           properties: { message: { type: 'string', description: req.message } },
           required: ['message'],
         } as Record<string, unknown>);
-      return new Promise<{ action: 'accept'; content: Record<string, string | number | boolean> } | { action: 'decline' }>(
-        (resolve, reject) => {
-          // 超时与 ask 工具一致（config.tools.ask.timeoutMinutes；0=永不，兜底 24h ceiling）
-          let askTimeoutMs = 0;
-          try {
-            const askCfg = (this.config.getAppConfig().tools as Record<string, Record<string, unknown>>)?.['ask'];
-            const raw = askCfg?.timeoutMinutes;
-            if (typeof raw === 'number' && raw > 0) askTimeoutMs = raw * 60 * 1000;
-          } catch {
-            // config 不可用：永不超时
-          }
-          const pendingKey = this.pendingKey(ctx.sessionId, ctx.toolCallId);
-          const timer = askTimeoutMs > 0 ? setTimeout(() => {
-            if (this.pendingAsks.delete(pendingKey)) {
+      return new Promise<
+        | { action: 'accept'; content: Record<string, string | number | boolean> }
+        | { action: 'decline' }
+      >((resolve, reject) => {
+        // 超时与 ask 工具一致（config.tools.ask.timeoutMinutes；0=永不，兜底 24h ceiling）
+        let askTimeoutMs = 0;
+        try {
+          const askCfg = (
+            this.config.getAppConfig().tools as Record<string, Record<string, unknown>>
+          )?.['ask'];
+          const raw = askCfg?.timeoutMinutes;
+          if (typeof raw === 'number' && raw > 0) askTimeoutMs = raw * 60 * 1000;
+        } catch {
+          // config 不可用：永不超时
+        }
+        const pendingKey = this.pendingKey(ctx.sessionId, ctx.toolCallId);
+        const timer =
+          askTimeoutMs > 0
+            ? setTimeout(
+                () => {
+                  if (this.pendingAsks.delete(pendingKey)) {
+                    resolve({ action: 'decline' });
+                    ctx.onEvent({
+                      type: 'ask-timeout',
+                      sessionId: ctx.sessionId,
+                      toolCallId: ctx.toolCallId,
+                    });
+                  }
+                },
+                Math.min(askTimeoutMs, ASK_TIMEOUT_CEILING_MS),
+              )
+            : null;
+        const elicitationQuestion: AskQuestion = {
+          id: 'q0',
+          question,
+          answerType: 'form',
+          formSchema,
+        };
+        this.pendingAsks.set(pendingKey, {
+          resolve: (outcome) => {
+            const form = outcome.action === 'accept' ? outcome.answers?.[0]?.form : undefined;
+            if (form) {
+              resolve({ action: 'accept', content: form });
+            } else {
               resolve({ action: 'decline' });
-              ctx.onEvent({ type: 'ask-timeout', sessionId: ctx.sessionId, toolCallId: ctx.toolCallId });
             }
-          }, Math.min(askTimeoutMs, ASK_TIMEOUT_CEILING_MS)) : null;
-          const elicitationQuestion: AskQuestion = { id: 'q0', question, answerType: 'form', formSchema };
-          this.pendingAsks.set(pendingKey, {
-            resolve: outcome => {
-              const form = outcome.action === 'accept' ? outcome.answers?.[0]?.form : undefined;
-              if (form) {
-                resolve({ action: 'accept', content: form });
-              } else {
-                resolve({ action: 'decline' });
+          },
+          reject,
+          timer,
+          sessionId: ctx.sessionId,
+          toolCallId: ctx.toolCallId,
+          payload: { questions: [elicitationQuestion] },
+        });
+        if (ctx.signal) {
+          ctx.signal.addEventListener(
+            'abort',
+            () => {
+              if (this.pendingAsks.has(pendingKey)) {
+                if (timer) clearTimeout(timer);
+                this.pendingAsks.delete(pendingKey);
+                reject(new Error('aborted'));
               }
             },
-            reject,
-            timer,
-            sessionId: ctx.sessionId,
-            toolCallId: ctx.toolCallId,
-            payload: { questions: [elicitationQuestion] },
-          });
-          if (ctx.signal) {
-            ctx.signal.addEventListener(
-              'abort',
-              () => {
-                if (this.pendingAsks.has(pendingKey)) {
-                  if (timer) clearTimeout(timer);
-                  this.pendingAsks.delete(pendingKey);
-                  reject(new Error('aborted'));
-                }
-              },
-              { once: true },
-            );
-          }
-          ctx.onEvent({
-            type: 'ask',
-            sessionId: ctx.sessionId,
-            toolCallId: ctx.toolCallId,
-            questions: [elicitationQuestion],
-          });
-        },
-      );
+            { once: true },
+          );
+        }
+        ctx.onEvent({
+          type: 'ask',
+          sessionId: ctx.sessionId,
+          toolCallId: ctx.toolCallId,
+          questions: [elicitationQuestion],
+        });
+      });
     };
 
     // 5. 调用（超时保护：config.mcp.callTimeoutMs，默认 120s）
@@ -4741,10 +5104,10 @@ export class AgentEngineImpl implements AgentEngine {
     // resource 完整数据收集（metadata 供前端渲染引用卡片）
     const resources = result.content
       .filter((c): c is Extract<typeof c, { type: 'resource' }> => c.type === 'resource')
-      .map(c => ({ uri: c.uri, mimeType: c.mimeType, text: c.text, blob: c.blob }));
+      .map((c) => ({ uri: c.uri, mimeType: c.mimeType, text: c.text, blob: c.blob }));
 
     const toolResult: ToolResult = {
-      content: result.content.map(c => {
+      content: result.content.map((c) => {
         if (c.type === 'text') return { type: 'text' as const, text: c.text };
         if (c.type === 'image') {
           return { type: 'image' as const, source: { data: c.data, mimeType: c.mimeType } };
@@ -4762,7 +5125,7 @@ export class AgentEngineImpl implements AgentEngine {
       },
     };
 
-    // tool:after hook
+    // tool:after 钩子
     await this.eventBus.broadcast('tool:after', {
       name: fullToolName,
       args,
@@ -4780,9 +5143,9 @@ export class AgentEngineImpl implements AgentEngine {
  */
 function resolveModelDisplayName(apiConfig: ApiConfig, model: string): string {
   const models = flattenModels(apiConfig);
-  const byId = models.find(m => m.id === model);
+  const byId = models.find((m) => m.id === model);
   if (byId) return byId.name;
-  const byModel = models.find(m => m.model === model);
+  const byModel = models.find((m) => m.model === model);
   if (byModel) return byModel.name;
   return model;
 }
@@ -4802,7 +5165,7 @@ export function resolveRequestMaxTokens(
   fallbackMaxTokens: number,
 ): number {
   const models = flattenModels(apiConfig);
-  const cfg = models.find(m => m.id === model) ?? models.find(m => m.model === model);
+  const cfg = models.find((m) => m.id === model) ?? models.find((m) => m.model === model);
   const out = cfg?.outputTokens;
   if (typeof out === 'number' && Number.isFinite(out) && out > 0) return out;
   return fallbackMaxTokens;

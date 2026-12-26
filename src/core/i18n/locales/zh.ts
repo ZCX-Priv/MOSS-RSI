@@ -38,7 +38,8 @@ export const zh = {
     configJsonValidationFailed: 'config.json 验证失败:\n{{issues}}',
     apiJsonInvalid: 'api.json 不是有效的 JSON: {{error}}',
     apiJsonValidationFailed: 'api.json 验证失败:\n{{issues}}',
-    apiConfigMigrated: '已将旧版模型配置（扁平 models）自动迁移为服务商结构（providers，version 2）',
+    apiConfigMigrated:
+      '已将旧版模型配置（扁平 models）自动迁移为服务商结构（providers，version 2）',
   },
   serviceRegistry: {
     serviceOverridden: '服务 "{{name}}" 被作用域 "{{scope}}" 覆盖（原为 "{{oldScope}}"）',
@@ -56,9 +57,11 @@ export const zh = {
     llmStreamFailed: 'LLM 流式调用失败',
     executeToolCallThrew: 'executeToolCall 意外抛出异常',
     reachedMaxTurns: 'Agent 已达到最大轮次 ({{maxTurns}})',
-    maxTurnsNotice: '已达到工具调用轮数上限（{{maxTurns}} 轮），任务可能尚未完成。当前进度与上下文已完整保留，发送消息可继续执行。',
+    maxTurnsNotice:
+      '已达到工具调用轮数上限（{{maxTurns}} 轮），任务可能尚未完成。当前进度与上下文已完整保留，发送消息可继续执行。',
     healedDanglingToolCalls: '检测到 {{count}} 条崩溃丢失的工具结果，已自动补写错误结果恢复配对',
-    finalTurnReminder: '[系统提示] 本轮是最后一次工具调用轮次（已达轮数上限）。请勿发起新的长任务；请总结当前进展、已完成事项与剩余待办，便于用户继续执行。',
+    finalTurnReminder:
+      '[系统提示] 本轮是最后一次工具调用轮次（已达轮数上限）。请勿发起新的长任务；请总结当前进展、已完成事项与剩余待办，便于用户继续执行。',
     runComplete: 'Agent 运行完成',
     notifySideEffectsFailed: 'notifyToolSideEffects 失败',
     mcpDestructiveConfirm: 'MCP 工具 [{{server}}/{{tool}}] 被标记为破坏性操作，是否允许执行？',
@@ -80,17 +83,21 @@ export const zh = {
     moduleInitialized: 'LLM 模块已初始化',
     request: 'LLM 请求: {{model}}',
     streamRequest: 'LLM 流式请求: {{model}}',
-    httpStreamRetry: 'HTTP {{status}} (流式)，{{delay}}ms 后重试（第 {{attempt}}/{{maxRetries}} 次）',
+    httpStreamRetry:
+      'HTTP {{status}} (流式)，{{delay}}ms 后重试（第 {{attempt}}/{{maxRetries}} 次）',
     http429StreamRetry: 'HTTP 429 (流式)，{{delay}}ms 后重试（第 {{attempt}}/{{maxRetries}} 次）',
     http429Retry: 'HTTP 429，{{delay}}ms 后重试（第 {{attempt}}/{{maxRetries}} 次）',
     httpRetry: 'HTTP {{status}}，{{delay}}ms 后重试（第 {{attempt}}/{{maxRetries}} 次）',
     requestTimeoutRetry: '请求超时，正在重试（第 {{attempt}}/{{maxRetries}} 次）',
     requestTimeoutNoRetry: '请求超时（{{timeoutMs}}ms），快速失败（不重试）',
-    networkErrorRetry: '网络错误，{{delay}}ms 后重试（第 {{attempt}}/{{maxRetries}} 次）: {{error}}',
+    networkErrorRetry:
+      '网络错误，{{delay}}ms 后重试（第 {{attempt}}/{{maxRetries}} 次）: {{error}}',
     openaiMissingChoices: 'OpenAI Chat 响应缺少 choices',
     unknownProviderFormat: '未知的 provider format: {{format}}',
-    requestBodyGuard: '请求体字节超上限，已自动降级：{{bytes}}B / 上限 {{cap}}B（丢图片 {{droppedImages}} 张、截断 {{truncatedContents}} 条）',
-    http413Retry: 'HTTP 413（请求体超上限），收紧上限至 {{nextCap}}B 后重试（第 {{attempt}}/{{maxRetries}} 次）',
+    requestBodyGuard:
+      '请求体字节超上限，已自动降级：{{bytes}}B / 上限 {{cap}}B（丢图片 {{droppedImages}} 张、截断 {{truncatedContents}} 条）',
+    http413Retry:
+      'HTTP 413（请求体超上限），收紧上限至 {{nextCap}}B 后重试（第 {{attempt}}/{{maxRetries}} 次）',
     moderationBlocked:
       '上游内容审核拦截（HTTP 400）：本会话上下文中存在被服务商判定为风险的文本，通常来自网页抓取、文件内容或命令输出。可撤回触发该内容的用户消息后重发，或先执行「手动压缩」清理上下文后重试。',
     reasoningContentMissing:
@@ -99,7 +106,8 @@ export const zh = {
   mcp: {
     managerInitializing: 'MCP 管理器初始化中',
     connectFailed: 'MCP 服务器 "{{name}}" 连接失败',
-    mcpServersDeprecated: 'config.json 中的 "mcpServers" 已弃用，请迁移到 ~/.moss/mcps/*.json 文件。旧条目将被合并，但可能被目录文件覆盖。',
+    mcpServersDeprecated:
+      'config.json 中的 "mcpServers" 已弃用，请迁移到 ~/.moss/mcps/*.json 文件。旧条目将被合并，但可能被目录文件覆盖。',
     missingTransport: 'MCP 服务器文件 {{file}} 缺少 "transport" 字段，已跳过',
     parseFileFailed: '解析 MCP 服务器文件 {{file}} 失败',
     copyDefaultFailed: '复制默认 MCP 服务器文件 {{file}} 失败',
@@ -131,7 +139,8 @@ export const zh = {
     serverDisabledSkip: 'MCP 服务器 "{{name}}" 已禁用，跳过连接',
     serverDisabled: 'MCP 服务器 "{{name}}" 已禁用，无法连接',
     serverConnecting: 'MCP 服务器 "{{name}}" 正在连接',
-    serverReconnectScheduled: 'MCP 服务器 "{{name}}" 将在 {{delay}}ms 后重试连接（第 {{attempt}} 次）',
+    serverReconnectScheduled:
+      'MCP 服务器 "{{name}}" 将在 {{delay}}ms 后重试连接（第 {{attempt}} 次）',
     serverUnexpectedClose: 'MCP 服务器 "{{name}}" 连接意外关闭，将自动重连',
     connectTimeout: 'MCP 服务器 "{{name}}" 连接超时（{{timeout}}ms）',
     invalidServerName: '非法的 MCP 服务器名: "{{name}}"（仅允许字母/数字/连字符/下划线）',
@@ -221,16 +230,19 @@ export const zh = {
     pathIsDirectory: '路径指向目录，无法写入文件: {{path}}',
     undoRestored: '已撤销 {{count}} 个文件变更: {{paths}}',
     fileHistoryUnavailable: '文件历史服务不可用，无法执行 undo',
-    hashMismatch: '文件已被外部修改（sha256 不匹配），请重新调用 read 工具读取最新内容后重试: {{path}}',
+    hashMismatch:
+      '文件已被外部修改（sha256 不匹配），请重新调用 read 工具读取最新内容后重试: {{path}}',
     fuzzyMatchUsed: '模糊容错匹配命中（级别: {{level}}），已应用替换',
     multiEditPartialFailure: '{{failed}} 个文件编辑失败（已跳过），{{success}} 个文件编辑成功',
     multiEditAllFailed: '所有文件编辑均失败，未写入任何文件',
     dryRunPreview: 'dry-run 预览模式，未写入文件',
     expectHashMissing: '未提供 expectHash，跳过并发冲突校验（建议从 read 结果取 sha256 传入）',
-    batchEditFailed: '第 {{index}} 个编辑在文件中未找到匹配（容错级别: {{level}}），整体未写入: {{path}}',
+    batchEditFailed:
+      '第 {{index}} 个编辑在文件中未找到匹配（容错级别: {{level}}），整体未写入: {{path}}',
     oldStringEmpty: 'oldString 不能为空',
     oldStringNotFound: '在 {{path}} 中未找到 oldString',
-    oldStringNotUnique: 'oldString 在 {{path}} 中出现 {{count}} 次，请缩小范围或设置 replaceAll=true',
+    oldStringNotUnique:
+      'oldString 在 {{path}} 中出现 {{count}} 次，请缩小范围或设置 replaceAll=true',
     searchInvalidType: '不支持的文件类型 "{{type}}"，支持的类型: {{types}}',
     searchTruncatedHint: '结果已截断，建议使用更精确的 pattern 或用 offset 翻页',
     searchNoResults: '(无匹配)',
@@ -246,22 +258,26 @@ export const zh = {
     grepModeFilesWithMatches: '个命中文件',
     grepFileUnitOne: '个文件',
     grepFileUnitMany: '个文件',
-    grepFoundHeader: '找到 {{total}} {{mode}}，位于 {{files}} {{fileUnit}}（扫描 {{scanned}} 个文件，{{elapsed}}ms）',
+    grepFoundHeader:
+      '找到 {{total}} {{mode}}，位于 {{files}} {{fileUnit}}（扫描 {{scanned}} 个文件，{{elapsed}}ms）',
     grepShowingRange: '（显示第 {{from}}-{{to}} 条）',
     webModeInvalid: '参数 mode 必须是 "search"（联网搜索）或 "fetch"（抓取网页）',
     webQueryRequired: '首次搜索需要非空 query（翻页时可改用 searchId）',
     webQueryTooLong: 'query 过长（最多 {{max}} 字符）',
     webProviderInvalid: 'provider 必须是 default、bing、baidu 或 sogou',
     webSearching: '正在联网搜索…',
-    webResultHeader: '[web_search] provider: {{provider}} | 第 {{range}} 条 | 引擎: {{engines}} | {{elapsed}}ms',
+    webResultHeader:
+      '[web_search] provider: {{provider}} | 第 {{range}} 条 | 引擎: {{engines}} | {{elapsed}}ms',
     webSnippetLabel: '摘要',
     webSourceLabel: '来源',
     webHitLabel: '命中',
     webContentLabel: '正文',
-    webNoResults: '没有找到相关结果。可换关键词、调整 freshness 时效过滤，或切换 provider（bing/baidu/sogou）',
+    webNoResults:
+      '没有找到相关结果。可换关键词、调整 freshness 时效过滤，或切换 provider（bing/baidu/sogou）',
     webAllEnginesFailed: '所有搜索引擎均失败',
     webEngineFailed: '失败引擎',
-    webSearchNextHint: '还有更多：web({ mode: "search", searchId: "{{searchId}}", offset: {{offset}}, pageSize: {{pageSize}} })',
+    webSearchNextHint:
+      '还有更多：web({ mode: "search", searchId: "{{searchId}}", offset: {{offset}}, pageSize: {{pageSize}} })',
     webSearchNoMore: '没有更多结果了。',
     webSearchPartial: '结果已按时间预算截断；可增大 timeoutMs 或稍后重试',
     webBlockedPage: '目标站点返回验证码/反爬页面，已拒绝返回垃圾内容',
@@ -361,22 +377,27 @@ export const zh = {
     deleteDryRunLine: ' • {{path}}（{{type}}，{{bytes}} 字节）→ {{action}}',
     deleteTypeFile: '文件',
     deleteTypeDirectory: '目录',
-    deleteSummary: '已删除 {{ok}}/{{total}}（回收站：{{trashed}}，硬删除：{{hardDeleted}}，已备份：{{backedUp}}）',
+    deleteSummary:
+      '已删除 {{ok}}/{{total}}（回收站：{{trashed}}，硬删除：{{hardDeleted}}，已备份：{{backedUp}}）',
     deleteFailedSuffix: '，失败 {{count}} 项',
     deletePathEscapesRoots: '路径超出允许的根目录范围',
     deletePathNotFound: '路径不存在',
-    deleteSymlinkTraversal: '删除被拒绝：真实路径 "{{path}}" 不在当前工作目录内（路径越界或经符号链接解析）',
+    deleteSymlinkTraversal:
+      '删除被拒绝：真实路径 "{{path}}" 不在当前工作目录内（路径越界或经符号链接解析）',
     deleteRootRefused: '拒绝删除根路径（Windows 路径折叠防护）',
     deleteVcsProtected: '开发库保护：路径包含 VCS 标记（.git/.svn/.hg）。使用 force=true 可跳过。',
     deleteIsDirectory: '是目录。请设置 recursive=true 后再删除。',
     deleteDirTooLarge: '目录过大（{{bytes}} 字节 > 上限 {{limit}}）。大目录请改用 terminal 工具。',
-    deleteReadFirstHint: '请先调用 read 工具读取该文件，再执行 delete。或使用 force=true 跳过此校验，或 trash=true 送回收站。',
+    deleteReadFirstHint:
+      '请先调用 read 工具读取该文件，再执行 delete。或使用 force=true 跳过此校验，或 trash=true 送回收站。',
     deleteActionTrash: '移入回收站',
     deleteActionHardDelete: '硬删除',
     deleteDryRunWould: '[dryRun] 将{{action}}',
-    deleteTrashDirUnavailable: '系统回收站删除失败，且应用内回收站不可用（file-history 服务未注册）',
+    deleteTrashDirUnavailable:
+      '系统回收站删除失败，且应用内回收站不可用（file-history 服务未注册）',
     deleteTrashed: '已移入系统回收站（可在系统回收站中手动还原，或撤回消息恢复原位）',
-    deleteTrashedFallback: '已移入应用内回收站（{{path}}，7 天内可恢复；系统回收站不可用，已自动回退）',
+    deleteTrashedFallback:
+      '已移入应用内回收站（{{path}}，7 天内可恢复；系统回收站不可用，已自动回退）',
     deleteTrashFailed: '移入回收站失败：{{message}}',
     deleteFailed: '删除失败：{{message}}',
     deleteBackupNote: '（已备份：{{path}}，可撤销）',
@@ -392,7 +413,8 @@ export const zh = {
     readFileNotFound: '文件不存在：{{path}}',
     readPathIsDirectory: '路径是目录而非文件：{{path}}',
     readTooLarge: '文件过大（{{bytes}} 字节，{{sizeMB}}MB，上限 50MB）：{{path}}',
-    readTooLargeHint: '提示：文件超过 50MB 上限。你可以：\n1. 使用 mode=precise + offset + limit 精确读取某行范围（例如 offset=1&limit=1000 读取前 1000 行）\n2. 使用 grep 工具搜索特定内容，而非全量读取\n3. 写一个程序解析该文件（例如：写个 Node.js 脚本用 readline 逐行处理，或用 fs.createReadStream 流式读取）',
+    readTooLargeHint:
+      '提示：文件超过 50MB 上限。你可以：\n1. 使用 mode=precise + offset + limit 精确读取某行范围（例如 offset=1&limit=1000 读取前 1000 行）\n2. 使用 grep 工具搜索特定内容，而非全量读取\n3. 写一个程序解析该文件（例如：写个 Node.js 脚本用 readline 逐行处理，或用 fs.createReadStream 流式读取）',
     terminalCommandRequired: 'command 为必填项',
     terminalEnvValueType: 'env 中 "{{key}}" 的值必须是字符串，实际为 {{type}}',
     terminalCwdNotDir: 'cwd 不是目录：{{path}}',
@@ -415,7 +437,8 @@ export const zh = {
     terminalStatusExited: '已退出（退出码 {{code}}）',
     terminalListEmpty: '（本会话暂无终端）',
     terminalListHeader: '本会话终端（{{count}} 个）：',
-    terminalCreateResult: '已创建持久终端 {{id}}（{{label}}），工作目录：{{cwd}}。后续可用 action=send 在该终端内执行命令（terminalId={{id}}）。',
+    terminalCreateResult:
+      '已创建持久终端 {{id}}（{{label}}），工作目录：{{cwd}}。后续可用 action=send 在该终端内执行命令（terminalId={{id}}）。',
     terminalKillResult: '已关闭终端 {{id}}',
     terminalReadHeader: '终端 {{id}} 最近输出（{{status}}）：',
     terminalSendHeader: '终端 {{id}} 执行结果（{{status}}）：',
@@ -425,22 +448,29 @@ export const zh = {
     terminalRawTimeout: '（raw 命令超时 {{timeoutMs}}ms，进程已被终止，输出可能不完整）',
     terminalRawAborted: '（raw 命令已被中止，输出可能不完整）',
     terminalRawTruncated: '（输出超过 32MB 捕获上限，已停止并保留已捕获部分）',
-    terminalRunTimeoutInterrupted: '（命令超时 {{timeoutMs}}ms，已向终端发送 Ctrl+C 中断当前命令，输出可能不完整）',
+    terminalRunTimeoutInterrupted:
+      '（命令超时 {{timeoutMs}}ms，已向终端发送 Ctrl+C 中断当前命令，输出可能不完整）',
     terminalRunAborted: '（命令已被中止，已向终端发送 Ctrl+C 中断当前命令，输出可能不完整）',
-    terminalRunSyntaxIncomplete: '（命令语法不完整：终端停在续行提示符（如 >>），已取消该命令。请检查引号/括号/here-string 是否成对闭合后重试）',
-    terminalRunRestarted: '（连续超时，会话默认终端已自动重启；下次 exec 将在新终端中执行，之前的工作目录/环境变量等状态已丢失）',
+    terminalRunSyntaxIncomplete:
+      '（命令语法不完整：终端停在续行提示符（如 >>），已取消该命令。请检查引号/括号/here-string 是否成对闭合后重试）',
+    terminalRunRestarted:
+      '（连续超时，会话默认终端已自动重启；下次 exec 将在新终端中执行，之前的工作目录/环境变量等状态已丢失）',
     terminalDigestOmitted: '（为控制上下文，已省略 {{lines}} 行重复/低价值输出）',
-    terminalFullOutputRef: '完整输出（共 {{lines}} 行）已保存：{{path}}\n需要全文时用 read 工具读取该文件（大文件请用 type="precise" + offset/limit 分段读取）。',
+    terminalFullOutputRef:
+      '完整输出（共 {{lines}} 行）已保存：{{path}}\n需要全文时用 read 工具读取该文件（大文件请用 type="precise" + offset/limit 分段读取）。',
     terminalRestartResult: '已重启默认终端 {{id}}（{{label}}），工作目录：{{cwd}}',
     terminalDefaultMarker: '（默认）',
-    terminalInterpreterFallback: '（请求的解释器 {{requested}} 在本机不可用，实际使用 {{actual}}；后续命令请按其语法编写）',
+    terminalInterpreterFallback:
+      '（请求的解释器 {{requested}} 在本机不可用，实际使用 {{actual}}；后续命令请按其语法编写）',
     computerServiceUnavailable: 'Computer 服务不可用（computer 模块未加载）',
-    computerDriverNotInstalled: 'cua-driver 未安装。请在右侧「电脑操作」面板点击“安装驱动”，或手动安装后重连。',
+    computerDriverNotInstalled:
+      'cua-driver 未安装。请在右侧「电脑操作」面板点击“安装驱动”，或手动安装后重连。',
     computerPaused: 'computer use 已被用户暂停。请在「电脑操作」面板恢复后重试。',
     computerControlDisabled: '电脑控制未开启。请到「设置 → 电脑控制」打开「启用电脑控制」后重试。',
     computerActionFailed: '计算机操作失败：{{message}}',
     computerUnsupportedAction: 'cua-driver 不支持动作 {{action}}；当前可用工具：{{tools}}',
-    computerForegroundDisabled: '前台投递已被配置禁用（allowForeground=false）；请使用后台投递或修改工具配置。',
+    computerForegroundDisabled:
+      '前台投递已被配置禁用（allowForeground=false）；请使用后台投递或修改工具配置。',
     computerWaitTooLong: 'wait_ms 超过上限（10000ms）',
     computerScreenshotFailed: '截图失败（cua-driver 未返回有效图片）',
     computerWindowTargetRequired: '该操作需要 pid 与 window_id（或 element_token）',
@@ -471,8 +501,7 @@ export const zh = {
     computerOverlayWindowLine: '浮层/弹出窗口（cua 未列出，已自动检测）：',
     computerSelfDrawnHint:
       '该浮层是自绘/Chromium 界面，UIA 树可能不完整；像素操作请使用该浮层截图的 x/y。',
-    computerNativeOverlayHeader:
-      '浮层观察（驱动无法单独寻址，已改用整屏截图 + 原生 UIA）：',
+    computerNativeOverlayHeader: '浮层观察（驱动无法单独寻址，已改用整屏截图 + 原生 UIA）：',
     computerOverlayNotAddressable:
       '检测到浮层 0x{{windowId}}（class={{className}}，{{width}}x{{height}}），但驱动未登记该窗口；已保持主窗口为动作目标，浮层内容改用整屏截图 + 原生 UIA 呈现。',
     computerNativeOverlayLine:
@@ -483,8 +512,7 @@ export const zh = {
       '原生 UIA（坐标已换算为整屏截图像素，可直接用于 scope="desktop" 的 x/y）：',
     computerNativeUiaCoordinatesPhysical:
       '原生 UIA（坐标为屏幕物理像素；需要像素操作请带 include_screenshot:true 重新读取整屏截图）：',
-    computerNativeUiaEmpty:
-      '该浮层没有可用的 UIA 元素（纯自绘）；请直接按整屏截图像素操作。',
+    computerNativeUiaEmpty: '该浮层没有可用的 UIA 元素（纯自绘）；请直接按整屏截图像素操作。',
     computerNativeOverlayOperate:
       '操作提示：click/type_text 请传 scope="desktop" 与上面的 center/x,y；不要传 window_id 或 element_token。',
     computerScreenshotFrameRetry: '（已补拍当前窗口截图并重试一次）',
@@ -497,7 +525,8 @@ export const zh = {
     computerProgramScreenshot: '程序窗口截图（优先画面）：{{path}}',
     computerDesktopFallback: '窗口截图不可用，已回退整屏截图：{{path}}',
     todoSessionIdRequired: 'todo 操作需要 sessionId',
-    todoReplaceItemsRequired: 'create mode=replace 需要非空 items 数组（元素为 {text, status?, priority?, id?}）',
+    todoReplaceItemsRequired:
+      'create mode=replace 需要非空 items 数组（元素为 {text, status?, priority?, id?}）',
     todoTooManyItems: '待办清单条目已达上限（{{max}} 条）',
     todoItemsMissingText: 'items[{{indexes}}] 缺少非空 text，未做任何修改',
     todoReplaced: '已替换待办（{{count}} 条）',
@@ -509,9 +538,11 @@ export const zh = {
     todoEmpty: '当前会话暂无待办',
     todoListHeader: '待办（{{count}} 条）',
     todoOrderedIdsRequired: 'reorder 操作需要 orderedIds（按新顺序的完整 id 列表）',
-    todoOrderedIdsMismatch: 'orderedIds 必须是当前全部待办 id（{{ids}}）的一个排列，请先用 action="list" 查看',
+    todoOrderedIdsMismatch:
+      'orderedIds 必须是当前全部待办 id（{{ids}}）的一个排列，请先用 action="list" 查看',
     todoReordered: '待办已重排，新顺序：{{order}}',
-    todoUpdatesRequired: 'batch_update 操作需要 updates 数组（元素为 {id, status?, text?, priority?}）',
+    todoUpdatesRequired:
+      'batch_update 操作需要 updates 数组（元素为 {id, status?, text?, priority?}）',
     todoBatchNotFound: '以下待办未找到：{{ids}}。未做任何修改，请用 action="list" 查看当前待办',
     todoBatchUpdated: '已更新 {{count}} 条待办',
     todoUnknownAction: '未知的 action "{{action}}"',
@@ -533,7 +564,8 @@ export const zh = {
     automationResumed: '已恢复自动化任务: {{id}}',
     automationHistoryHeader: '运行历史（{{count}} 条）',
     automationUnknownAction: '未知的 action "{{action}}"',
-    askCancelled: '用户取消了本次提问，未作回答。请勿原样重试同一问题，重新规划后续步骤或改用其他方式推进。',
+    askCancelled:
+      '用户取消了本次提问，未作回答。请勿原样重试同一问题，重新规划后续步骤或改用其他方式推进。',
     askOther: '其他（{{text}}）',
     askNoAnswer: '（未作答）',
     askYes: '是',
@@ -574,7 +606,8 @@ export const zh = {
     mcpMarketUnavailable: 'MCP 市场不可用：{{message}}',
     mcpMarketNoResults: '市场中未找到匹配的 MCP 服务器',
     mcpMarketSearchHeader: '=== MCP 市场搜索结果（{{source}}，共 {{count}} 个）===',
-    mcpMarketSearchHint: '用 mcp 工具（action=info, marketId=...）查看安装方式与必填环境变量，再用 action=install 安装。',
+    mcpMarketSearchHint:
+      '用 mcp 工具（action=info, marketId=...）查看安装方式与必填环境变量，再用 action=install 安装。',
     mcpMarketInfoHeader: '=== MCP 市场详情（{{source}}）===',
     mcpMarketInfoNoOption: '该条目没有可用的安装方式',
     mcpMarketInstallSuccess: '已安装 MCP 服务器 "{{name}}"（{{source}}）',
@@ -596,7 +629,8 @@ export const zh = {
     setModeInvalid: 'mode 必须为 ask / auto / skip',
     setModeUnavailable: '当前会话不可切换权限模式（引擎不可用或会话不存在）',
     setModeActionOnly: 'kind=mode 仅支持 action=set',
-    setModeApplied: '已将会话权限模式切换为 {{mode}}（ask=逐项确认 / auto=AI 审查 / skip=全部放行）',
+    setModeApplied:
+      '已将会话权限模式切换为 {{mode}}（ask=逐项确认 / auto=AI 审查 / skip=全部放行）',
     setNameRequired: 'name 为必填项',
     setResourceNameInvalid: '名称 "{{name}}" 非法：必须匹配 ^[a-z][a-z0-9-]*$',
     setContentRequired: 'content 为必填项',
@@ -639,9 +673,9 @@ export const zh = {
     skillAlreadyInstalled: 'skill "{{name}}" 已安装，未覆盖',
     skillInstallFailed: '安装失败：{{message}}',
     documentsRootUnavailable: '文档库不可用：未找到 agent/documents 目录',
-    documentsActionRequired: 'action 必须为 list / search / read',
+    documentsActionRequired: 'action 必须为 list / search / read / write / patch / append / delete',
     documentsQueryRequired: 'search 需要 query',
-    documentsPathRequired: 'read 需要 path',
+    documentsPathRequired: 'read / write / patch / append / delete 需要 path',
     documentsPathInvalid: '非法文档路径：{{path}}',
     documentsNotFound: '未找到文档：{{path}}',
     documentsNoMatches: '未找到匹配 "{{query}}" 的文档',
@@ -650,6 +684,21 @@ export const zh = {
     documentsSearchHeader: '=== 检索 "{{query}}"：{{count}} 条命中 / {{files}} 个文件 ===',
     documentsSearchTruncated: '（结果已截断，请缩小关键词或指定更精确的查询）',
     documentsReadTruncated: '（内容超过 {{max}} 字符，已截断）',
+    documentsContentString: 'write / append 需要字符串 content',
+    documentsOldTextRequired: 'patch 需要非空 oldText',
+    documentsNewTextString: 'patch 需要字符串 newText（可为空字符串）',
+    documentsPatchNotFound: '未找到要替换的文本：{{path}}',
+    documentsPatchAmbiguous:
+      '要替换的文本在 {{path}} 出现 {{count}} 次；请提供更长的上下文，或设置 replaceAll=true',
+    documentsWriteCreated: '已创建文档：{{path}}（{{bytes}} 字节）',
+    documentsWriteOverwrote: '已更新文档：{{path}}（{{bytes}} 字节）',
+    documentsWriteFailed: '写入文档失败：{{message}}',
+    documentsAppended: '已追加文档：{{path}}（+{{bytes}} 字节）',
+    documentsPatched: '已修正文档：{{path}}（{{count}} 处替换）',
+    documentsDeleted: '已删除文档：{{path}}（已送入系统回收站）',
+    documentsDeleteFailed: '删除文档失败：{{message}}',
+    documentsDeleteDirectory: '不能删除目录：{{path}}',
+    documentsDeleteIndexForbidden: '不能删除文档库索引 INDEX.md；如需调整请用 write / patch',
   },
   toolsExtra: {
     toolNotFoundResult: '错误: 未找到工具 "{{name}}"',
@@ -663,7 +712,8 @@ export const zh = {
     backupCreated: '已创建备份: {{path}}',
     restored: '已恢复文件: {{path}}',
     undoFailed: '撤销失败: {{error}}',
-    layoutMigrated: '文件历史目录布局已统一：迁入目录 {{dirs}}，transcript 文件 {{transcripts}} 个，重写备份路径 {{rewrites}} 条',
+    layoutMigrated:
+      '文件历史目录布局已统一：迁入目录 {{dirs}}，transcript 文件 {{transcripts}} 个，重写备份路径 {{rewrites}} 条',
     layoutMigrationFailed: '文件历史目录布局迁移失败：{{error}}',
   },
   subagent: {
@@ -683,7 +733,7 @@ export const zh = {
     removed: '自动化已移除: {{id}}',
     paused: '自动化已暂停: {{id}}',
     resumed: '自动化已恢复: {{id}}',
-    notFoundThrow: '未找到自动化任务 \'{{id}}\'',
+    notFoundThrow: "未找到自动化任务 '{{id}}'",
     invalidCronThrow: '无效的 cron 表达式: {{cron}}',
     cwdRequiredThrow: '必须提供工作目录 cwd（任务执行的文件夹绝对路径）',
     cronRequiredThrow: '周期任务（scheduleType=cron）必须提供 cron 表达式',
@@ -705,9 +755,11 @@ export const zh = {
   server: {
     started: 'Server 模块已启动于 http://{{host}}:{{port}}',
     stopped: 'Server 模块已停止',
-    autoPortUnavailable: 'autoPort: 配置端口 {{configured}} 不可用，使用 {{actual}}。如果使用 vite 开发代理（硬编码为 {{configured}}），webui 的 WS/HTTP 可能失败。请设置 server.autoPort=false 或释放端口 {{configured}}。',
+    autoPortUnavailable:
+      'autoPort: 配置端口 {{configured}} 不可用，使用 {{actual}}。如果使用 vite 开发代理（硬编码为 {{configured}}），webui 的 WS/HTTP 可能失败。请设置 server.autoPort=false 或释放端口 {{configured}}。',
     wsMessageFailed: 'WS 消息处理失败',
-    bindInUse: '绑定 {{host}}:{{port}} 失败：地址已被占用。可能前一个 MOSS 进程仍在运行。运行 "moss stop" 停止它，或在 Windows 上运行 "netstat -ano | findstr :{{port}}" 然后 "taskkill /PID <pid> /T /F"。也可以移除 ~/.moss/moss.pid 中的过期 PID 文件。',
+    bindInUse:
+      '绑定 {{host}}:{{port}} 失败：地址已被占用。可能前一个 MOSS 进程仍在运行。运行 "moss stop" 停止它，或在 Windows 上运行 "netstat -ano | findstr :{{port}}" 然后 "taskkill /PID <pid> /T /F"。也可以移除 ~/.moss/moss.pid 中的过期 PID 文件。',
     startFailed: '在 {{host}}:{{port}} 启动服务器失败: {{msg}}',
     httpRequest: '{{method}} {{url}}',
     wsConnected: 'WS 已连接: {{id}}',
@@ -746,8 +798,10 @@ export const zh = {
       askHead: '❓ 问题 {{index}}/{{total}}：{{question}}',
       askTextHint: '请直接回复你的答案。',
       askFormHint: '请按「字段=值」每行一项回复。',
-      askSingleHint: '回复 [序号] 或序号选择；回复 0 取消提问；直接输入文字将作为「其他」答案发送。',
-      askMultiHint: '回复序号选择，多个用逗号分隔（如 [1],[3] 或 1,3）；回复 0 取消；直接输入文字作为「其他」答案。',
+      askSingleHint:
+        '回复 [序号] 或序号选择；回复 0 取消提问；直接输入文字将作为「其他」答案发送。',
+      askMultiHint:
+        '回复序号选择，多个用逗号分隔（如 [1],[3] 或 1,3）；回复 0 取消；直接输入文字作为「其他」答案。',
       askInvalid: '请回复选项序号（如 [1] 或 1），或直接输入你的答案；回复 0 取消提问。',
       askOtherOption: '其他：直接输入你的答案发送',
       askFormInvalid: '格式不正确，请按「字段=值」每行一项回复。',
@@ -791,7 +845,8 @@ export const zh = {
   fs: {
     pathEscapesBase: '路径 "{{path}}" 超出基础目录 "{{base}}"',
     pathOutsideRoots: '路径 "{{path}}" 超出允许的目录范围（工作目录{{roots}}）',
-    driveRootWriteDenied: 'Windows 不允许普通权限进程在盘符根目录 "{{dir}}" 直接创建文件（系统 ACL 仅授予创建子目录）。请改用该盘下的子目录（如 "{{dir}}moss-work"），或以管理员身份运行 MOSS。',
+    driveRootWriteDenied:
+      'Windows 不允许普通权限进程在盘符根目录 "{{dir}}" 直接创建文件（系统 ACL 仅授予创建子目录）。请改用该盘下的子目录（如 "{{dir}}moss-work"），或以管理员身份运行 MOSS。',
   },
   filesys: {
     moduleInitialized: 'Filesys 模块已初始化（统一文件系统服务）',
@@ -810,7 +865,8 @@ export const zh = {
   },
   computer: {
     moduleInitialized: '电脑操作模块已初始化（cua-driver）',
-    moduleInitializedWithoutDriver: '电脑操作模块已初始化：未检测到 cua-driver（可在 「电脑操作」面板安装）',
+    moduleInitializedWithoutDriver:
+      '电脑操作模块已初始化：未检测到 cua-driver（可在 「电脑操作」面板安装）',
     disconnectFailed: '断开 cua-driver 失败：{{error}}',
     connectFailed: '连接 cua-driver 失败：{{error}}',
     connectFailedWithReason: 'cua-driver 连接失败：{{message}}',
@@ -822,7 +878,8 @@ export const zh = {
     driverNotInstalled: 'cua-driver 未安装。请在右侧「电脑操作」面板安装，或手动安装后重连。',
     connected: 'cua-driver 已连接',
     pausedByUser: 'computer use 已被用户暂停。请在 「电脑操作」面板恢复后重试。',
-    userBusy: '用户正在使用鼠标/键盘，已暂缓本次前台操作；稍后重试，或在「电脑操作」设置中关闭「用户优先」。',
+    userBusy:
+      '用户正在使用鼠标/键盘，已暂缓本次前台操作；稍后重试，或在「电脑操作」设置中关闭「用户优先」。',
     saveImageFailed: '保存截图失败：{{error}}',
     screenshotFailed: '截图失败（cua-driver 未返回有效图片）',
     screenSizeFailed: '读取屏幕尺寸失败：{{error}}',
@@ -839,16 +896,22 @@ export const zh = {
     installDownloadingAsset: '正在下载 {{asset}}',
   },
   browser: {
-    builtinNotAvailable: '内置 Chrome 不可用；请在「设置 → 浏览器」启动内置 Chrome 或下载 Chrome for Testing',
-    noExternalInstance: '没有已连接的外部浏览器（扩展可能正在重连）：先等待 2-5 秒并重试 action=status 或 action=open；仍无实例再让用户在设置→浏览器加载 MOSS 扩展',
-    noBrowserAvailable: '没有可用浏览器。使用 action=open browser=builtin 启动内置 Chrome，或 action=setup 安装外部浏览器扩展',
+    builtinNotAvailable:
+      '内置 Chrome 不可用；请在「设置 → 浏览器」启动内置 Chrome 或下载 Chrome for Testing',
+    noExternalInstance:
+      '没有已连接的外部浏览器（扩展可能正在重连）：先等待 2-5 秒并重试 action=status 或 action=open；仍无实例再让用户在设置→浏览器加载 MOSS 扩展',
+    noBrowserAvailable:
+      '没有可用浏览器。使用 action=open browser=builtin 启动内置 Chrome，或 action=setup 安装外部浏览器扩展',
     instanceNotFound: '浏览器实例不存在或已断开：{{id}}',
     tabCreateFailed: '创建 AI 标签页失败',
     builtinNotRunning: '内置 Chrome 未运行',
     cdpNotConnected: '外部 CDP 未连接；请先在「设置 → 浏览器 → CDP」连接，或调用时传 cdp_endpoint',
-    cdpLocked: '当前浏览器模式不是 CDP：已阻止连接外部 CDP。请在「设置 → 浏览器」切换为 CDP 或自动模式。',
-    builtinLocked: '当前浏览器模式不是内置浏览器：已阻止启动内置 Chrome。请在「设置 → 浏览器」切换为内置或自动模式。',
-    modeLocked: '当前浏览器模式已被用户锁定为 {{mode}}；如需按任务选择模式，请让用户切换为「自动」。',
+    cdpLocked:
+      '当前浏览器模式不是 CDP：已阻止连接外部 CDP。请在「设置 → 浏览器」切换为 CDP 或自动模式。',
+    builtinLocked:
+      '当前浏览器模式不是内置浏览器：已阻止启动内置 Chrome。请在「设置 → 浏览器」切换为内置或自动模式。',
+    modeLocked:
+      '当前浏览器模式已被用户锁定为 {{mode}}；如需按任务选择模式，请让用户切换为「自动」。',
     cdpConnectFailed: '连接 CDP 端点失败：{{error}}',
     cdpNoTarget: 'CDP 浏览器没有可用的页面，且无法创建新标签页',
     targetNotFound: '找不到标签页 {{tab}} 对应的页面（可能已关闭）',
@@ -865,7 +928,8 @@ export const zh = {
     statusTitle: 'MOSS Browser 状态',
     bridgeRunning: '桥接：运行中 ws://127.0.0.1:{{port}}（令牌：{{token}}）',
     bridgeStopped: '桥接：未启动（{{error}}）',
-    bridgePortMismatch: '注意：配置端口 {{configured}} 与实际端口 {{actual}} 不同，修改端口需重启 MOSS',
+    bridgePortMismatch:
+      '注意：配置端口 {{configured}} 与实际端口 {{actual}} 不同，修改端口需重启 MOSS',
     tokenOn: '已启用',
     tokenOff: '未启用',
     extensionLine: '扩展目录：{{dir}}（v{{version}}）',
@@ -895,7 +959,8 @@ export const zh = {
     controlDisabled: '浏览器控制未开启。请到「设置 → 浏览器」打开「启用浏览器控制」后重试。',
     lockedModeLine: '模式锁定：{{mode}}（严格隔离，其它模式不可见、不可用）',
     modeSelectHint: '当前为自动模式：可传 mode=builtin|extension|cdp 指定本次任务使用的模式。',
-    modeLocked: 'mode={{mode}} 与用户锁定的模式 {{locked}} 不一致，已拒绝；如需切换请让用户改为自动模式。',
+    modeLocked:
+      'mode={{mode}} 与用户锁定的模式 {{locked}} 不一致，已拒绝；如需切换请让用户改为自动模式。',
     cdpModeLocked: '当前模式不允许使用 cdp_endpoint；请切换为 CDP 或自动模式。',
     modePreferenceLine: '模式偏好：自动（当前实际：{{mode}}）',
     registryLine: '注册表安装：{{state}} · 扩展 ID {{id}}',
@@ -905,8 +970,10 @@ export const zh = {
     registryUnsupportedError: '注册表策略仅支持 Windows',
     registryApplyFailed: '注册表策略写入失败',
     registryReadOnly: '不可写（系统策略保护）',
-    registryNotWritable: '注册表策略键不可写（HKCU\\Software\\Policies 被系统保护）；无法使用注册表安装，请改用 UI 自动化。',
-    registryNotWritableHint: '注册表策略不可用；请让用户在「设置 → 浏览器」使用「手动安装（UI 自动化）」。',
+    registryNotWritable:
+      '注册表策略键不可写（HKCU\\Software\\Policies 被系统保护）；无法使用注册表安装，请改用 UI 自动化。',
+    registryNotWritableHint:
+      '注册表策略不可用；请让用户在「设置 → 浏览器」使用「手动安装（UI 自动化）」。',
     elevationNotAdmin: '当前账户不在管理员组，无法发起 UAC 提权安装。',
     elevationCancelled: '管理员授权已取消，注册表策略未写入。',
     elevationTimeout: '等待管理员授权超时，注册表策略未确认写入。',
@@ -925,7 +992,8 @@ export const zh = {
     groupNoneShort: '无',
     setupTitle: 'MOSS 浏览器扩展安装',
     setupPath: '扩展目录：{{dir}}',
-    setupSteps: '步骤：1) 打开 chrome://extensions  2) 开启「开发者模式」  3) 点击「加载已解压的扩展程序」  4) 选择上述目录  5) 回到「设置 → 浏览器」确认实例已连接',
+    setupSteps:
+      '步骤：1) 打开 chrome://extensions  2) 开启「开发者模式」  3) 点击「加载已解压的扩展程序」  4) 选择上述目录  5) 回到「设置 → 浏览器」确认实例已连接',
     setupOpened: '已在文件管理器中打开扩展目录',
     installerHeader: '扩展安装：',
     installerNone: '（未检测到 Chromium 浏览器）',
@@ -942,7 +1010,8 @@ export const zh = {
       manual: '需手动处理',
       failed: '失败',
     },
-    opened: '已打开 AI 标签页 {{tab}}（{{browser}}），分组：{{group}}。URL：{{url}}。下一步：snapshot 获取元素引用。',
+    opened:
+      '已打开 AI 标签页 {{tab}}（{{browser}}），分组：{{group}}。URL：{{url}}。下一步：snapshot 获取元素引用。',
     openedNewTab: '点击已在新标签页 {{tab}} 打开（{{title}}）：{{url}}；后续操作请使用该 tab。',
     tabsListTitle: 'AI 标签页：',
     nativeTabsTitle: '浏览器全部标签页：',
@@ -979,8 +1048,7 @@ export const zh = {
     groupNameInvalid: '分组名必须是 8~10 个字符（不含「MOSS - 」前缀），当前为 {{count}} 个字符',
     groupNameMismatch:
       '本会话固定分组是「{{title}}」（group_id: {{id}}）；本次 group_name 为「{{received}}」，与固定分组不一致',
-    groupIdMismatch:
-      'group_id「{{received}}」与本会话固定分组「{{title}}」（{{id}}）不一致',
+    groupIdMismatch: 'group_id「{{received}}」与本会话固定分组「{{title}}」（{{id}}）不一致',
     groupIdWithoutName:
       '本会话尚未建立分组，首次 open 不能使用 group_id；请提供 8~10 字的 group_name',
     groupNameTaken: '分组名「{{name}}」已被其它会话或浏览器中已有分组占用，请换一个名称',
@@ -1005,7 +1073,8 @@ export const zh = {
     daemonPidFileMissing: '守护进程已启动但未检测到 PID 文件（进程可能已失败）',
     notRunningNoPid: 'MOSS 未运行（无 PID 文件）',
     processNotAlive: 'MOSS 进程 (PID: {{pid}}) 不再运行，正在清理 PID 文件',
-    pidReusedByOther: 'PID {{pid}} 当前被 {{imageName}} 占用（不是 MOSS：Windows 重启后 PID 号被系统复用）。已清理过期 PID 文件，继续启动。',
+    pidReusedByOther:
+      'PID {{pid}} 当前被 {{imageName}} 占用（不是 MOSS：Windows 重启后 PID 号被系统复用）。已清理过期 PID 文件，继续启动。',
     pidStaleAcrossBoot: 'PID 文件记录（PID: {{pid}}）早于本次开机时间，属重启前残留，已清理。',
     stalePidCleaned: '已清理过期 PID 文件 (PID: {{pid}})，继续启动。',
     stopping: '正在停止 MOSS (PID: {{pid}})...',
@@ -1013,7 +1082,8 @@ export const zh = {
     failedToStop: '停止 MOSS 进程失败',
     statusNotRunningNoPid: 'MOSS：未运行（无 PID 文件）',
     statusNotRunningStalePid: 'MOSS：未运行（PID 文件过期，PID: {{pid}}）',
-    statusPidReused: 'MOSS：未运行（PID {{pid}} 当前被 {{imageName}} 占用——系统已复用该 PID 号，不是 MOSS）',
+    statusPidReused:
+      'MOSS：未运行（PID {{pid}} 当前被 {{imageName}} 占用——系统已复用该 PID 号，不是 MOSS）',
     statusPidStaleAcrossBoot: 'MOSS：未运行（PID 文件记录早于本次开机时间，PID: {{pid}}）',
     statusRunning: 'MOSS：运行中',
     statusPid: '  PID:        {{pid}}',
@@ -1027,7 +1097,8 @@ export const zh = {
     versionRuntime: 'Bun {{version}}',
     versionPlatform: '平台: {{platform}}/{{arch}}',
     failedToReadVersion: '读取版本信息失败: {{error}}',
-    helpText: 'MOSS - AI Agent 应用\n\n用法: moss <命令> [选项]\n\n命令:\n  start       作为守护进程启动 MOSS（默认）\n  stop        停止运行中的守护进程\n  status      查看运行状态\n  restart     重启守护进程\n  mcp         以 stdio 方式启动 MCP 服务器（供 Claude Desktop / Cursor 等客户端调用）\n  update      检查更新\n  version     显示版本信息\n  help        显示此帮助\n\n选项:\n  --foreground, -f    前台运行（不作为守护进程）\n  --log-level <级别>  设置日志级别 (debug/info/warn/error/fatal)\n\n示例:\n  moss start --foreground --log-level debug\n  moss status\n',
+    helpText:
+      'MOSS - AI Agent 应用\n\n用法: moss <命令> [选项]\n\n命令:\n  start       作为守护进程启动 MOSS（默认）\n  stop        停止运行中的守护进程\n  status      查看运行状态\n  restart     重启守护进程\n  mcp         以 stdio 方式启动 MCP 服务器（供 Claude Desktop / Cursor 等客户端调用）\n  update      检查更新\n  version     显示版本信息\n  help        显示此帮助\n\n选项:\n  --foreground, -f    前台运行（不作为守护进程）\n  --log-level <级别>  设置日志级别 (debug/info/warn/error/fatal)\n\n示例:\n  moss start --foreground --log-level debug\n  moss status\n',
     mcpStarted: 'MOSS MCP 服务器已启动（stdio）',
     mcpFailed: '启动 MCP 服务器失败: {{error}}',
   },

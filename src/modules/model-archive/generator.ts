@@ -3,12 +3,23 @@
 // 工具仅 web + run_code（PTC 代码内只允许 web）；过程事件流式回调给设置弹窗。
 // 运行约束：最多 200 轮工具调用、不设总时长；max_tokens 与工具结果预算按模型上下文/输出窗口。
 
-import type { ConfigService, Environment, Logger, ProviderConfig, ServiceRegistry } from '../../core/types';
+import type {
+  ConfigService,
+  Environment,
+  Logger,
+  ProviderConfig,
+  ServiceRegistry,
+} from '../../core/types';
 import { ServiceNames } from '../../core/types';
-import type { LLMRouter, ToolRegistry } from '../contracts';
-import type { ModelConfig as RequestModelConfig, UnifiedMessage, UnifiedTool, UnifiedToolCall } from '../llm/types';
-import type { ToolContext, ToolResult } from '../tools/types';
 import { loadPromptFileOrNull } from '../context/prompt-loader';
+import type { LLMRouter, ToolRegistry } from '../contracts';
+import type {
+  ModelConfig as RequestModelConfig,
+  UnifiedMessage,
+  UnifiedTool,
+  UnifiedToolCall,
+} from '../llm/types';
+import type { ToolContext, ToolResult } from '../tools/types';
 import { normalizeArchiveText, stripLegacyFrontMatter } from './store';
 import type { ArchiveGenerateInput, ArchiveGenEvent, ModelArchive } from './types';
 
@@ -191,11 +202,11 @@ export async function generateArchive(
   const registry = deps.services.tryResolve<ToolRegistry>(ServiceNames.TOOL_REGISTRY);
   if (!registry) throw new Error('工具注册表不可用，无法启动建档智能体');
 
-  const schemas = registry
-    .listSchemas()
-    .filter((t) => t.name === 'web' || t.name === 'run_code');
+  const schemas = registry.listSchemas().filter((t) => t.name === 'web' || t.name === 'run_code');
   if (!schemas.some((s) => s.name === 'web')) {
-    throw new Error('web 工具未启用，无法抓取 Artificial Analysis 榜单（请在设置 → 工具中启用 web）');
+    throw new Error(
+      'web 工具未启用，无法抓取 Artificial Analysis 榜单（请在设置 → 工具中启用 web）',
+    );
   }
   if (schemas.length === 0) throw new Error('web / run_code 工具未启用，无法启动建档智能体');
   const tools: UnifiedTool[] = schemas.map((s) => ({

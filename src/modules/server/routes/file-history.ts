@@ -3,10 +3,10 @@
 // POST /api/file-history/:sessionId/undo     —— 撤销最近 N 步（body: { steps?: number }）
 // POST /api/file-history/:sessionId/restore  —— 恢复指定条目（body: { entryId: string }）
 
-import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
-import { ServiceNames } from '../../../core/types';
 import type { ServiceRegistry } from '../../../core/types';
+import { ServiceNames } from '../../../core/types';
 import type { FileHistoryService } from '../../contracts';
+import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
 
 function resolveFileHistory(services: ServiceRegistry): FileHistoryService | null {
   return services.tryResolve<FileHistoryService>(ServiceNames.FILE_HISTORY);

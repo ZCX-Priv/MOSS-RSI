@@ -3,13 +3,14 @@
 // 前端只读取本地会话快照，不直接阻塞在上游长轮询；扫码成功后直接落库并启动机器人。
 
 import { randomUUID } from 'node:crypto';
+
 import type { Logger } from '../../core/types';
 import { asRecord, errorText, fetchJson, sleep, str } from './adapters/util';
 import type { ImController } from './controller';
 import type { ImBotStore } from './store';
 import type { ImBotStatusSnapshot, ImChannelId } from './types';
 
-export type ImProvisioningStatus =
+type ImProvisioningStatus =
   | 'starting'
   | 'pending'
   | 'scanned'
@@ -21,7 +22,7 @@ export type ImProvisioningStatus =
   | 'failed'
   | 'cancelled';
 
-export interface ImProvisioningSnapshot {
+interface ImProvisioningSnapshot {
   loginId: string;
   channel: ImChannelId;
   status: ImProvisioningStatus;
@@ -103,7 +104,7 @@ interface ProvisioningSession {
   dispose: (() => void) | null;
 }
 
-export interface ImProvisioningDeps {
+interface ImProvisioningDeps {
   controller: Pick<ImController, 'createWechatBot' | 'createQqBot' | 'status'>;
   store: ImBotStore;
   logger: Logger;
@@ -122,10 +123,12 @@ function commonHeaders(): Record<string, string> {
 
 function isWeixinHost(hostname: string): boolean {
   const normalized = hostname.toLowerCase().replace(/\.$/, '');
-  return normalized === 'weixin.qq.com'
-    || normalized.endsWith('.weixin.qq.com')
-    || normalized === 'wechat.com'
-    || normalized.endsWith('.wechat.com');
+  return (
+    normalized === 'weixin.qq.com' ||
+    normalized.endsWith('.weixin.qq.com') ||
+    normalized === 'wechat.com' ||
+    normalized.endsWith('.wechat.com')
+  );
 }
 
 /** iLink 返回的连接地址 / 扫码地址必须落在微信官方域名内 */
@@ -138,7 +141,11 @@ function normalizeWeixinBaseUrl(value: unknown, fallback: string): string {
   } catch {
     throw new Error('微信服务返回了无效的连接地址');
   }
-  if (url.protocol !== 'https:' || !isWeixinHost(url.hostname) || (url.port && url.port !== '443')) {
+  if (
+    url.protocol !== 'https:' ||
+    !isWeixinHost(url.hostname) ||
+    (url.port && url.port !== '443')
+  ) {
     throw new Error('微信服务返回了不受信任的连接地址');
   }
   url.username = '';
@@ -243,9 +250,10 @@ export class ImProvisioningManager {
       const cancelled = session.controller.signal.aborted;
       if (!cancelled && !TERMINAL_STATUSES.has(session.status)) {
         session.status = 'failed';
-        session.error = channel === 'qq-official'
-          ? `QQ 扫码失败：${errorText(error)}`
-          : `微信扫码失败：${errorText(error)}`;
+        session.error =
+          channel === 'qq-official'
+            ? `QQ 扫码失败：${errorText(error)}`
+            : `微信扫码失败：${errorText(error)}`;
       }
       session.dispose?.();
       session.dispose = null;
@@ -264,7 +272,8 @@ export class ImProvisioningManager {
   async verify(loginId: string, code: string): Promise<ImProvisioningSnapshot> {
     const session = this.requireSession(loginId);
     if (session.channel !== 'wechat-ilink') throw new Error('该渠道不支持验证码');
-    if (session.status !== 'needs_verification') throw new Error('当前状态不能提交验证码，请重新获取二维码');
+    if (session.status !== 'needs_verification')
+      throw new Error('当前状态不能提交验证码，请重新获取二维码');
     const value = code.trim();
     if (!/^\d{4,8}$/.test(value)) throw new Error('请输入 4~8 位数字验证码');
     session.pendingVerifyCode = value;
@@ -308,21 +317,24 @@ export class ImProvisioningManager {
   // ---------------------------------------------------------------- 微信
 
   private async startWechat(session: ProvisioningSession): Promise<void> {
-    const localTokens = this.deps.store.list()
-      .filter(bot => bot.channel === 'wechat-ilink')
-      .map(bot => str(bot.credentials.botToken))
+    const localTokens = this.deps.store
+      .list()
+      .filter((bot) => bot.channel === 'wechat-ilink')
+      .map((bot) => str(bot.credentials.botToken))
       .filter(Boolean)
       .slice(-10);
-    const response = asRecord(await this.loadFetch()(
-      `${WEIXIN_BASE_URL}ilink/bot/get_bot_qrcode?bot_type=3`,
-      {
-        method: 'POST',
-        headers: commonHeaders(),
-        body: JSON.stringify({ local_token_list: localTokens }),
-      },
-      10_000,
-      session.controller.signal,
-    ));
+    const response = asRecord(
+      await this.loadFetch()(
+        `${WEIXIN_BASE_URL}ilink/bot/get_bot_qrcode?bot_type=3`,
+        {
+          method: 'POST',
+          headers: commonHeaders(),
+          body: JSON.stringify({ local_token_list: localTokens }),
+        },
+        10_000,
+        session.controller.signal,
+      ),
+    );
     const rejection = rejectedCode(response);
     if (rejection) throw new Error('微信服务拒绝了二维码申请');
     const qrcode = str(response?.qrcode);
@@ -351,12 +363,14 @@ export class ImProvisioningManager {
           if (session.pendingVerifyCode) {
             endpoint += `&verify_code=${encodeURIComponent(session.pendingVerifyCode)}`;
           }
-          const response = asRecord(await this.loadFetch()(
-            `${session.currentBaseUrl}${endpoint}`,
-            { method: 'GET', headers: commonHeaders() },
-            WEIXIN_LONG_POLL_MS,
-            signal,
-          ));
+          const response = asRecord(
+            await this.loadFetch()(
+              `${session.currentBaseUrl}${endpoint}`,
+              { method: 'GET', headers: commonHeaders() },
+              WEIXIN_LONG_POLL_MS,
+              signal,
+            ),
+          );
           const status = str(response?.status);
           if (!LOGIN_STATUSES.has(status)) throw new Error('微信服务返回了无法识别的扫码状态');
           failures = 0;
@@ -383,13 +397,16 @@ export class ImProvisioningManager {
             this.finish(session);
             return;
           } else if (status === 'scaned_but_redirect') {
-            session.currentBaseUrl = normalizeWeixinBaseUrl(response?.redirect_host, session.currentBaseUrl);
+            session.currentBaseUrl = normalizeWeixinBaseUrl(
+              response?.redirect_host,
+              session.currentBaseUrl,
+            );
             session.status = 'scanned';
             session.message = '已扫码，请在手机上确认';
           } else if (status === 'binded_redirect') {
-            const connected = this.deps.controller.status().bots.find(
-              bot => bot.channel === 'wechat-ilink' && bot.state === 'connected',
-            );
+            const connected = this.deps.controller
+              .status()
+              .bots.find((bot) => bot.channel === 'wechat-ilink' && bot.state === 'connected');
             if (connected) {
               session.status = 'connected';
               session.bot = connected;
@@ -455,7 +472,7 @@ export class ImProvisioningManager {
             return;
           }
           session.message = `微信扫码状态查询失败：${message}，正在重试…`;
-          await sleep(Math.min(30_000, 1_000 * (2 ** (failures - 1))), signal);
+          await sleep(Math.min(30_000, 1_000 * 2 ** (failures - 1)), signal);
         }
       }
 
@@ -472,7 +489,7 @@ export class ImProvisioningManager {
   private waitForVerify(session: ProvisioningSession): Promise<void> {
     const signal = session.controller.signal;
     if (signal.aborted) return Promise.resolve();
-    return new Promise<void>(resolve => {
+    return new Promise<void>((resolve) => {
       let timer: ReturnType<typeof setTimeout> | null = null;
       const finish = (): void => {
         if (timer) clearTimeout(timer);
@@ -497,50 +514,56 @@ export class ImProvisioningManager {
       firstReject = reject;
     });
 
-    session.dispose = start({
-      onQrDisplayed: url => {
-        if (session.controller.signal.aborted || TERMINAL_STATUSES.has(session.status)) return;
-        const link = str(url);
-        if (!link) return;
-        session.qrUrl = link;
-        session.qrRevision += 1;
-        session.status = 'pending';
-        session.message = '';
-        session.error = '';
-        session.expiresAt = Date.now() + WEIXIN_QR_TTL_MS;
-        firstResolve?.();
-      },
-      onQrExpired: () => {
-        if (session.controller.signal.aborted || TERMINAL_STATUSES.has(session.status)) return;
-        session.qrUrl = '';
-        session.expiresAt = null;
-        session.status = 'refreshing';
-        session.message = '二维码已过期，正在刷新…';
-      },
-      onSuccess: credentials => {
-        if (session.controller.signal.aborted || TERMINAL_STATUSES.has(session.status)) return;
-        session.status = 'connecting';
-        session.message = '已扫码，正在创建机器人…';
-        void this.completeQq(session, credentials);
-      },
-      onFailure: error => {
-        if (session.controller.signal.aborted || TERMINAL_STATUSES.has(session.status)) {
+    session.dispose = start(
+      {
+        onQrDisplayed: (url) => {
+          if (session.controller.signal.aborted || TERMINAL_STATUSES.has(session.status)) return;
+          const link = str(url);
+          if (!link) return;
+          session.qrUrl = link;
+          session.qrRevision += 1;
+          session.status = 'pending';
+          session.message = '';
+          session.error = '';
+          session.expiresAt = Date.now() + WEIXIN_QR_TTL_MS;
+          firstResolve?.();
+        },
+        onQrExpired: () => {
+          if (session.controller.signal.aborted || TERMINAL_STATUSES.has(session.status)) return;
+          session.qrUrl = '';
+          session.expiresAt = null;
+          session.status = 'refreshing';
+          session.message = '二维码已过期，正在刷新…';
+        },
+        onSuccess: (credentials) => {
+          if (session.controller.signal.aborted || TERMINAL_STATUSES.has(session.status)) return;
+          session.status = 'connecting';
+          session.message = '已扫码，正在创建机器人…';
+          void this.completeQq(session, credentials);
+        },
+        onFailure: (error) => {
+          if (session.controller.signal.aborted || TERMINAL_STATUSES.has(session.status)) {
+            firstReject?.(error);
+            return;
+          }
+          session.status = 'failed';
+          session.error = `QQ 扫码失败：${errorText(error)}`;
+          session.message = '';
           firstReject?.(error);
-          return;
-        }
-        session.status = 'failed';
-        session.error = `QQ 扫码失败：${errorText(error)}`;
-        session.message = '';
-        firstReject?.(error);
+        },
       },
-    }, { displayQrCodeToConsole: false, source: 'MOSS' });
+      { displayQrCodeToConsole: false, source: 'MOSS' },
+    );
 
     let timer: ReturnType<typeof setTimeout> | null = null;
     try {
       await Promise.race([
         firstQr,
         new Promise<void>((_, reject) => {
-          timer = setTimeout(() => reject(new Error('无法生成 QQ 二维码，请稍后重试')), QQ_QR_TIMEOUT_MS);
+          timer = setTimeout(
+            () => reject(new Error('无法生成 QQ 二维码，请稍后重试')),
+            QQ_QR_TIMEOUT_MS,
+          );
         }),
       ]);
     } finally {
@@ -548,7 +571,10 @@ export class ImProvisioningManager {
     }
   }
 
-  private async completeQq(session: ProvisioningSession, credentials: QqQrCredentials[]): Promise<void> {
+  private async completeQq(
+    session: ProvisioningSession,
+    credentials: QqQrCredentials[],
+  ): Promise<void> {
     try {
       const first = Array.isArray(credentials) ? credentials[0] : undefined;
       const appId = str(first?.appId);
@@ -612,11 +638,13 @@ export class ImProvisioningManager {
   }
 
   private prune(): void {
-    const terminal = [...this.sessions.values()].filter(session => TERMINAL_STATUSES.has(session.status));
+    const terminal = [...this.sessions.values()].filter((session) =>
+      TERMINAL_STATUSES.has(session.status),
+    );
     if (terminal.length <= 16) return;
     terminal
       .sort((left, right) => left.createdAt - right.createdAt)
       .slice(0, terminal.length - 16)
-      .forEach(session => this.sessions.delete(session.loginId));
+      .forEach((session) => this.sessions.delete(session.loginId));
   }
 }

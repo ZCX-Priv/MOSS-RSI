@@ -6,18 +6,18 @@
 //
 // 查询 / 安装的核心逻辑已抽到 tools/shared/skill-market.ts，与 set 工具共用。
 
-import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
-import type { ConfigService, Environment, ServiceRegistry } from '../../../core/types';
-import type { SkillRegistry } from '../../tools/shared/skill-registry';
 import { ErrorCode } from '../../../core/error-codes';
+import type { ConfigService, Environment, ServiceRegistry } from '../../../core/types';
 import {
+  CANONICAL_NAME_RE,
+  fetchMarketSkillContent,
   installMarketSkill,
   normalizeSkillName,
   queryMarketSkills,
-  fetchMarketSkillContent,
   SkillMarketError,
-  CANONICAL_NAME_RE,
 } from '../../tools/shared/skill-market';
+import type { SkillRegistry } from '../../tools/shared/skill-registry';
+import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
 
 /** 保留既有导出（外部若引用过该工具函数，行为不变） */
 export { normalizeSkillName };
@@ -75,7 +75,13 @@ export function createMarketCategoriesHandler(): RouteHandler {
       });
       if (!res.ok) return upstreamError();
       const data = (await res.json()) as {
-        items?: Array<{ key?: unknown; name?: unknown; nameEn?: unknown; sortOrder?: unknown; active?: unknown }>;
+        items?: Array<{
+          key?: unknown;
+          name?: unknown;
+          nameEn?: unknown;
+          sortOrder?: unknown;
+          active?: unknown;
+        }>;
       };
       const items = Array.isArray(data.items) ? data.items : [];
       const categories = items
@@ -101,8 +107,7 @@ export function createMarketCategoriesHandler(): RouteHandler {
 export function createMarketSkillDetailHandler(): RouteHandler {
   return async (req: HttpRequest): Promise<HttpResponse> => {
     const body = req.body as { canonicalName?: unknown } | undefined;
-    const canonicalName =
-      typeof body?.canonicalName === 'string' ? body.canonicalName.trim() : '';
+    const canonicalName = typeof body?.canonicalName === 'string' ? body.canonicalName.trim() : '';
     if (!CANONICAL_NAME_RE.test(canonicalName)) {
       return { status: 400, body: { error: ErrorCode.SKILL_NAME_INVALID } };
     }
@@ -148,8 +153,7 @@ export function createInstallMarketSkillHandler(
       return { status: 404, body: { error: ErrorCode.SKILL_REGISTRY_UNAVAILABLE } };
     }
     const body = req.body as { canonicalName?: unknown; iconUrl?: unknown } | undefined;
-    const canonicalName =
-      typeof body?.canonicalName === 'string' ? body.canonicalName.trim() : '';
+    const canonicalName = typeof body?.canonicalName === 'string' ? body.canonicalName.trim() : '';
     const iconUrl =
       typeof body?.iconUrl === 'string' &&
       body.iconUrl.length <= 2048 &&

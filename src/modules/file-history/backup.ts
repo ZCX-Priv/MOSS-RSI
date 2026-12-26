@@ -2,11 +2,18 @@
 // 内容寻址备份：sha256(content) 命名，同内容只存一份。
 // 内容哈希天然去重，节省磁盘空间。
 
-import { existsSync, readFileSync, copyFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { createHash } from 'node:crypto';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { join } from 'node:path';
 
-export interface BackupResult {
+interface BackupResult {
   /** 内容 sha256（新文件为空字符串） */
   hash: string;
   /** 备份文件路径（新文件为 null） */
@@ -38,7 +45,9 @@ export function backupByHash(absPath: string, backupDir: string): BackupResult {
     stat = statSync(absPath);
     buf = readFileSync(absPath);
   } catch (err) {
-    throw new Error(`backup: failed to read ${absPath}: ${err instanceof Error ? err.message : err}`);
+    throw new Error(
+      `backup: failed to read ${absPath}: ${err instanceof Error ? err.message : err}`,
+    );
   }
 
   // 3. 计算 sha256
@@ -57,14 +66,18 @@ export function backupByHash(absPath: string, backupDir: string): BackupResult {
   try {
     mkdirSync(backupDir, { recursive: true });
   } catch (err) {
-    throw new Error(`backup: failed to mkdir ${backupDir}: ${err instanceof Error ? err.message : err}`);
+    throw new Error(
+      `backup: failed to mkdir ${backupDir}: ${err instanceof Error ? err.message : err}`,
+    );
   }
 
   // 7. 复制文件到备份路径
   try {
     copyFileSync(absPath, backupPath);
   } catch (err) {
-    throw new Error(`backup: failed to copy ${absPath} → ${backupPath}: ${err instanceof Error ? err.message : err}`);
+    throw new Error(
+      `backup: failed to copy ${absPath} → ${backupPath}: ${err instanceof Error ? err.message : err}`,
+    );
   }
 
   return { hash, backupPath, created: true, bytes };
@@ -99,12 +112,16 @@ export function backupBufferByHash(buf: Buffer, backupDir: string): BackupResult
   try {
     mkdirSync(backupDir, { recursive: true });
   } catch (err) {
-    throw new Error(`backup: failed to mkdir ${backupDir}: ${err instanceof Error ? err.message : err}`);
+    throw new Error(
+      `backup: failed to mkdir ${backupDir}: ${err instanceof Error ? err.message : err}`,
+    );
   }
   try {
     writeFileSync(backupPath, buf);
   } catch (err) {
-    throw new Error(`backup: failed to write ${backupPath}: ${err instanceof Error ? err.message : err}`);
+    throw new Error(
+      `backup: failed to write ${backupPath}: ${err instanceof Error ? err.message : err}`,
+    );
   }
   return { hash, backupPath, created: true, bytes };
 }

@@ -22,10 +22,12 @@ import {
   statSync,
 } from 'node:fs';
 import { join } from 'node:path';
+
 import unbzip2 from 'unbzip2-stream';
+
+import { cachedRankMirrors, githubAssetCandidates } from '../../utils/mirror';
 // 注意：tar 必须动态 import —— 静态 import 会把 node polyfill（约 944KB）拉进启动闭包。
 import type { VoiceModelDef } from './types';
-import { githubAssetCandidates, cachedRankMirrors } from '../../utils/mirror';
 /** 下载空闲超时（毫秒）：超过该时长无新数据即中止，交由下一镜像重试，避免永久挂起 */
 const IDLE_TIMEOUT_MS = 30_000;
 
@@ -141,11 +143,10 @@ async function downloadWithFallback(
   expectedBytes: number,
   onProgress?: (p: number) => void,
 ): Promise<void> {
-  const ranked = await cachedRankMirrors(
-    `voice:${url}`,
-    () => githubAssetCandidates(url),
-    { probeBytes: 256 * 1024, maxMs: 6000 },
-  );
+  const ranked = await cachedRankMirrors(`voice:${url}`, () => githubAssetCandidates(url), {
+    probeBytes: 256 * 1024,
+    maxMs: 6000,
+  });
   let lastError: unknown = null;
   for (const m of ranked) {
     try {
@@ -156,9 +157,7 @@ async function downloadWithFallback(
       lastError = err;
     }
   }
-  throw lastError instanceof Error
-    ? lastError
-    : new Error('下载失败（所有镜像源均不可用）');
+  throw lastError instanceof Error ? lastError : new Error('下载失败（所有镜像源均不可用）');
 }
 
 /** 有限并发执行（保持结果顺序无关；任一失败即整体失败） */
@@ -180,7 +179,10 @@ async function runWithConcurrency<T>(
 
 /** HF 直链 URL（path 逐段编码，兼容带目录的文件） */
 function hfFileUrl(base: string, repo: string, path: string): string {
-  const encoded = path.split('/').map((seg) => encodeURIComponent(seg)).join('/');
+  const encoded = path
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
   return `${base}/${repo}/resolve/main/${encoded}`;
 }
 
@@ -218,15 +220,10 @@ async function downloadHfModel(
         try {
           received.set(file.path, 0);
           report();
-          await downloadArchive(
-            hfFileUrl(base, hf.repo, file.path),
-            dest,
-            file.size,
-            (p) => {
-              received.set(file.path, p * file.size);
-              report();
-            },
-          );
+          await downloadArchive(hfFileUrl(base, hf.repo, file.path), dest, file.size, (p) => {
+            received.set(file.path, p * file.size);
+            report();
+          });
           const actual = statSync(dest).size;
           if (actual !== file.size) {
             throw new Error(`文件大小不符：${file.path}（${actual} / ${file.size}）`);
@@ -238,9 +235,7 @@ async function downloadHfModel(
           lastError = err;
         }
       }
-      throw lastError instanceof Error
-        ? lastError
-        : new Error(`下载失败：${file.path}`);
+      throw lastError instanceof Error ? lastError : new Error(`下载失败：${file.path}`);
     });
 
     rmSync(modelDir, { recursive: true, force: true });

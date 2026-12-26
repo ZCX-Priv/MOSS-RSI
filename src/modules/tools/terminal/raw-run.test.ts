@@ -2,6 +2,7 @@
 // raw 非 PTY 执行：输出不折行、JSON 可解析、超时可控。
 
 import { describe, expect, test } from 'bun:test';
+
 import { runCommandRaw } from './raw-run';
 
 const isWindows = process.platform === 'win32';

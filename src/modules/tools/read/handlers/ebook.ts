@@ -1,4 +1,4 @@
-// read/handlers/ebook.ts
+// src/modules/tools/read/handlers/ebook.ts
 // 电子书处理：
 // - EPUB（epub/opf）：jszip 解包 → META-INF/container.xml → OPF(spine/manifest) → 逐章提取正文（cheerio 剥离标签）
 // - FB2（fb2）：XML 结构，cheerio 解析取 <body> 文本
@@ -6,8 +6,10 @@
 // 所有库均通过 await import() 动态懒加载。
 
 import { readFileSync } from 'node:fs';
-import { extname, basename, posix } from 'node:path';
+import { basename, extname, posix } from 'node:path';
+
 import type { CheerioAPI } from 'cheerio';
+
 import type { ToolResult } from '../../types';
 
 /** 支持 zip 容器 EPub 的扩展名 */
@@ -30,16 +32,23 @@ export async function readEbook(path: string): Promise<ToolResult> {
     }
     // mobi / azw3 / azw
     return {
-      content: [{
-        type: 'text',
-        text: `Error: ${ext || 'unknown'} e-book format is not supported (no stable pure-JS parser). Please convert to .epub (e.g. with Calibre) and read again: ${path}`,
-      }],
+      content: [
+        {
+          type: 'text',
+          text: `Error: ${ext || 'unknown'} e-book format is not supported (no stable pure-JS parser). Please convert to .epub (e.g. with Calibre) and read again: ${path}`,
+        },
+      ],
       isError: true,
       metadata: { type: 'ebook', supported: false },
     };
   } catch (err) {
     return {
-      content: [{ type: 'text', text: `Error reading e-book: ${err instanceof Error ? err.message : String(err)}` }],
+      content: [
+        {
+          type: 'text',
+          text: `Error reading e-book: ${err instanceof Error ? err.message : String(err)}`,
+        },
+      ],
       isError: true,
     };
   }
@@ -106,10 +115,15 @@ async function readEpub(path: string): Promise<ToolResult> {
     $ch('script, style, head').remove();
     // 块级元素之间补换行，避免「第一章你好世界」式粘连
     $ch('br').replaceWith('\n');
-    $ch('p, div, li, tr, h1, h2, h3, h4, h5, h6, section, article, blockquote, pre').each((_i, el) => {
-      $ch(el).append('\n');
-    });
-    const text = ($ch('body').text() || $ch.root().text()).replace(/\n{3,}/g, '\n\n').replace(/[ \t]+\n/g, '\n').trim();
+    $ch('p, div, li, tr, h1, h2, h3, h4, h5, h6, section, article, blockquote, pre').each(
+      (_i, el) => {
+        $ch(el).append('\n');
+      },
+    );
+    const text = ($ch('body').text() || $ch.root().text())
+      .replace(/\n{3,}/g, '\n\n')
+      .replace(/[ \t]+\n/g, '\n')
+      .trim();
     if (text) chapters.push(text);
   }
 
@@ -162,7 +176,10 @@ async function readFb2(path: string): Promise<ToolResult> {
 
   // 内嵌 base64 资源体量大且无文本价值，剔除
   $('binary').remove();
-  const body = $('body').text().replace(/\n{3,}/g, '\n\n').trim();
+  const body = $('body')
+    .text()
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 
   const header = [title, authors].filter(Boolean).join(' · ');
   return {

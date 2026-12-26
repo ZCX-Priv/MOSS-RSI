@@ -8,9 +8,10 @@
 //
 // 运行：bun test src/modules/mcp/client.test.ts
 
-import { describe, it, expect } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
+
+import type { EventBus, Logger } from '../../core/types';
 import { McpClient, transportAttempts } from './client';
-import type { Logger, EventBus } from '../../core/types';
 
 /** sdkClient 实际收到的实参列表（每个元素是一次调用的 args 数组） */
 type CapturedArgs = unknown[][];
@@ -51,12 +52,19 @@ describe('McpClient.callTool 实参顺序（SDK callTool(params, resultSchema?, 
     const captured: CapturedArgs = [];
     stubSdkClient(client, captured);
 
-    await client.callTool('playwright_navigate', { url: 'https://example.com' }, { timeoutMs: 1234 });
+    await client.callTool(
+      'playwright_navigate',
+      { url: 'https://example.com' },
+      { timeoutMs: 1234 },
+    );
 
     expect(captured).toHaveLength(1);
     const args = captured[0] ?? [];
     // 第 1 参：tools/call 参数
-    expect(args[0]).toEqual({ name: 'playwright_navigate', arguments: { url: 'https://example.com' } });
+    expect(args[0]).toEqual({
+      name: 'playwright_navigate',
+      arguments: { url: 'https://example.com' },
+    });
     // 第 2 参：必须为 undefined（交由 SDK 默认 CallToolResultSchema），绝不能是选项对象
     expect(args[1]).toBeUndefined();
     // 第 3 参：请求选项
@@ -131,7 +139,7 @@ describe('McpClient.callTool 的 AbortSignal 隔离', () => {
 
     // 模拟用户点停止：已完成调用的 signal 不应被触发（否则会重放 cancel 通知）
     run.abort();
-    expect(signals.every(s => !s.aborted)).toBe(true);
+    expect(signals.every((s) => !s.aborted)).toBe(true);
   });
 
   it('中止 run 时只终止在途调用的 signal', async () => {
@@ -141,7 +149,7 @@ describe('McpClient.callTool 的 AbortSignal 隔离', () => {
     (client as unknown as { sdkClient: unknown }).sdkClient = {
       callTool: (...args: unknown[]) => {
         captured = (args[2] as { signal?: AbortSignal } | undefined)?.signal;
-        return new Promise(resolve => {
+        return new Promise((resolve) => {
           release = resolve;
         });
       },

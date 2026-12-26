@@ -10,15 +10,21 @@
 // 工具投影与调用逻辑与 HTTP 端点（expose.ts）完全共用，保证两个入口暴露的工具集与
 // 安全策略一致（白名单 + 危险/交互型工具一律不暴露）。
 
+import { APP_VERSION } from '../../core/app-version';
 import type { ModuleContext } from '../../core/types';
-import { collectExposedTools, registerToolHandlers, type ExposureDeps, type SdkServer } from './expose';
+import {
+  collectExposedTools,
+  type ExposureDeps,
+  registerToolHandlers,
+  type SdkServer,
+} from './expose';
 
 interface SdkStdioTransport {
   close(): Promise<void>;
 }
 
 /** stdio 版 MOSS MCP 服务器：一个进程一个客户端连接 */
-export class McpStdioServer {
+class McpStdioServer {
   private server: SdkServer | null = null;
   private transport: SdkStdioTransport | null = null;
 
@@ -31,15 +37,18 @@ export class McpStdioServer {
     const { Server } = (await import('@modelcontextprotocol/sdk/server/index.js')) as unknown as {
       Server: new (info: unknown, opts: unknown) => SdkServer;
     };
-    const { StdioServerTransport } = (await import('@modelcontextprotocol/sdk/server/stdio.js')) as unknown as {
-      StdioServerTransport: new () => SdkStdioTransport;
-    };
-    const { ListToolsRequestSchema, CallToolRequestSchema } = (await import(
-      '@modelcontextprotocol/sdk/types.js'
-    )) as { ListToolsRequestSchema: unknown; CallToolRequestSchema: unknown };
+    const { StdioServerTransport } =
+      (await import('@modelcontextprotocol/sdk/server/stdio.js')) as unknown as {
+        StdioServerTransport: new () => SdkStdioTransport;
+      };
+    const { ListToolsRequestSchema, CallToolRequestSchema } =
+      (await import('@modelcontextprotocol/sdk/types.js')) as {
+        ListToolsRequestSchema: unknown;
+        CallToolRequestSchema: unknown;
+      };
 
     const server = new Server(
-      { name: 'moss', version: '1.1.0' },
+      { name: 'moss', version: APP_VERSION },
       { capabilities: { tools: {} } },
     );
     registerToolHandlers(server, this.deps, { ListToolsRequestSchema, CallToolRequestSchema });

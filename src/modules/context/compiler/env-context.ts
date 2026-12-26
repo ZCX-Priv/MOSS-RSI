@@ -9,12 +9,13 @@
 //   await ensureEnvProbed 预热，本消息构建时缓存已就绪）
 
 import { execSync } from 'node:child_process';
-import { hostname, arch, cpus, release } from 'node:os';
+import { arch, cpus, hostname, release } from 'node:os';
+
 import type { Environment, Platform } from '../../../core/types';
-import type { ContextMessage, ContextSessionLike } from '../types';
-import { buildTerminalInfoText, buildDevToolsText, buildEncodingText } from './env-probe';
-import { locationSuffix, utcOffsetText } from './location';
 import { SYSTEM_SCOPE, systemRoot } from '../../filesys/roots';
+import type { ContextMessage, ContextSessionLike } from '../types';
+import { buildDevToolsText, buildEncodingText, buildTerminalInfoText } from './env-probe';
+import { locationSuffix, utcOffsetText } from './location';
 
 /** 消息 name 标识 */
 export const ENV_CONTEXT_MSG_NAME = 'env-context';
@@ -56,11 +57,16 @@ export function formatNowLine(now = new Date()): string {
 
 function prettyPlatform(p: Platform): string {
   switch (p) {
-    case 'win32': return 'Windows';
-    case 'darwin': return 'macOS';
-    case 'linux': return 'Linux';
-    case 'android': return 'Android';
-    default: return 'Other';
+    case 'win32':
+      return 'Windows';
+    case 'darwin':
+      return 'macOS';
+    case 'linux':
+      return 'Linux';
+    case 'android':
+      return 'Android';
+    default:
+      return 'Other';
   }
 }
 
@@ -164,7 +170,7 @@ export function ensureEnvContext(
   let changed = false;
   const today = todayDate();
 
-  const hasEnvMsg = session.messages.some(m => m.name === ENV_CONTEXT_MSG_NAME);
+  const hasEnvMsg = session.messages.some((m) => m.name === ENV_CONTEXT_MSG_NAME);
   if (!hasEnvMsg) {
     session.messages.unshift(buildEnvContextMessage(env, cwd, model, modelDisplayName));
     session.envContext = { createdAt: new Date().toISOString(), date: today };

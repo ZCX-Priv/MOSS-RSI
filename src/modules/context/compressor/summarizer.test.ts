@@ -2,9 +2,10 @@
 // 摘要区配对净化：中断工具留下的 assistant(tool_calls) → user → tool
 // 必须在发给摘要模型前修平，否则 provider 返回 HTTP 400（压缩反复失败）。
 
-import { describe, test, expect } from 'bun:test';
-import { sanitizeCompactionRegion } from './summarizer';
+import { describe, expect, test } from 'bun:test';
+
 import type { ContextMessage } from '../types';
+import { sanitizeCompactionRegion } from './summarizer';
 
 describe('sanitizeCompactionRegion', () => {
   test('无配对 assistant 剥离 toolCalls，孤立 tool 结果丢弃', () => {

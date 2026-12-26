@@ -1,4 +1,4 @@
-// read/shared/detector.ts
+// src/modules/tools/read/shared/detector.ts
 // 文件类型检测：根据扩展名判断文件类型，路由到对应 handler。
 // detector 只做快速分派，二进制兜底检测由 text handler 负责。
 
@@ -8,9 +8,7 @@ import { extname } from 'node:path';
 export type FileType = 'text' | 'image' | 'video' | 'pdf' | 'office' | 'notebook' | 'ebook';
 
 /** 图片扩展名集合（不含 .svg —— SVG 为文本/代码，由 text handler 返回源码） */
-const IMAGE_EXTS = new Set<string>([
-  '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp',
-]);
+const IMAGE_EXTS = new Set<string>(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp']);
 
 /**
  * Office/文档扩展名集合。
@@ -23,17 +21,42 @@ const IMAGE_EXTS = new Set<string>([
  */
 const OFFICE_EXTS = new Set<string>([
   // Word
-  '.docx', '.docm', '.dotx', '.doc', '.dot',
+  '.docx',
+  '.docm',
+  '.dotx',
+  '.doc',
+  '.dot',
   // WPS 文字（OOXML 或 OLE，按 magic 分派）
-  '.wps', '.wpt',
+  '.wps',
+  '.wpt',
   // Excel（含二进制 .xlsb 与模板 .xlt/.ots）+ WPS 表格
-  '.xlsx', '.xlsm', '.xltx', '.xltm', '.xls', '.xlsb', '.xlt', '.et', '.ett',
+  '.xlsx',
+  '.xlsm',
+  '.xltx',
+  '.xltm',
+  '.xls',
+  '.xlsb',
+  '.xlt',
+  '.et',
+  '.ett',
   // PowerPoint
-  '.pptx', '.pptm', '.potx', '.ppsx', '.ppt', '.pot',
+  '.pptx',
+  '.pptm',
+  '.potx',
+  '.ppsx',
+  '.ppt',
+  '.pot',
   // WPS 演示
-  '.dps', '.dpt',
+  '.dps',
+  '.dpt',
   // OpenDocument / RTF
-  '.odt', '.ods', '.odp', '.ott', '.ots', '.otp', '.rtf',
+  '.odt',
+  '.ods',
+  '.odp',
+  '.ott',
+  '.ots',
+  '.otp',
+  '.rtf',
 ]);
 
 /**
@@ -49,8 +72,22 @@ const EBOOK_EXTS = new Set<string>(['.epub', '.opf', '.mobi', '.azw3', '.azw', '
  * 注意：不含 'ts'（属 TypeScript 文本）与 'm3u8'（播放列表文本）。
  */
 const VIDEO_EXTS = new Set<string>([
-  '.mp4', '.m4v', '.mov', '.qt', '.avi', '.wmv', '.asf', '.mkv', '.webm', '.flv',
-  '.3gp', '.3g2', '.mpeg', '.mpg', '.ogv', '.rmvb',
+  '.mp4',
+  '.m4v',
+  '.mov',
+  '.qt',
+  '.avi',
+  '.wmv',
+  '.asf',
+  '.mkv',
+  '.webm',
+  '.flv',
+  '.3gp',
+  '.3g2',
+  '.mpeg',
+  '.mpg',
+  '.ogv',
+  '.rmvb',
 ]);
 
 /**

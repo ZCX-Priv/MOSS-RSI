@@ -1,4 +1,4 @@
-// tools/memory/index.ts
+// src/modules/tools/memory/index.ts
 // memory 工具 execute 逻辑：统一记忆工具，按 action 分派。
 //   save       —— 保存一条长期记忆到记忆宫殿（L3 深度检索配套写入入口）
 //   search     —— L3 深度检索记忆宫殿（全量跨翼 BM25；结果含 id，供 update/delete/pin 使用）
@@ -8,17 +8,17 @@
 //   pin        —— 按 id 置顶/取消置顶（进入/退出 L1 关键事实常驻层）
 // 元数据见同目录 tool.json。
 
-import type { ToolContext, ToolResult } from '../types';
 import { ServiceNames } from '../../../core/types';
-import { MEMORY_HALLS } from '../../../modules/memory/types';
-import type { MemoryUpsertInput } from '../../../modules/memory/types';
-import type { MemoryEngineServiceImpl } from '../../../modules/memory/service';
+import type { MemoryEngineServiceImpl } from '../../memory/service';
+import type { MemoryUpsertInput } from '../../memory/types';
+import { MEMORY_HALLS } from '../../memory/types';
+import type { ToolContext, ToolResult } from '../types';
 
 type MemoryHallType = (typeof MEMORY_HALLS)[number];
 
 interface MemoryParams {
   action?: string;
-  // --- save ---
+  // --- 保存 ---
   room?: string;
   hall?: string;
   verbatim?: string;
@@ -26,9 +26,9 @@ interface MemoryParams {
   tags?: string[];
   importance?: number;
   pinned?: boolean;
-  // --- update / delete / pin ---
+  // --- 更新 / 删除 / 固定 ---
   id?: string;
-  // --- search ---
+  // --- 搜索 ---
   query?: string;
   wing?: string;
   topK?: number;
@@ -106,29 +106,39 @@ function runSearch(p: MemoryParams, ctx: ToolContext): ToolResult {
   );
   const verbatimPreviewChars = readLimit(ctx.toolConfig?.verbatimPreviewChars, 200, 50, 1000);
 
-  const hits = engine.searchScored(ctx.cwd, p.query, {
-    ...(p.wing ? { wing: p.wing } : {}),
-    ...(p.room ? { room: p.room } : {}),
-    ...(hall ? { hall } : {}),
-  }, topK);
+  const hits = engine.searchScored(
+    ctx.cwd,
+    p.query,
+    {
+      ...(p.wing ? { wing: p.wing } : {}),
+      ...(p.room ? { room: p.room } : {}),
+      ...(hall ? { hall } : {}),
+    },
+    topK,
+  );
 
   if (hits.length === 0) {
     return {
-      content: [{ type: 'text', text: `未找到与「${p.query}」相关的记忆。可用 memory（action=list_rooms）查看宫殿结构。` }],
+      content: [
+        {
+          type: 'text',
+          text: `未找到与「${p.query}」相关的记忆。可用 memory（action=list_rooms）查看宫殿结构。`,
+        },
+      ],
       metadata: { count: 0 },
     };
   }
 
   const lines = hits.map(
-    m =>
+    (m) =>
       `- [${m.wing}/${m.room}/${m.hall}] id=${m.id} (相关度 ${m.score.toFixed(2)} · 重要性${m.importance.toFixed(1)}${m.pinned ? '，置顶' : ''}) ${m.insight}\n  原文：${m.verbatim.slice(0, verbatimPreviewChars)}${m.verbatim.length > verbatimPreviewChars ? '…' : ''}`,
   );
   return {
     content: [{ type: 'text', text: `检索到 ${hits.length} 条相关记忆：\n${lines.join('\n')}` }],
     metadata: {
       count: hits.length,
-      ids: hits.map(h => h.id),
-      scores: hits.map(h => Math.round(h.score * 1000) / 1000),
+      ids: hits.map((h) => h.id),
+      scores: hits.map((h) => Math.round(h.score * 1000) / 1000),
     },
   };
 }
@@ -148,9 +158,12 @@ function runListRooms(ctx: ToolContext): ToolResult {
     };
   }
 
-  const lines = tree.wings.map(w => {
+  const lines = tree.wings.map((w) => {
     const rooms = w.rooms
-      .map(r => `  - ${r.room}（${r.count} 条：${r.halls.map(h => `${h.hall}×${h.count}`).join('、')}）`)
+      .map(
+        (r) =>
+          `  - ${r.room}（${r.count} 条：${r.halls.map((h) => `${h.hall}×${h.count}`).join('、')}）`,
+      )
       .join('\n');
     return `- 翼「${w.wing}」[${w.scope}]：共 ${w.total} 条\n${rooms}`;
   });
@@ -271,7 +284,9 @@ export default {
       case 'pin':
         return runPin(p, ctx);
       default:
-        return errorText('Error: action must be one of save, search, list_rooms, update, delete, pin');
+        return errorText(
+          'Error: action must be one of save, search, list_rooms, update, delete, pin',
+        );
     }
   },
 };

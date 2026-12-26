@@ -5,8 +5,8 @@
 //   - 提示词外部化为 agent/prompt/title/generate.md，用户可通过 ~/.moss/agent/prompt/title/generate.md 覆盖。
 
 import type { Environment } from '../../core/types';
-import type { LLMRouter } from '../contracts';
 import { loadPromptFileOrNull } from '../context/prompt-loader';
+import type { LLMRouter } from '../contracts';
 import { effortToThinking, resolveAuxRequestModel } from './aux-model';
 
 /** 标题长度上限（超过视为模型在回答/解释，而不是标题） */
@@ -15,7 +15,7 @@ const MAX_TITLE_CHARS = 30;
 /** 标题生成超时（ms） */
 const TITLE_TIMEOUT_MS = 30_000;
 
-export interface GenerateSessionTitleInput {
+interface GenerateSessionTitleInput {
   env: Environment;
   llm: LLMRouter;
   /** provider 模型列表（id → model 映射） */
@@ -37,7 +37,9 @@ export interface GenerateSessionTitleInput {
  * 生成会话标题。
  * @returns 清理后的标题；未启用/空输出/失败/超时返回 null。
  */
-export async function generateSessionTitle(input: GenerateSessionTitleInput): Promise<string | null> {
+export async function generateSessionTitle(
+  input: GenerateSessionTitleInput,
+): Promise<string | null> {
   const { env, llm, apiModels, config, mainRequestModel, userText } = input;
   if (!config.enabled) return null;
   const demand = userText.trim();
@@ -74,14 +76,17 @@ export async function generateSessionTitle(input: GenerateSessionTitleInput): Pr
 }
 
 /** 清洗模型输出：去围栏/引号/首行外内容/结尾标点，限制长度 */
-export function cleanTitle(raw: string): string | null {
+function cleanTitle(raw: string): string | null {
   let text = (raw ?? '').trim();
   if (!text) return null;
   text = text
     .replace(/^```(?:[a-z-]+)?\s*/i, '')
     .replace(/```$/i, '')
     .trim();
-  const firstLine = text.split(/\r?\n/).map((line) => line.trim()).find((line) => line !== '');
+  const firstLine = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line !== '');
   if (!firstLine) return null;
   let title = firstLine
     .replace(/^[\s"'“”‘’《》「」【】#*>-]+/, '')
@@ -94,10 +99,14 @@ export function cleanTitle(raw: string): string | null {
 }
 
 /** 判断清洗后的文本是否更像「回答/自我介绍」而不是标题 */
-export function looksLikeAnswerTitle(title: string): boolean {
+function looksLikeAnswerTitle(title: string): boolean {
   if (!title) return false;
   if (title.length > MAX_TITLE_CHARS) return true;
-  if (/^(i am|i'm|as an ai|as an assistant|我是|作为|抱歉|很抱歉|当然|好的[,，]|sure[,，])/i.test(title)) {
+  if (
+    /^(i am|i'm|as an ai|as an assistant|我是|作为|抱歉|很抱歉|当然|好的[,，]|sure[,，])/i.test(
+      title,
+    )
+  ) {
     return true;
   }
   // 句末标点：中文句号/问号/叹号，或英文标点后跟空白/结尾（避免 v1.2.3 这类版本号误判）

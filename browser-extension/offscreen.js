@@ -87,7 +87,11 @@ function statusSnapshot() {
 
 async function reportStatus() {
   try {
-    await chrome.runtime.sendMessage({ target: 'sw', type: 'bridge:status', status: statusSnapshot() });
+    await chrome.runtime.sendMessage({
+      target: 'sw',
+      type: 'bridge:status',
+      status: statusSnapshot(),
+    });
   } catch {
     // SW 可能正在重启
   }
@@ -156,8 +160,10 @@ function tryPort(port, seq, timeouts) {
   return new Promise((resolve) => {
     let settled = false;
     let ws;
-    const connectTimeoutMs = timeouts && timeouts.connectMs ? timeouts.connectMs : CONNECT_TIMEOUT_MS;
-    const welcomeTimeoutMs = timeouts && timeouts.welcomeMs ? timeouts.welcomeMs : WELCOME_TIMEOUT_MS;
+    const connectTimeoutMs =
+      timeouts && timeouts.connectMs ? timeouts.connectMs : CONNECT_TIMEOUT_MS;
+    const welcomeTimeoutMs =
+      timeouts && timeouts.welcomeMs ? timeouts.welcomeMs : WELCOME_TIMEOUT_MS;
     try {
       ws = new WebSocket(`ws://127.0.0.1:${port}/browser`);
     } catch {
@@ -362,7 +368,10 @@ async function forwardCommandToServiceWorker(id, method, params) {
   try {
     const reply = await Promise.race([
       chrome.runtime.sendMessage({ target: 'sw', type: 'cmd', id, method, params }),
-      delay(COMMAND_TIMEOUT_MS).then(() => ({ ok: false, error: '命令超时（Service Worker 未响应）' })),
+      delay(COMMAND_TIMEOUT_MS).then(() => ({
+        ok: false,
+        error: '命令超时（Service Worker 未响应）',
+      })),
     ]);
     if (reply && reply.ok) {
       post({ type: 'reply', id, ok: true, result: reply.result ?? null });

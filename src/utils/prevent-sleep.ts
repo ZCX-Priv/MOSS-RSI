@@ -30,8 +30,7 @@ async function ensureWindowsApi(): Promise<((flags: number) => number) | null> {
     const k32 = dlopen('kernel32.dll', {
       SetThreadExecutionState: { args: [FFIType.u32], returns: FFIType.u32 },
     });
-    windowsApi = (flags: number): number =>
-      Number(k32.symbols.SetThreadExecutionState(flags));
+    windowsApi = (flags: number): number => Number(k32.symbols.SetThreadExecutionState(flags));
     return windowsApi;
   } catch {
     return null;

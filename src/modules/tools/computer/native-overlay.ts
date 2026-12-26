@@ -10,16 +10,17 @@
 // 只读，任何失败都退化为「仅坐标提示」，不阻断主流程。
 
 import { existsSync } from 'node:fs';
+
 import { t } from '../../../core/i18n';
-import type { ComputerOverlayWindow, ComputerService } from '../../contracts';
 import {
   isInteractiveControlType,
-  readNativeUia,
   type NativeUiaNode,
+  readNativeUia,
 } from '../../computer/native-uia';
+import type { ComputerOverlayWindow, ComputerService } from '../../contracts';
 import type { ToolContext } from '../types';
 
-export interface NativeOverlayObserveOptions {
+interface NativeOverlayObserveOptions {
   includeTree: boolean;
   includeScreenshot: boolean;
   maxImageDimension: number;
@@ -94,13 +95,13 @@ function filterByQuery(nodes: NativeUiaNode[], query: string): NativeUiaNode[] {
       }
     }
   }
-  return nodes.filter(node => keep.has(node));
+  return nodes.filter((node) => keep.has(node));
 }
 
 /** 默认过滤：有名称，或属于可交互控件类型 */
 function filterNamedNodes(nodes: NativeUiaNode[]): NativeUiaNode[] {
   return nodes.filter(
-    node => node.name.trim().length > 0 || isInteractiveControlType(node.controlType),
+    (node) => node.name.trim().length > 0 || isInteractiveControlType(node.controlType),
   );
 }
 
@@ -119,7 +120,7 @@ export async function observeNativeOverlay(
   overlays: ComputerOverlayWindow[],
   opts: NativeOverlayObserveOptions,
 ): Promise<NativeOverlayObservation | null> {
-  const candidates = overlays.filter(item => item.windowId > 0).slice(0, 4);
+  const candidates = overlays.filter((item) => item.windowId > 0).slice(0, 4);
   if (candidates.length === 0) return null;
 
   const screen = service.getStatus().screen;
@@ -158,8 +159,7 @@ export async function observeNativeOverlay(
     }
   }
 
-  const scaleX =
-    screenshotWidth && screen && screen.width > 0 ? screenshotWidth / screen.width : 1;
+  const scaleX = screenshotWidth && screen && screen.width > 0 ? screenshotWidth / screen.width : 1;
   const scaleY =
     screenshotHeight && screen && screen.height > 0 ? screenshotHeight / screen.height : 1;
 

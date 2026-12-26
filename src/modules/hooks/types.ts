@@ -5,12 +5,7 @@
 
 /** 钩子生命周期事件 */
 export type HookEvent =
-  | 'SessionStart'
-  | 'UserPromptSubmit'
-  | 'PreToolUse'
-  | 'PostToolUse'
-  | 'Stop'
-  | 'SessionEnd';
+  'SessionStart' | 'UserPromptSubmit' | 'PreToolUse' | 'PostToolUse' | 'Stop' | 'SessionEnd';
 
 /** 支持阻止动作的事件（deny 决策生效） */
 export const BLOCKABLE_EVENTS: ReadonlySet<HookEvent> = new Set<HookEvent>([

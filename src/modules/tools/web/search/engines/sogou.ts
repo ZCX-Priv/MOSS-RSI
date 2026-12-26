@@ -1,16 +1,17 @@
-// tools/web/search/engines/sogou.ts
+// src/modules/tools/web/search/engines/sogou.ts
 // Sogou 抓取与解析。真机实测关键点：
 // - 结果链接是 /link?url=...，真实地址在卡片内的 data-url 属性；
 // - 需要首页 Cookie + Referer，302 只在 sogou.com 域内跟随；
 // - 302 到 antispider 即验证码，必须识别而不是当普通重定向。
 
 import * as cheerio from 'cheerio';
+
 import { engineRequest, markChallenge, warmUpEngine } from '../http-client';
 import type { EnginePage, Freshness, RawResult } from '../types';
 import { EngineRequestError } from '../types';
 import { clip, extractDate, normalizeSpace } from './common';
 
-export const SOGOU_PAGE_SIZE = 10;
+const SOGOU_PAGE_SIZE = 10;
 const SOGOU_HOME = 'https://www.sogou.com/';
 
 function sogouTimeParams(freshness: Freshness): { s_from?: string; tsn?: string } {
@@ -29,7 +30,11 @@ function sogouTimeParams(freshness: Freshness): { s_from?: string; tsn?: string 
 }
 
 /** 构造 Sogou 搜索 URL（page 为 0 基，URL 的 page 从 1 开始） */
-export function buildSogouUrl(query: string, page: number, freshness: Freshness = 'noLimit'): string {
+export function buildSogouUrl(
+  query: string,
+  page: number,
+  freshness: Freshness = 'noLimit',
+): string {
   const url = new URL('https://www.sogou.com/web');
   url.searchParams.set('query', query);
   url.searchParams.set('page', String(page + 1));
@@ -53,7 +58,7 @@ function isSogouChallengePage(html: string): boolean {
 }
 
 /** 从 /link?url= 或 data-url 还原真实地址 */
-export function resolveSogouResultUrl(rawUrl: string): string {
+function resolveSogouResultUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
   if (!trimmed) return '';
   if (/^https?:\/\//i.test(trimmed) && !/sogou\.com\/link/i.test(trimmed)) {
@@ -124,7 +129,9 @@ export function parseSogouResults(html: string): RawResult[] {
         source = '';
       }
     }
-    const publishedAt = extractDate(card.find('.cite-date').first().text() || card.find('cite').first().text());
+    const publishedAt = extractDate(
+      card.find('.cite-date').first().text() || card.find('cite').first().text(),
+    );
 
     seen.add(url);
     results.push({
@@ -149,7 +156,7 @@ function isAllowedSogouRedirect(url: URL): boolean {
   );
 }
 
-export interface SogouSearchOptions {
+interface SogouSearchOptions {
   freshness: Freshness;
   timeoutMs: number;
   signal?: AbortSignal;
@@ -171,7 +178,7 @@ async function fetchSogouHtml(initialUrl: string, options: SogouSearchOptions): 
     const response = await engineRequest({
       engine: 'sogou',
       url: currentUrl,
-      referer: hop === 0 ? options.referer ?? SOGOU_HOME : SOGOU_HOME,
+      referer: hop === 0 ? (options.referer ?? SOGOU_HOME) : SOGOU_HOME,
       site: 'same-origin',
       timeoutMs: options.timeoutMs,
       signal: options.signal,
@@ -181,7 +188,10 @@ async function fetchSogouHtml(initialUrl: string, options: SogouSearchOptions): 
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get('location');
       if (!location) {
-        throw new EngineRequestError('sogou', `Sogou 重定向（HTTP ${response.status}）缺少 Location`);
+        throw new EngineRequestError(
+          'sogou',
+          `Sogou 重定向（HTTP ${response.status}）缺少 Location`,
+        );
       }
       const redirectUrl = new URL(location, currentUrl);
       if (!isAllowedSogouRedirect(redirectUrl)) {

@@ -7,11 +7,13 @@
 //   5. clear 删除内存 + 磁盘文件
 //   6. 新实例从同一 dataDir 读到残留草稿并标记 stale（进程重启场景）
 
-import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
-import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Logger, Environment } from '../../core/types';
+
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+
+import type { Environment, Logger } from '../../core/types';
 import { LiveDraftStore } from './live-draft';
 
 const logger: Logger = {

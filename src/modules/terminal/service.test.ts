@@ -9,7 +9,8 @@
 // 断言：清洗后仅剩本次命令的真实输出，不含回显命令、提示符、`__MOSS_DONE`、标记语法碎片。
 // 运行：bun test src/modules/terminal/service.test.ts
 
-import { describe, it, expect } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
+
 import {
   cleanRunOutput,
   findEchoEnd,
@@ -171,8 +172,7 @@ describe('findEchoEnd（OSC 回显门控）', () => {
 
   it('多行命令：跨过 PowerShell 续行提示符（>>）定位整条回显', () => {
     const cmd = 'Get-ChildItem |\n  Where-Object { $_.Length -gt 0 }';
-    const raw =
-      'PS C:\\work> Get-ChildItem |\r\n>>   Where-Object { $_.Length -gt 0 }\r\nfoo.txt';
+    const raw = 'PS C:\\work> Get-ChildItem |\r\n>>   Where-Object { $_.Length -gt 0 }\r\nfoo.txt';
     const end = findEchoEnd(raw, 0, cmd);
     expect(end).toBeGreaterThan(0);
     // 回显区间覆盖到第二行末尾的右花括号
@@ -226,7 +226,9 @@ describe('isContinuationTail（续行看门狗）', () => {
 
   it('PowerShell 正常提示符（含裸 >> 开头的输出）不误判', () => {
     expect(isContinuationTail('PS C:\\x> ', 0, 'powershell')).toBe(false);
-    expect(isContinuationTail('PS C:\\x> dir\r\nfile.txt\r\nPS C:\\x> ', 0, 'powershell')).toBe(false);
+    expect(isContinuationTail('PS C:\\x> dir\r\nfile.txt\r\nPS C:\\x> ', 0, 'powershell')).toBe(
+      false,
+    );
   });
 
   it('bash/zsh 停在 > 续行提示符 → true；cmd 永不判定', () => {

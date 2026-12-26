@@ -2,9 +2,10 @@
 // Responses API provider：请求构造（instructions / 工具配对 / 端点解析）
 // 与非流式/流式双格式解析（含旧版聚合字段与最新事件）。
 
-import { describe, test, expect } from 'bun:test';
-import { OpenAIResponsesProvider } from './openai-responses';
+import { describe, expect, test } from 'bun:test';
+
 import type { ModelConfig, StreamDelta, UnifiedMessage, UnifiedRequest } from '../types';
+import { OpenAIResponsesProvider } from './openai-responses';
 
 function cfg(): ModelConfig {
   return {
@@ -52,8 +53,16 @@ describe('openai-responses 请求构造', () => {
           role: 'assistant',
           content: '',
           toolCalls: [
-            { id: 'call_1', type: 'function', function: { name: 'read', arguments: '{"p":"a.png"}' } },
-            { id: 'call_2', type: 'function', function: { name: 'read', arguments: '{"p":"b.txt"}' } },
+            {
+              id: 'call_1',
+              type: 'function',
+              function: { name: 'read', arguments: '{"p":"a.png"}' },
+            },
+            {
+              id: 'call_2',
+              type: 'function',
+              function: { name: 'read', arguments: '{"p":"b.txt"}' },
+            },
           ],
         },
         {
@@ -83,15 +92,15 @@ describe('openai-responses 请求构造', () => {
 
   test('端点已包含 /responses 时原样使用；/openai 末尾补 /v1', () => {
     const provider = new OpenAIResponsesProvider();
-    expect(provider.resolveEndpoint({ ...cfg(), endpoint: 'https://api.openai.com/v1/responses/' })).toBe(
-      'https://api.openai.com/v1/responses',
-    );
+    expect(
+      provider.resolveEndpoint({ ...cfg(), endpoint: 'https://api.openai.com/v1/responses/' }),
+    ).toBe('https://api.openai.com/v1/responses');
     expect(provider.resolveEndpoint({ ...cfg(), endpoint: 'https://api.openai.com/v1' })).toBe(
       'https://api.openai.com/v1/responses',
     );
-    expect(provider.resolveEndpoint({ ...cfg(), endpoint: 'https://x.openai.azure.com/openai' })).toBe(
-      'https://x.openai.azure.com/openai/v1/responses',
-    );
+    expect(
+      provider.resolveEndpoint({ ...cfg(), endpoint: 'https://x.openai.azure.com/openai' }),
+    ).toBe('https://x.openai.azure.com/openai/v1/responses');
   });
 });
 
@@ -245,7 +254,9 @@ describe('openai-responses 流式事件解析', () => {
     expect(failed[0]).toEqual({ type: 'error', message: 'boom' });
     expect(failed[1]).toEqual({ type: 'finish', finishReason: 'error' });
 
-    expect(provider.transformStreamChunk(JSON.stringify({ type: 'error', message: '网络错误' }))).toEqual({
+    expect(
+      provider.transformStreamChunk(JSON.stringify({ type: 'error', message: '网络错误' })),
+    ).toEqual({
       type: 'error',
       message: '网络错误',
     });

@@ -2,9 +2,11 @@
 // MCP 市场归一化单测：名称、占位符、header 模板，以及三个数据源的详情映射。
 
 import { afterEach, describe, expect, it } from 'bun:test';
+
 import type { EventBus, Logger } from '../../core/types';
 import type { MCPManager } from '../contracts';
 import type { ServerConfig } from './client';
+import { McpMarketError, McpMarketServiceImpl } from './market';
 import {
   applyHeaderTemplates,
   createMarketProviders,
@@ -15,7 +17,6 @@ import {
   templateizeText,
   templateizeUrl,
 } from './market-providers';
-import { McpMarketError, McpMarketServiceImpl } from './market';
 
 const realFetch = globalThis.fetch;
 
@@ -328,7 +329,11 @@ describe('inferOptionsFromText', () => {
     const stdio = options.filter((option) => option.kind === 'stdio');
     expect(stdio.some((option) => option.args?.includes('json-mcp@1.0.0'))).toBe(true);
     expect(stdio.some((option) => option.args?.includes('inline-mcp@2.0.0'))).toBe(true);
-    expect(options.some((option) => option.kind === 'remote' && option.url === 'https://example.com/mcp')).toBe(true);
+    expect(
+      options.some(
+        (option) => option.kind === 'remote' && option.url === 'https://example.com/mcp',
+      ),
+    ).toBe(true);
   });
 });
 
@@ -591,9 +596,11 @@ describe('McpMarketServiceImpl install', () => {
 
     let error: unknown;
     try {
-      await service.install(
-        { source: 'mcpmarket', id: 'esign', env: { APP_ID: 'app', APP_SECRET: 'secret' } },
-      );
+      await service.install({
+        source: 'mcpmarket',
+        id: 'esign',
+        env: { APP_ID: 'app', APP_SECRET: 'secret' },
+      });
     } catch (err) {
       error = err;
     }

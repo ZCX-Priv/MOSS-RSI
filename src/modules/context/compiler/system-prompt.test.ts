@@ -2,10 +2,12 @@
 // 回归：getSystemSections 不得往 mtime 缓存数组里追加动态段。
 // 旧实现每轮请求 push 一份「PTC」段，长会话面板会出现十几条重复段。
 
-import { describe, test, expect, afterAll } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+import { afterAll, describe, expect, test } from 'bun:test';
+
 import { detectEnvironment } from '../../../core/env';
 import type { Environment } from '../../../core/types';
 import { getSystemSections } from './system-prompt';

@@ -7,7 +7,7 @@
 //
 // 这是轻量结构扫描，不是完整 TS 解析器：它只负责「括号/引号层面」的确定性问题。
 
-export interface SyntaxIssue {
+interface SyntaxIssue {
   /** 1 基行号（相对程序自身，不是包裹后的源码） */
   line: number;
   /** 1 基列号 */
@@ -18,7 +18,7 @@ export interface SyntaxIssue {
   hint?: string;
 }
 
-export interface TopLevelChunk {
+interface TopLevelChunk {
   startLine: number;
   endLine: number;
   text: string;
@@ -90,7 +90,12 @@ export function scanStructure(source: string): { ok: true } | { ok: false; issue
   let i = 0;
   let lastKind: 'value' | 'punct' | 'keyword' | 'none' = 'none';
 
-  const issue = (message: string, atLine = line, atColumn = column, hint?: string): {
+  const issue = (
+    message: string,
+    atLine = line,
+    atColumn = column,
+    hint?: string,
+  ): {
     ok: false;
     issue: SyntaxIssue;
   } => ({
@@ -127,7 +132,12 @@ export function scanStructure(source: string): { ok: true } | { ok: false; issue
         continue;
       }
       if (ch === '\n' || ch === '\r') {
-        return issue(`${quote === "'" ? "'" : '"'} 字符串未闭合（起始于第 ${startLine} 行第 ${startColumn} 列）`, startLine, startColumn, '检查该字符串的结尾引号，或改用模板字符串');
+        return issue(
+          `${quote === "'" ? "'" : '"'} 字符串未闭合（起始于第 ${startLine} 行第 ${startColumn} 列）`,
+          startLine,
+          startColumn,
+          '检查该字符串的结尾引号，或改用模板字符串',
+        );
       }
       if (ch === quote) {
         advance();
@@ -135,7 +145,12 @@ export function scanStructure(source: string): { ok: true } | { ok: false; issue
       }
       advance();
     }
-    return issue(`${quote === "'" ? "'" : '"'} 字符串未闭合（起始于第 ${startLine} 行第 ${startColumn} 列）`, startLine, startColumn, '检查该字符串的结尾引号');
+    return issue(
+      `${quote === "'" ? "'" : '"'} 字符串未闭合（起始于第 ${startLine} 行第 ${startColumn} 列）`,
+      startLine,
+      startColumn,
+      '检查该字符串的结尾引号',
+    );
   };
 
   /** 跳过正则字面量（/.../flags）；返回错误或 null */
@@ -152,19 +167,29 @@ export function scanStructure(source: string): { ok: true } | { ok: false; issue
         continue;
       }
       if (ch === '\n' || ch === '\r') {
-        return issue(`正则字面量未闭合（起始于第 ${startLine} 行第 ${startColumn} 列）`, startLine, startColumn, '检查 /.../ 的结尾，或把除法表达式拆开');
+        return issue(
+          `正则字面量未闭合（起始于第 ${startLine} 行第 ${startColumn} 列）`,
+          startLine,
+          startColumn,
+          '检查 /.../ 的结尾，或把除法表达式拆开',
+        );
       }
       if (ch === '[') inClass = true;
       else if (ch === ']') inClass = false;
       else if (ch === '/' && !inClass) {
         advance();
-        // flags
+        // 标志
         while (i < source.length && /[A-Za-z]/.test(source[i] as string)) advance();
         return null;
       }
       advance();
     }
-    return issue(`正则字面量未闭合（起始于第 ${startLine} 行第 ${startColumn} 列）`, startLine, startColumn, '检查 /.../ 的结尾');
+    return issue(
+      `正则字面量未闭合（起始于第 ${startLine} 行第 ${startColumn} 列）`,
+      startLine,
+      startColumn,
+      '检查 /.../ 的结尾',
+    );
   };
 
   while (i < source.length) {
@@ -212,7 +237,12 @@ export function scanStructure(source: string): { ok: true } | { ok: false; issue
       advance();
       while (i < source.length && !(source[i] === '*' && source[i + 1] === '/')) advance();
       if (i >= source.length) {
-        return issue(`块注释未闭合（起始于第 ${startLine} 行第 ${startColumn} 列）`, startLine, startColumn, '补上 */');
+        return issue(
+          `块注释未闭合（起始于第 ${startLine} 行第 ${startColumn} 列）`,
+          startLine,
+          startColumn,
+          '补上 */',
+        );
       }
       advance();
       advance();
@@ -263,7 +293,12 @@ export function scanStructure(source: string): { ok: true } | { ok: false; issue
       }
       if (!top || top.kind !== expected) {
         if (!top) {
-          return issue(`多余的 ${describe(ch)}（没有对应的开符号）`, line, column, '检查这一行的括号闭合');
+          return issue(
+            `多余的 ${describe(ch)}（没有对应的开符号）`,
+            line,
+            column,
+            '检查这一行的括号闭合',
+          );
         }
         if (top.kind === 'template' || top.kind === 'templateExpr') {
           return issue(`多余的 ${describe(ch)}（当前在模板字符串内部）`, line, column);
@@ -300,13 +335,28 @@ export function scanStructure(source: string): { ok: true } | { ok: false; issue
   const leftover = stack[stack.length - 1];
   if (leftover) {
     if (leftover.kind === 'template') {
-      return issue(`模板字符串未闭合（起始于第 ${leftover.line} 行第 ${leftover.column} 列）`, leftover.line, leftover.column, '补上结尾的反引号 `');
+      return issue(
+        `模板字符串未闭合（起始于第 ${leftover.line} 行第 ${leftover.column} 列）`,
+        leftover.line,
+        leftover.column,
+        '补上结尾的反引号 `',
+      );
     }
     if (leftover.kind === 'templateExpr') {
-      return issue(`模板字符串的 \${ 表达式未闭合（起始于第 ${leftover.line} 行第 ${leftover.column} 列）`, leftover.line, leftover.column, '补上 }');
+      return issue(
+        `模板字符串的 \${ 表达式未闭合（起始于第 ${leftover.line} 行第 ${leftover.column} 列）`,
+        leftover.line,
+        leftover.column,
+        '补上 }',
+      );
     }
     const ch = leftover.char;
-    return issue(`第 ${leftover.line} 行第 ${leftover.column} 列的 ${describe(ch)} 未闭合`, leftover.line, leftover.column, `补上 ${ch === '(' ? ')' : ch === '[' ? ']' : '}'}`);
+    return issue(
+      `第 ${leftover.line} 行第 ${leftover.column} 列的 ${describe(ch)} 未闭合`,
+      leftover.line,
+      leftover.column,
+      `补上 ${ch === '(' ? ')' : ch === '[' ? ']' : '}'}`,
+    );
   }
 
   return { ok: true };
@@ -433,7 +483,12 @@ export function locateChunkFailure(
 
   const fails = (count: number): boolean => {
     try {
-      test(chunks.slice(0, count).map((chunk) => chunk.text).join('\n'));
+      test(
+        chunks
+          .slice(0, count)
+          .map((chunk) => chunk.text)
+          .join('\n'),
+      );
       return false;
     } catch {
       return true;

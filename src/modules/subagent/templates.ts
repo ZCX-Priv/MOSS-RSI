@@ -38,7 +38,18 @@ const BUILTIN_TEMPLATE_META: readonly TemplateMeta[] = [
     name: 'Explorer',
     description: '代码库探索专家：只读优先，快速定位结构与关键文件',
     promptPath: 'subagent/templates/explorer.md',
-    tools: ['read', 'glob', 'grep', 'web', 'skill', 'documents', 'memory', 'todo', 'context', 'agent'],
+    tools: [
+      'read',
+      'glob',
+      'grep',
+      'web',
+      'skill',
+      'documents',
+      'memory',
+      'todo',
+      'context',
+      'agent',
+    ],
     maxTurns: 200,
   },
   {
@@ -99,7 +110,7 @@ const BUILTIN_TEMPLATE_META: readonly TemplateMeta[] = [
 ];
 
 /** 加载内置模板定义（systemPrompt 读文件；缺失时为空串降级） */
-export function buildBuiltinTemplateDefs(env: Environment): readonly TemplateDef[] {
+function buildBuiltinTemplateDefs(env: Environment): readonly TemplateDef[] {
   return BUILTIN_TEMPLATE_META.map((meta) => ({
     id: meta.id,
     name: meta.name,
@@ -109,9 +120,6 @@ export function buildBuiltinTemplateDefs(env: Environment): readonly TemplateDef
     maxTurns: meta.maxTurns,
   }));
 }
-
-/** 模板 id 集合（校验用；静态，不含提示词内容） */
-export const TEMPLATE_IDS: readonly string[] = BUILTIN_TEMPLATE_META.map((d) => d.id);
 
 /** 构造模板 AgentDetail（注册表合并用；不指定 model → 继承全局默认） */
 export function buildTemplateAgents(env: Environment): AgentDetail[] {

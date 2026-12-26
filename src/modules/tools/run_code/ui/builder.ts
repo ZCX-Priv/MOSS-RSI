@@ -23,9 +23,9 @@ type UiChildrenInput = UiChild | UiChild[];
 type UiProps = Record<string, unknown>;
 
 /** 组件工厂统一签名：支持 (props, children)、(children)、(props) 三种写法 */
-export type UiComponentFactory = (props?: UiProps | UiChildrenInput, children?: UiChildrenInput) => UINode;
+type UiComponentFactory = (props?: UiProps | UiChildrenInput, children?: UiChildrenInput) => UINode;
 
-export interface UiCore {
+interface UiCore {
   state(key: string, initial: UIStateValue): UIBinding;
   expr(source: string): UIBinding;
   set(key: string): UIBinding;
@@ -75,7 +75,7 @@ export interface UiNamespace extends UiCore {
   emptyState: UiComponentFactory;
 }
 
-export interface UiBuildResult {
+interface UiBuildResult {
   hasUi: boolean;
   root?: UINode;
   state: Record<string, UIStateValue>;
@@ -84,13 +84,13 @@ export interface UiBuildResult {
   diagnostics: UIDiagnostic[];
 }
 
-export interface UiBuilder {
+interface UiBuilder {
   ui: UiNamespace;
   /** 程序结束后取构建结果（由 bootstrap 组装 result 帧） */
   getResult(): UiBuildResult;
 }
 
-export interface UiBuilderOptions {
+interface UiBuilderOptions {
   /** ui.render 后立即回调一份构建结果（供 bootstrap 推送渐进快照） */
   onRender?: (built: UiBuildResult) => void;
 }
@@ -109,7 +109,10 @@ export function buildUiSpec(built: UiBuildResult): UISpec | undefined {
 
 /** 创建一次 run 的 ui 命名空间（内部状态一次性，不跨 run 复用） */
 export function createUiBuilder(builderOptions: UiBuilderOptions = {}): UiBuilder {
-  const stateStore: Record<string, UIStateValue> = Object.create(null) as Record<string, UIStateValue>;
+  const stateStore: Record<string, UIStateValue> = Object.create(null) as Record<
+    string,
+    UIStateValue
+  >;
   const diagnostics: UIDiagnostic[] = [];
   let root: UINode | undefined;
   let specTitle: string | undefined;
@@ -126,7 +129,10 @@ export function createUiBuilder(builderOptions: UiBuilderOptions = {}): UiBuilde
   };
 
   const isNode = (v: unknown): v is UINode =>
-    !!v && typeof v === 'object' && !Array.isArray(v) && typeof (v as { type?: unknown }).type === 'string';
+    !!v &&
+    typeof v === 'object' &&
+    !Array.isArray(v) &&
+    typeof (v as { type?: unknown }).type === 'string';
 
   const normalizeChildren = (
     input: UiChildrenInput | undefined,
@@ -163,10 +169,18 @@ export function createUiBuilder(builderOptions: UiBuilderOptions = {}): UiBuilde
     return out.length > 0 ? out : undefined;
   };
 
-  const makeNode = (type: string, propsOrChildren?: UiProps | UiChildrenInput, children?: UiChildrenInput): UINode => {
+  const makeNode = (
+    type: string,
+    propsOrChildren?: UiProps | UiChildrenInput,
+    children?: UiChildrenInput,
+  ): UINode => {
     let props: UiProps | undefined;
     let childInput: UiChildrenInput | undefined = children;
-    if (isNode(propsOrChildren) || typeof propsOrChildren === 'string' || Array.isArray(propsOrChildren)) {
+    if (
+      isNode(propsOrChildren) ||
+      typeof propsOrChildren === 'string' ||
+      Array.isArray(propsOrChildren)
+    ) {
       childInput = propsOrChildren as UiChildrenInput;
     } else if (propsOrChildren !== undefined && propsOrChildren !== null) {
       if (typeof propsOrChildren !== 'object') {
@@ -181,7 +195,12 @@ export function createUiBuilder(builderOptions: UiBuilderOptions = {}): UiBuilde
       for (const [key, value] of Object.entries(props)) {
         if (value === undefined) continue;
         if (typeof value === 'function') {
-          record('invalid_prop_value', `${type}.props.${key}`, 'warning', 'functions are not allowed');
+          record(
+            'invalid_prop_value',
+            `${type}.props.${key}`,
+            'warning',
+            'functions are not allowed',
+          );
           continue;
         }
         cleanProps[key] = value;
@@ -226,7 +245,12 @@ export function createUiBuilder(builderOptions: UiBuilderOptions = {}): UiBuilde
       if (!(key in stateStore)) {
         stateStore[key] = safeInitial;
       } else if (stateStore[key] !== safeInitial) {
-        record('state_redefined', `state.${key}`, 'warning', 'initial value differs; first value kept');
+        record(
+          'state_redefined',
+          `state.${key}`,
+          'warning',
+          'initial value differs; first value kept',
+        );
       }
       return { $state: key };
     },
@@ -286,7 +310,12 @@ export function createUiBuilder(builderOptions: UiBuilderOptions = {}): UiBuilde
         }
         list.push(binding.$action);
         if (list.length >= UI_ACTION_LIMITS.maxSeqActions) {
-          record('too_many_actions', 'action.seq', 'warning', `> ${UI_ACTION_LIMITS.maxSeqActions}`);
+          record(
+            'too_many_actions',
+            'action.seq',
+            'warning',
+            `> ${UI_ACTION_LIMITS.maxSeqActions}`,
+          );
           break;
         }
       }
@@ -369,7 +398,12 @@ export function createUiBuilder(builderOptions: UiBuilderOptions = {}): UiBuilde
   function buildResult(): UiBuildResult {
     const hasState = Object.keys(stateStore).length > 0;
     if (!rendered && hasState) {
-      record('missing_render', 'root', 'warning', 'ui.state/expr used but ui.render was not called');
+      record(
+        'missing_render',
+        'root',
+        'warning',
+        'ui.state/expr used but ui.render was not called',
+      );
     }
     return {
       hasUi: rendered && !!root,

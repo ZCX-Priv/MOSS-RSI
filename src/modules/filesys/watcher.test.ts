@@ -1,10 +1,12 @@
 // src/modules/filesys/watcher.test.ts
 // 实时文件监控测试：修改/删除生成记录与 diff、内部写入抑制、忽略规则。
 
-import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+
 import type { Logger, ServiceRegistry } from '../../core/types';
 import { FileWatchService, shouldIgnoreWatchPath } from './watcher';
 

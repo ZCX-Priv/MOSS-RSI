@@ -111,7 +111,8 @@ async function loadMossWindows() {
     }
     const valid = new Map();
     for (const record of records) {
-      if (!record || typeof record.windowId !== 'number' || typeof record.baseTitle !== 'string') continue;
+      if (!record || typeof record.windowId !== 'number' || typeof record.baseTitle !== 'string')
+        continue;
       if (await isDedicatedMossWindow(record.windowId, record.baseTitle)) {
         valid.set(record.windowId, record.baseTitle);
       }
@@ -357,7 +358,11 @@ async function createTab(params) {
       windowId = undefined;
     }
   }
-  const tab = await chrome.tabs.create({ url, active, ...(windowId !== undefined ? { windowId } : {}) });
+  const tab = await chrome.tabs.create({
+    url,
+    active,
+    ...(windowId !== undefined ? { windowId } : {}),
+  });
   return {
     tabId: tab.id,
     windowId: tab.windowId,
@@ -379,7 +384,8 @@ async function ensureMossWindow(params) {
     typeof params.initialUrl === 'string' && /^https?:\/\//i.test(params.initialUrl)
       ? params.initialUrl
       : '';
-  const title = typeof params.title === 'string' && params.title.trim() ? params.title.trim() : 'MOSS';
+  const title =
+    typeof params.title === 'string' && params.title.trim() ? params.title.trim() : 'MOSS';
   // 窗口归属按「MOSS 基名」判定（MOSS - <会话名> 都属于同一个 MOSS 窗口），不能用会话分组名本身
   const baseTitle =
     typeof params.baseTitle === 'string' && params.baseTitle.trim()
@@ -593,7 +599,8 @@ async function activateTab(tabId, params) {
     skipped: true,
     reason,
   });
-  const groupTitle = params && typeof params.groupTitle === 'string' ? params.groupTitle.trim() : '';
+  const groupTitle =
+    params && typeof params.groupTitle === 'string' ? params.groupTitle.trim() : '';
   if (typeof tab.groupId !== 'number' || tab.groupId < 0) {
     return skipped('目标标签页未分组');
   }
@@ -692,10 +699,7 @@ async function consolidateMossGroups(title, preferredGroupId) {
     : undefined;
   const ownedStats = stats.filter((item) => owned.has(item.group.windowId));
   const pool = ownedStats.length > 0 ? ownedStats : stats;
-  const keep =
-    preferred ??
-    pool.slice().sort((a, b) => b.count - a.count)[0] ??
-    stats[0];
+  const keep = preferred ?? pool.slice().sort((a, b) => b.count - a.count)[0] ?? stats[0];
   let merged = 0;
   for (const item of stats) {
     if (item.group.id === keep.group.id) continue;
@@ -715,10 +719,13 @@ async function consolidateMossGroups(title, preferredGroupId) {
 
 async function ensureGroup(params) {
   const tabId = Number(params.tabId);
-  const title = typeof params.title === 'string' && params.title.trim() ? params.title.trim() : 'MOSS';
+  const title =
+    typeof params.title === 'string' && params.title.trim() ? params.title.trim() : 'MOSS';
   const color = GROUP_COLORS.has(params.color) ? params.color : 'blue';
   const preferredGroupId =
-    typeof params.groupId === 'number' && Number.isFinite(params.groupId) ? params.groupId : undefined;
+    typeof params.groupId === 'number' && Number.isFinite(params.groupId)
+      ? params.groupId
+      : undefined;
   const allowCreate = params.allowCreate !== false;
   await chrome.tabs.get(tabId);
 
@@ -890,7 +897,9 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
   // source.sessionId：子会话（OOPIF）事件；父会话为 undefined
   forwardEvent('debugger', {
     tabId: source.tabId,
-    ...(typeof source.sessionId === 'string' && source.sessionId ? { sessionId: source.sessionId } : {}),
+    ...(typeof source.sessionId === 'string' && source.sessionId
+      ? { sessionId: source.sessionId }
+      : {}),
     method,
     params,
   });
@@ -1023,7 +1032,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message.type === 'cmd') {
       dispatch(message.method, message.params || {})
         .then((result) => sendResponse({ ok: true, result: result === undefined ? null : result }))
-        .catch((err) => sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+        .catch((err) =>
+          sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }),
+        );
       return true;
     }
     if (message.type === 'sw:ping') {

@@ -3,11 +3,12 @@
 // 唯一入口（修复旧版三种写入策略并存：atomicWriteFile / 手写 tmp+rename / 裸 writeFileSync）。
 // 纯函数模块（无服务状态），依赖 utils 层原子写。
 
-import { readFileSync, mkdirSync, renameSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync } from 'node:fs';
 import { dirname } from 'node:path';
+
+import type { Logger } from '../../core/types';
 import { atomicWriteFile } from '../../utils/fs-atomic';
 import { markInternalWrite } from '../../utils/internal-writes';
-import type { Logger } from '../../core/types';
 
 /**
  * sessionId 路径清洗：剔除字母数字-_ 以外字符（防 `../` 路径穿越）。

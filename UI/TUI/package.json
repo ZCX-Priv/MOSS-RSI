@@ -1,0 +1,61 @@
+{
+  "name": "@moss/tui",
+  "private": true,
+  "version": "2.0.0",
+  "description": "MOSS 终端界面（TUI）：MOSS 后端的纯客户端，功能与 WebUI 对齐，仅呈现形态不同。",
+  "type": "module",
+  "exports": {
+    ".": "./dist/index.mjs"
+  },
+  "bin": {
+    "moss-tui": "dist/index.mjs"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/dev.mjs",
+    "start": "node dist/index.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "engines": {
+    "node": ">=22.19"
+  },
+  "dependencies": {
+    "@alcalzone/ansi-tokenize": "^0.3.0",
+    "@xterm/headless": "^6.0.0",
+    "auto-bind": "^5.0.0",
+    "bidi-js": "^1.0.0",
+    "chalk": "^6.0.0",
+    "cli-boxes": "^4.0.0",
+    "cli-highlight": "^2.1.11",
+    "code-excerpt": "^4.0.0",
+    "diff": "^8.0.4",
+    "emoji-regex": "^11.0.0",
+    "figures": "^6.1.0",
+    "get-east-asian-width": "^1.0.0",
+    "highlight.js": "^11.11.1",
+    "indent-string": "^5.0.0",
+    "marked": "^18.0.7",
+    "react": "^19.2.0",
+    "react-reconciler": "^0.34.0",
+    "semver": "^7.0.0",
+    "signal-exit": "^4.0.0",
+    "sixel": "0.16.0",
+    "stack-utils": "^2.0.0",
+    "strip-ansi": "^7.0.0",
+    "supports-hyperlinks": "^4.6.0",
+    "type-fest": "^5.8.0",
+    "wrap-ansi": "^10.0.1",
+    "ws": "^8.23.0",
+    "yaml": "^2.9.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.4.0",
+    "@types/react": "^19.0.0",
+    "@types/react-reconciler": "0.33.0",
+    "@types/semver": "^7.0.0",
+    "@types/ws": "^8.18.2",
+    "esbuild": "^0.28.2",
+    "typescript": "^6.0.3"
+  }
+}

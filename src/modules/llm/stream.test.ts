@@ -2,7 +2,8 @@
 // parseSSEStream 单测：正常解析 / 空闲超时可配置（长程任务放宽的关键）/ 非法值回退。
 // 运行：bun test src/modules/llm/stream.test.ts
 
-import { describe, it, expect } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
+
 import { parseSSEStream } from './stream';
 
 const enc = new TextEncoder();
@@ -57,7 +58,9 @@ describe('parseSSEStream', () => {
   });
 
   it('idleTimeoutMs 非法（0 / NaN）时回退内置默认，不误判', async () => {
-    expect(await drain(parseSSEStream(chunksStream(['data: x\n\n']), { idleTimeoutMs: 0 }))).toEqual(['x']);
+    expect(
+      await drain(parseSSEStream(chunksStream(['data: x\n\n']), { idleTimeoutMs: 0 })),
+    ).toEqual(['x']);
     expect(
       await drain(parseSSEStream(chunksStream(['data: y\n\n']), { idleTimeoutMs: Number.NaN })),
     ).toEqual(['y']);

@@ -2,11 +2,11 @@
 // 会话内上下文检索（BM25）：检索包括已折叠原文在内的全部消息，返回稳定 ref。
 // 与 memory/retriever、agent/history-search 同口径（零依赖自实现 + CJK bigram 分词）。
 
-import type { ContextMessage, ContextSessionLike } from './types';
 import { tokenize } from '../memory/tokenizer';
+import type { ContextMessage, ContextSessionLike } from './types';
 
 /** 检索文档（会话内一条消息） */
-export interface ContextSearchDoc {
+interface ContextSearchDoc {
   ref: string;
   role: ContextMessage['role'];
   text: string;
@@ -15,7 +15,7 @@ export interface ContextSearchDoc {
 }
 
 /** 检索命中 */
-export interface ContextSearchHit {
+interface ContextSearchHit {
   ref: string;
   role: ContextMessage['role'];
   snippet: string;
@@ -47,7 +47,7 @@ function buildSnippet(text: string, hitTokens: readonly string[]): string {
 }
 
 /** 从会话收集可检索文档（跳过软删除/系统消息） */
-export function collectSearchDocs(
+function collectSearchDocs(
   session: ContextSessionLike,
   opts: { includeTool?: boolean; includeFolded?: boolean } = {},
 ): ContextSearchDoc[] {
@@ -88,7 +88,7 @@ export function searchContextMessages(
   const docs = collectSearchDocs(session, opts);
   if (docs.length === 0) return [];
 
-  const tokenized = docs.map(d => ({ doc: d, tokens: tokenize(d.text) }));
+  const tokenized = docs.map((d) => ({ doc: d, tokens: tokenize(d.text) }));
   const df = new Map<string, number>();
   let totalLen = 0;
   for (const t of tokenized) {
@@ -120,7 +120,7 @@ export function searchContextMessages(
   return scored
     .sort((a, b) => b.score - a.score)
     .slice(0, topK)
-    .map(s => ({
+    .map((s) => ({
       ref: s.doc.ref,
       role: s.doc.role,
       snippet: buildSnippet(s.doc.text, s.hits),

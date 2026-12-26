@@ -3,13 +3,14 @@
 
 import { t } from '../../core/i18n';
 import { flattenModels } from '../../core/provider-utils';
-import { getProvider } from './providers';
-import { httpRequest, type HttpResponse } from './client';
-import { parseSSEStream } from './stream';
-import { CacheBarrier, buildCacheKey, type CacheBarrierConfig } from './cache-barrier';
-import { LLMError } from './types';
-import { serializedBodyBytes, shrinkUnifiedRequest, type ShrinkOptions } from './request-budget';
+import type { ConfigService, EventBus, Logger } from '../../core/types';
 import { DEFAULT_MAX_REQUEST_BYTES, MIN_MAX_REQUEST_BYTES } from '../context/types';
+import type { LLMRouter } from '../contracts';
+import { buildCacheKey, CacheBarrier, type CacheBarrierConfig } from './cache-barrier';
+import { httpRequest, type HttpResponse } from './client';
+import { getProvider } from './providers';
+import { serializedBodyBytes, type ShrinkOptions, shrinkUnifiedRequest } from './request-budget';
+import { parseSSEStream } from './stream';
 import type {
   LLMProvider,
   ModelConfig,
@@ -17,8 +18,7 @@ import type {
   UnifiedRequest,
   UnifiedResponse,
 } from './types';
-import type { ConfigService, Logger, EventBus } from '../../core/types';
-import type { LLMRouter } from '../contracts';
+import { LLMError } from './types';
 
 /** 发送前字节护栏：单次请求最多执行多少步降级（丢图/截断） */
 const MAX_SHRINK_STEPS = 8;
@@ -215,7 +215,14 @@ export class LLMRouterImpl implements LLMRouter {
         stream
           ? t('llm.streamRequest', { model: cfg.model })
           : t('llm.request', { model: cfg.model }),
-        { provider: cfg.format, endpoint: defaultEndpoint, bytes, cap, droppedImages, truncatedContents },
+        {
+          provider: cfg.format,
+          endpoint: defaultEndpoint,
+          bytes,
+          cap,
+          droppedImages,
+          truncatedContents,
+        },
       );
       if (droppedImages > 0 || truncatedContents > 0 || bytes > cap) {
         this.logger.warn(
@@ -284,21 +291,21 @@ export class LLMRouterImpl implements LLMRouter {
     const models = flattenModels(this.config.getApiConfig());
 
     // 先按 id 精确匹配
-    const byId = models.find(m => m.id === modelId);
+    const byId = models.find((m) => m.id === modelId);
     if (byId) {
       this.ensureApiKey(byId);
       return byId;
     }
 
     // 兜底：按 model 字段（API 模型名）匹配
-    const byModel = models.find(m => m.model === modelId);
+    const byModel = models.find((m) => m.model === modelId);
     if (byModel) {
       this.ensureApiKey(byModel);
       return byModel;
     }
 
     throw new LLMError(
-      `Model "${modelId}" not found in api.json. Available: ${models.map(m => m.id).join(', ') || '(none)'}`,
+      `Model "${modelId}" not found in api.json. Available: ${models.map((m) => m.id).join(', ') || '(none)'}`,
       undefined,
       false,
     );

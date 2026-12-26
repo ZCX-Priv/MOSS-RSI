@@ -1,16 +1,17 @@
-// tools/web/search/engines/baidu.ts
+// src/modules/tools/web/search/engines/baidu.ts
 // Baidu 抓取与解析。真机实测关键点：
 // - 裸请求 / tn=json 会 302 到 wappass 验证码；
 // - 首页预热 Cookie + tn=88093251_62_hao_pg 才能稳定拿到 #content_left；
 // - 结果 href 多为 /link?url= 跳转链，输出当前页时按需解析为真实地址。
 
 import * as cheerio from 'cheerio';
+
 import { engineRequest, markChallenge, warmUpEngine } from '../http-client';
 import type { EnginePage, Freshness, RawResult } from '../types';
 import { EngineRequestError } from '../types';
 import { clip, extractDate, normalizeSpace } from './common';
 
-export const BAIDU_PAGE_SIZE = 10;
+const BAIDU_PAGE_SIZE = 10;
 const BAIDU_HOME = 'https://www.baidu.com/';
 const BAIDU_TN = '88093251_62_hao_pg';
 const REDIRECT_CACHE_TTL_MS = 10 * 60_000;
@@ -36,7 +37,11 @@ function baiduTimeRangeMs(freshness: Freshness): number | null {
 }
 
 /** 构造 Baidu 搜索 URL（导出供单测） */
-export function buildBaiduUrl(query: string, page: number, freshness: Freshness = 'noLimit'): string {
+export function buildBaiduUrl(
+  query: string,
+  page: number,
+  freshness: Freshness = 'noLimit',
+): string {
   const url = new URL('https://www.baidu.com/s');
   url.searchParams.set('wd', query);
   url.searchParams.set('tn', BAIDU_TN);
@@ -91,51 +96,55 @@ export function parseBaiduResults(html: string): RawResult[] {
   const results: RawResult[] = [];
   const seen = new Set<string>();
 
-  $('#content_left').children().each((_, node) => {
-    if (results.length >= 20) return false;
-    const card = $(node);
-    if (card.hasClass('ec_ad_results') || card.find('.ec-tuiguang, .c-ad, .ad-tag').length > 0) return;
+  $('#content_left')
+    .children()
+    .each((_, node) => {
+      if (results.length >= 20) return false;
+      const card = $(node);
+      if (card.hasClass('ec_ad_results') || card.find('.ec-tuiguang, .c-ad, .ad-tag').length > 0)
+        return;
 
-    const titleElement = card.find('h3').first();
-    const linkElement = card.find('h3 a[href]').first().length > 0
-      ? card.find('h3 a[href]').first()
-      : card.find('a[href]').first();
-    const title = normalizeSpace(titleElement.text());
-    const href = linkElement.attr('href') ?? '';
-    const url = absoluteBaiduLink(href);
-    if (!title || !url) return;
+      const titleElement = card.find('h3').first();
+      const linkElement =
+        card.find('h3 a[href]').first().length > 0
+          ? card.find('h3 a[href]').first()
+          : card.find('a[href]').first();
+      const title = normalizeSpace(titleElement.text());
+      const href = linkElement.attr('href') ?? '';
+      const url = absoluteBaiduLink(href);
+      if (!title || !url) return;
 
-    const isRedirect = /baidu\.com\/link/.test(url);
-    if (seen.has(url)) return;
+      const isRedirect = /baidu\.com\/link/.test(url);
+      if (seen.has(url)) return;
 
-    const snippet =
-      normalizeSpace(card.find('.c-font-normal.c-color-text').first().attr('aria-label') ?? '') ||
-      normalizeSpace(card.find('.cos-row').first().text()) ||
-      normalizeSpace(card.find('.c-abstract').first().text()) ||
-      normalizeSpace(card.find('.content-right_8Zs40').first().text());
+      const snippet =
+        normalizeSpace(card.find('.c-font-normal.c-color-text').first().attr('aria-label') ?? '') ||
+        normalizeSpace(card.find('.cos-row').first().text()) ||
+        normalizeSpace(card.find('.c-abstract').first().text()) ||
+        normalizeSpace(card.find('.content-right_8Zs40').first().text());
 
-    const sourceText = normalizeSpace(
-      card.find('.cosc-source').first().text() || card.find('.c-showurl').first().text(),
-    );
-    if (normalizeSpace(card.text()).startsWith('广告') && !snippet) return;
+      const sourceText = normalizeSpace(
+        card.find('.cosc-source').first().text() || card.find('.c-showurl').first().text(),
+      );
+      if (normalizeSpace(card.text()).startsWith('广告') && !snippet) return;
 
-    seen.add(url);
-    results.push({
-      engine: 'baidu',
-      rank: results.length,
-      title: clip(title, 200),
-      url,
-      snippet: clip(snippet, 600),
-      ...(sourceText ? { source: clip(sourceText, 120) } : {}),
-      ...(extractDate(card.text()) ? { publishedAt: extractDate(card.text()) } : {}),
-      ...(isRedirect ? { redirectUrl: url, flags: ['baidu-redirect'] } : {}),
+      seen.add(url);
+      results.push({
+        engine: 'baidu',
+        rank: results.length,
+        title: clip(title, 200),
+        url,
+        snippet: clip(snippet, 600),
+        ...(sourceText ? { source: clip(sourceText, 120) } : {}),
+        ...(extractDate(card.text()) ? { publishedAt: extractDate(card.text()) } : {}),
+        ...(isRedirect ? { redirectUrl: url, flags: ['baidu-redirect'] } : {}),
+      });
     });
-  });
 
   return results;
 }
 
-export interface BaiduSearchOptions {
+interface BaiduSearchOptions {
   freshness: Freshness;
   timeoutMs: number;
   signal?: AbortSignal;
@@ -162,7 +171,7 @@ export async function searchBaiduPage(
   const response = await engineRequest({
     ...common,
     url: buildBaiduUrl(query, page, options.freshness),
-    referer: page === 0 ? BAIDU_HOME : options.referer ?? BAIDU_HOME,
+    referer: page === 0 ? BAIDU_HOME : (options.referer ?? BAIDU_HOME),
   });
 
   if (response.status >= 300 && response.status < 400) {
@@ -253,17 +262,20 @@ export async function resolveBaiduRedirects(
 
   const resolved = new Map<string, string>();
   let cursor = 0;
-  const workers = Array.from({ length: Math.min(REDIRECT_CONCURRENCY, redirects.length) }, async () => {
-    while (cursor < redirects.length) {
-      const current = redirects[cursor++];
-      if (!current) return;
-      if (cursor > 1) {
-        await new Promise((resolve) => setTimeout(resolve, REDIRECT_INTERVAL_MS));
+  const workers = Array.from(
+    { length: Math.min(REDIRECT_CONCURRENCY, redirects.length) },
+    async () => {
+      while (cursor < redirects.length) {
+        const current = redirects[cursor++];
+        if (!current) return;
+        if (cursor > 1) {
+          await new Promise((resolve) => setTimeout(resolve, REDIRECT_INTERVAL_MS));
+        }
+        const target = await resolveOneRedirect(current, options);
+        if (target) resolved.set(current.url, target);
       }
-      const target = await resolveOneRedirect(current, options);
-      if (target) resolved.set(current.url, target);
-    }
-  });
+    },
+  );
   await Promise.all(workers);
 
   if (resolved.size === 0) return items;

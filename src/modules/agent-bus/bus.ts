@@ -8,10 +8,11 @@
 // - `send` 只保证「投递到收件箱」，不保证目标已消费；引擎在 run 开始/每轮工具后 drain。
 // - 事件通过 EventBus `agent-bus:event` 广播，server 转发为 WS `agent-bus.event`。
 
+import { randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
-import type { EventBus, Environment, Logger } from '../../core/types';
+
+import type { Environment, EventBus, Logger } from '../../core/types';
 import { atomicWriteFile } from '../../utils/fs-atomic';
 import type {
   AgentBoardNote,
@@ -113,7 +114,7 @@ export class AgentBusImpl implements AgentBus {
         parentSessionId: input.parentSessionId ?? existing.parentSessionId,
         parentToolCallId: input.parentToolCallId ?? existing.parentToolCallId,
         parentAgentId: input.parentSessionId
-          ? this.members.get(input.parentSessionId)?.agentId ?? existing.parentAgentId
+          ? (this.members.get(input.parentSessionId)?.agentId ?? existing.parentAgentId)
           : existing.parentAgentId,
         depth: typeof input.depth === 'number' ? input.depth : existing.depth,
         status: 'running',
@@ -130,7 +131,8 @@ export class AgentBusImpl implements AgentBus {
 
     const parent = input.parentSessionId ? this.members.get(input.parentSessionId) : undefined;
     const rootSessionId =
-      parent?.rootSessionId ?? (input.kind === 'main' ? input.sessionId : input.parentSessionId ?? input.sessionId);
+      parent?.rootSessionId ??
+      (input.kind === 'main' ? input.sessionId : (input.parentSessionId ?? input.sessionId));
     this.ensureRootCounter(rootSessionId);
     const agentId = input.kind === 'main' ? 'main' : this.nextAgentId(rootSessionId);
     const member: AgentBusMember = {
@@ -293,9 +295,7 @@ export class AgentBusImpl implements AgentBus {
     return {
       members,
       messages,
-      ...(rootSessionId
-        ? { board: { rules: [...this.board(rootSessionId).rules] } }
-        : {}),
+      ...(rootSessionId ? { board: { rules: [...this.board(rootSessionId).rules] } } : {}),
     };
   }
 
@@ -398,11 +398,7 @@ export class AgentBusImpl implements AgentBus {
     state.rules = state.rules.filter((item) => item.id !== target.id);
     this.saveBoard(from.rootSessionId, state);
     this.emitBoard('board-removed', { rootSessionId: from.rootSessionId, id: target.id });
-    this.deliverBoardMessage(
-      from,
-      `[白板规则已删除] ${target.title ?? target.id}`,
-      'rule',
-    );
+    this.deliverBoardMessage(from, `[白板规则已删除] ${target.title ?? target.id}`, 'rule');
     return { ok: true };
   }
 
@@ -436,7 +432,11 @@ export class AgentBusImpl implements AgentBus {
   private appendMemberLedger(member: AgentBusMember): void {
     try {
       mkdirSync(this.auditDir, { recursive: true });
-      appendFileSync(this.memberLedgerPath(member.rootSessionId), `${JSON.stringify(member)}\n`, 'utf8');
+      appendFileSync(
+        this.memberLedgerPath(member.rootSessionId),
+        `${JSON.stringify(member)}\n`,
+        'utf8',
+      );
     } catch (err) {
       this.logger.warn('agent-bus: member ledger append failed', {
         rootSessionId: member.rootSessionId,

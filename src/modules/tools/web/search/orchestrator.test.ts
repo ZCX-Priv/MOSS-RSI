@@ -1,19 +1,38 @@
-// tools/web/search/orchestrator.test.ts
+// src/modules/tools/web/search/orchestrator.test.ts
 // 编排单测：default 并行、直连单引擎、失败降级、分页缓存、清洗不足自动翻页、正文增强。
 
-import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
-import { runSearch } from './orchestrator';
-import { SearchError, type SearchParams } from './types';
-import { __resetStoreForTests } from './store';
-import { __resetHttpStateForTests, __setFastModeForTests } from './http-client';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+
 import { __resetBaiduRedirectCacheForTests } from './engines/baidu';
 import { __resetEnrichCacheForTests } from './enrich';
+import { __resetHttpStateForTests, __setFastModeForTests } from './http-client';
+import { runSearch } from './orchestrator';
+import { __resetStoreForTests } from './store';
+import { SearchError, type SearchParams } from './types';
 
 const originalFetch = globalThis.fetch;
 
 const TOPICS = [
-  '发布会', '评测', '教程', '对比', '价格', '参数', '入门', '进阶', '社区', '新闻',
-  '问答', '案例', '实测', '文档', '更新', '生态', '下载', '安全', '性能', '部署',
+  '发布会',
+  '评测',
+  '教程',
+  '对比',
+  '价格',
+  '参数',
+  '入门',
+  '进阶',
+  '社区',
+  '新闻',
+  '问答',
+  '案例',
+  '实测',
+  '文档',
+  '更新',
+  '生态',
+  '下载',
+  '安全',
+  '性能',
+  '部署',
 ];
 
 function titleFor(query: string, index: number): string {
@@ -87,24 +106,40 @@ function installFetch(options: MockOptions = {}) {
       return new Response('bad', { status: 400 });
     }
     const host = url.hostname;
-    const query = url.searchParams.get('q') ?? url.searchParams.get('wd') ?? url.searchParams.get('query') ?? '测试查询';
+    const query =
+      url.searchParams.get('q') ??
+      url.searchParams.get('wd') ??
+      url.searchParams.get('query') ??
+      '测试查询';
 
-    if (options.challengeAll && (
-      (host.includes('bing') && url.pathname === '/search') ||
-      (host.includes('baidu') && url.pathname === '/s') ||
-      (host.includes('sogou') && url.pathname === '/web')
-    )) {
-      return new Response('<html><title>请输入验证码</title><div id="b_captcha"></div>百度安全验证 antispider</html>', { status: 200 });
+    if (
+      options.challengeAll &&
+      ((host.includes('bing') && url.pathname === '/search') ||
+        (host.includes('baidu') && url.pathname === '/s') ||
+        (host.includes('sogou') && url.pathname === '/web'))
+    ) {
+      return new Response(
+        '<html><title>请输入验证码</title><div id="b_captcha"></div>百度安全验证 antispider</html>',
+        { status: 200 },
+      );
     }
 
     if (host === 'cn.bing.com' && url.pathname === '/search') {
       if (options.failBing) {
-        return new Response('<html><title>请输入验证码</title><div id="b_captcha"></div></html>', { status: 200 });
+        return new Response('<html><title>请输入验证码</title><div id="b_captcha"></div></html>', {
+          status: 200,
+        });
       }
-      const page = Math.max(0, (Number.parseInt(url.searchParams.get('first') ?? '1', 10) - 1) / 10);
+      const page = Math.max(
+        0,
+        (Number.parseInt(url.searchParams.get('first') ?? '1', 10) - 1) / 10,
+      );
       const perPage = options.firstPageOnlyOne && page === 0 ? 1 : 10;
       if (page > 2) return new Response('<html><div id="b_results"></div></html>', { status: 200 });
-      return new Response(bingHtml(query, page, perPage), { status: 200, headers: { 'content-type': 'text/html' } });
+      return new Response(bingHtml(query, page, perPage), {
+        status: 200,
+        headers: { 'content-type': 'text/html' },
+      });
     }
 
     if (host === 'www.baidu.com' && url.pathname === '/') {
@@ -116,7 +151,8 @@ function installFetch(options: MockOptions = {}) {
     if (host === 'www.baidu.com' && url.pathname === '/s') {
       const page = Math.max(0, Number.parseInt(url.searchParams.get('pn') ?? '0', 10) / 10);
       const perPage = options.firstPageOnlyOne && page === 0 ? 1 : 10;
-      if (page > 2) return new Response('<html><div id="content_left"></div></html>', { status: 200 });
+      if (page > 2)
+        return new Response('<html><div id="content_left"></div></html>', { status: 200 });
       return new Response(baiduHtml(query, page, perPage), { status: 200 });
     }
 
@@ -136,7 +172,10 @@ function installFetch(options: MockOptions = {}) {
       return new Response(sogouHtml(query, page, perPage), { status: 200 });
     }
 
-    return new Response(articleHtml(query), { status: 200, headers: { 'content-type': 'text/html' } });
+    return new Response(articleHtml(query), {
+      status: 200,
+      headers: { 'content-type': 'text/html' },
+    });
   }) as typeof fetch;
   return requests;
 }

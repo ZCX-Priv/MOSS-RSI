@@ -1,27 +1,29 @@
-// tools/grep/index.ts
+// src/modules/tools/grep/index.ts
 // grep 工具 execute 逻辑：按正则表达式搜索文件内容。
 // 三种输出模式（content / files_with_matches / count）+ 上下文行 + smartCase +
 // fixedStrings + multiline + type/glob 过滤 + offset 分页。
 // 引擎：shared/search-core 异步 walker（gitignore 剪枝 / 8KB 头二进制检测 / AbortSignal）。
 // 元数据见同目录 tool.json。
 
-import { readFile, stat } from 'node:fs/promises';
 import { statSync } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
+
 import { Glob } from 'bun';
+
 import { t } from '../../../core/i18n';
 import { ServiceNames } from '../../../core/types';
+import { stripBom } from '../../../utils/encoding';
 import type { FilesysService } from '../../contracts';
 import { SYSTEM_SCOPE, systemRoot } from '../../filesys/roots';
-import { stripBom } from '../../../utils/encoding';
-import {
-  walkFiles,
-  typeToGlobs,
-  toDisplayPath,
-  readFileHead,
-  isBinaryBufferHead,
-  SUPPORTED_TYPES,
-} from '../shared/search-core';
 import { ScanCache } from '../shared/scan-cache';
+import {
+  isBinaryBufferHead,
+  readFileHead,
+  SUPPORTED_TYPES,
+  toDisplayPath,
+  typeToGlobs,
+  walkFiles,
+} from '../shared/search-core';
 import type { ToolContext, ToolResult } from '../types';
 
 /** grep 专属文件列表缓存（独立实例；glob 不共享） */
@@ -87,11 +89,19 @@ export default {
 
     // ---- pattern 校验与归一 ----
     if (!p.pattern || typeof p.pattern !== 'string') {
-      return { content: [{ type: 'text', text: `Error: ${t('tools.grepPatternRequired')}` }], isError: true };
+      return {
+        content: [{ type: 'text', text: `Error: ${t('tools.grepPatternRequired')}` }],
+        isError: true,
+      };
     }
     if (p.pattern.length > MAX_PATTERN_LENGTH) {
       return {
-        content: [{ type: 'text', text: `Error: ${t('tools.grepPatternTooLong', { max: MAX_PATTERN_LENGTH })}` }],
+        content: [
+          {
+            type: 'text',
+            text: `Error: ${t('tools.grepPatternTooLong', { max: MAX_PATTERN_LENGTH })}`,
+          },
+        ],
         isError: true,
       };
     }
@@ -125,10 +135,12 @@ export default {
       }
     } catch (err) {
       return {
-        content: [{
-          type: 'text',
-          text: `Error: ${t('tools.grepInvalidRegex', { pattern: p.pattern, reason: err instanceof Error ? err.message : String(err) })}`,
-        }],
+        content: [
+          {
+            type: 'text',
+            text: `Error: ${t('tools.grepInvalidRegex', { pattern: p.pattern, reason: err instanceof Error ? err.message : String(err) })}`,
+          },
+        ],
         isError: true,
       };
     }
@@ -143,10 +155,12 @@ export default {
         filterGlobPattern = normalized;
       } catch (err) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error: ${t('tools.searchInvalidGlob', { pattern: p.glob, reason: err instanceof Error ? err.message : String(err) })}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error: ${t('tools.searchInvalidGlob', { pattern: p.glob, reason: err instanceof Error ? err.message : String(err) })}`,
+            },
+          ],
           isError: true,
         };
       }
@@ -157,14 +171,16 @@ export default {
       const globs = typeToGlobs(p.type);
       if (!globs) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error: ${t('tools.searchInvalidType', { type: p.type, types: SUPPORTED_TYPES.join(', ') })}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error: ${t('tools.searchInvalidType', { type: p.type, types: SUPPORTED_TYPES.join(', ') })}`,
+            },
+          ],
           isError: true,
         };
       }
-      typeGlobs = globs.map(g => new Glob(g));
+      typeGlobs = globs.map((g) => new Glob(g));
     }
 
     // ---- 路径解析与隔离（filesys roots 机制）----
@@ -180,7 +196,12 @@ export default {
       const confined = filesys.resolve(p.path, ctx.cwd);
       if (!confined) {
         return {
-          content: [{ type: 'text', text: `Error: ${t('fs.pathOutsideRoots', { path: p.path, roots: '' })}` }],
+          content: [
+            {
+              type: 'text',
+              text: `Error: ${t('fs.pathOutsideRoots', { path: p.path, roots: '' })}`,
+            },
+          ],
           isError: true,
         };
       }
@@ -195,7 +216,9 @@ export default {
       pathIsFile = statSync(searchPath).isFile();
     } catch {
       return {
-        content: [{ type: 'text', text: `Error: ${t('tools.grepPathNotFound', { path: searchPath })}` }],
+        content: [
+          { type: 'text', text: `Error: ${t('tools.grepPathNotFound', { path: searchPath })}` },
+        ],
         isError: true,
       };
     }
@@ -216,11 +239,11 @@ export default {
     const contextAfter = outputMode === 'content' ? clampCtx(p.contextAfter) : 0;
 
     // ---- 收集循环 ----
-    const lines: string[] = [];               // content / count 输出行
+    const lines: string[] = []; // content / count 输出行
     const matchedFiles: Array<{ rel: string; abs: string }> = []; // files_with_matches
     let filesScanned = 0;
     let filesWithMatches = 0;
-    let totalMatches = 0;                     // content: 匹配行数; count: 匹配行数合计; files_with_matches: 文件数
+    let totalMatches = 0; // content: 匹配行数; count: 匹配行数合计; files_with_matches: 文件数
     let skippedLarge = 0;
     let cancelled = false;
     /** 达到收集窗口后提前终止（truncated 保守标记用） */
@@ -339,11 +362,12 @@ export default {
     /** glob 文件过滤（ripgrep -g 语义：无 '/' 的模式额外匹配 basename） */
     const filePassesFilters = (rel: string): boolean => {
       if (filterGlob) {
-        const hit = filterGlob.match(rel)
-          || (!filterGlobPattern!.includes('/') && filterGlob.match(rel.split('/').pop()!));
+        const hit =
+          filterGlob.match(rel) ||
+          (!filterGlobPattern!.includes('/') && filterGlob.match(rel.split('/').pop()!));
         if (!hit) return false;
       }
-      if (typeGlobs && !typeGlobs.some(g => g.match(rel))) return false;
+      if (typeGlobs && !typeGlobs.some((g) => g.match(rel))) return false;
       return true;
     };
 
@@ -376,7 +400,10 @@ export default {
               stoppedEarly = true;
               break;
             }
-            if (outputMode === 'files_with_matches' && matchedFiles.length >= collectLimit + FILES_BUFFER) {
+            if (
+              outputMode === 'files_with_matches' &&
+              matchedFiles.length >= collectLimit + FILES_BUFFER
+            ) {
               stoppedEarly = true;
               break;
             }
@@ -395,7 +422,10 @@ export default {
               stoppedEarly = true;
               break;
             }
-            if (outputMode === 'files_with_matches' && matchedFiles.length >= collectLimit + FILES_BUFFER) {
+            if (
+              outputMode === 'files_with_matches' &&
+              matchedFiles.length >= collectLimit + FILES_BUFFER
+            ) {
               stoppedEarly = true;
               break;
             }
@@ -403,7 +433,9 @@ export default {
         }
       } catch (err) {
         return {
-          content: [{ type: 'text', text: `Error: ${err instanceof Error ? err.message : String(err)}` }],
+          content: [
+            { type: 'text', text: `Error: ${err instanceof Error ? err.message : String(err)}` },
+          ],
           isError: true,
         };
       }
@@ -414,7 +446,7 @@ export default {
     if (outputMode === 'files_with_matches') {
       const mtimeCache = new Map<string, number>();
       await Promise.all(
-        matchedFiles.map(async f => {
+        matchedFiles.map(async (f) => {
           try {
             mtimeCache.set(f.abs, (await stat(f.abs)).mtimeMs);
           } catch {
@@ -426,13 +458,17 @@ export default {
     }
 
     // ---- 分页与输出 ----
-    const allLines = outputMode === 'files_with_matches'
-      ? matchedFiles.map(f => toDisplayPath(f.abs, displayBase))
-      : lines;
+    const allLines =
+      outputMode === 'files_with_matches'
+        ? matchedFiles.map((f) => toDisplayPath(f.abs, displayBase))
+        : lines;
     // total：content=匹配行数；files_with_matches=命中文件数；count=已计数文件数（提前终止时为部分和）
-    const total = outputMode === 'content' ? totalMatches
-      : outputMode === 'files_with_matches' ? matchedFiles.length
-      : lines.length;
+    const total =
+      outputMode === 'content'
+        ? totalMatches
+        : outputMode === 'files_with_matches'
+          ? matchedFiles.length
+          : lines.length;
     // truncated：显示窗口外仍有结果，或因窗口提前终止（保守提示）
     const truncated = !cancelled && (allLines.length > collectLimit || stoppedEarly);
     const page = allLines.slice(offset, offset + maxResults);
@@ -448,16 +484,21 @@ export default {
         scanned: filesScanned,
         elapsed: Date.now() - startedAt,
       }) +
-      (truncated ? t('tools.grepShowingRange', { from: offset + 1, to: offset + page.length }) : '') +
+      (truncated
+        ? t('tools.grepShowingRange', { from: offset + 1, to: offset + page.length })
+        : '') +
       '\n';
     const hints: string[] = [];
     if (truncated) hints.push(t('tools.searchTruncatedHint'));
-    if (skippedLarge > 0) hints.push(t('tools.searchMultilineSkipped', { count: skippedLarge, max: 1 }));
+    if (skippedLarge > 0)
+      hints.push(t('tools.searchMultilineSkipped', { count: skippedLarge, max: 1 }));
     if (cancelled) hints.push(t('tools.searchCancelled'));
     const body = page.length > 0 ? page.join('\n') : t('tools.searchNoResults');
 
     return {
-      content: [{ type: 'text', text: header + body + (hints.length > 0 ? `\n${hints.join('\n')}` : '') }],
+      content: [
+        { type: 'text', text: header + body + (hints.length > 0 ? `\n${hints.join('\n')}` : '') },
+      ],
       metadata: {
         pattern: p.pattern,
         outputMode,

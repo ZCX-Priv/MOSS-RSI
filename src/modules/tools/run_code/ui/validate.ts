@@ -3,11 +3,7 @@
 // 这是「宿主边界」的最后一道校验：子进程里的模型代码不可信，只有通过本文件净化后的
 // 规格才允许进入 ToolResult.metadata 并持久化到会话，前端再按规格安全渲染。
 
-import {
-  UI_COMPONENT_MAP,
-  type UIComponentSpec,
-  type UIPropSpec,
-} from './catalog';
+import { UI_COMPONENT_MAP, type UIComponentSpec, type UIPropSpec } from './catalog';
 import {
   asBinding,
   isSafeExprSource,
@@ -22,7 +18,7 @@ import {
   type UIStateValue,
 } from './spec';
 
-export interface UIValidationResult {
+interface UIValidationResult {
   /** 净化后的规格；fatal 或没有 root 时为 undefined */
   spec?: UISpec;
   diagnostics: UIDiagnostic[];
@@ -37,7 +33,12 @@ function isPlainObject(v: unknown): v is PlainObject {
 }
 
 function isPrimitive(v: unknown): v is UIStateValue {
-  return v === null || typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v));
+  return (
+    v === null ||
+    typeof v === 'string' ||
+    typeof v === 'boolean' ||
+    (typeof v === 'number' && Number.isFinite(v))
+  );
 }
 
 /**
@@ -51,30 +52,52 @@ export function validateUISpec(input: unknown): UIValidationResult {
 
   if (!isPlainObject(input)) {
     return {
-      diagnostics: [{ code: 'invalid_spec', path: 'root', detail: 'spec must be an object', severity: 'error' }],
+      diagnostics: [
+        { code: 'invalid_spec', path: 'root', detail: 'spec must be an object', severity: 'error' },
+      ],
       fatal: true,
     };
   }
   if (input.version !== 1) {
     return {
-      diagnostics: [{ code: 'unsupported_version', path: 'version', detail: String(input.version), severity: 'error' }],
+      diagnostics: [
+        {
+          code: 'unsupported_version',
+          path: 'version',
+          detail: String(input.version),
+          severity: 'error',
+        },
+      ],
       fatal: true,
     };
   }
 
-  // ---- state ----
+  // ---- 状态 ----
   const state: Record<string, UIStateValue> = Object.create(null) as Record<string, UIStateValue>;
   if (input.state !== undefined) {
     if (!isPlainObject(input.state)) {
-      diagnostics.push({ code: 'invalid_state', path: 'state', detail: 'state must be an object', severity: 'warning' });
+      diagnostics.push({
+        code: 'invalid_state',
+        path: 'state',
+        detail: 'state must be an object',
+        severity: 'warning',
+      });
     } else {
       for (const [key, value] of Object.entries(input.state)) {
         if (!isValidStateKey(key)) {
-          diagnostics.push({ code: 'invalid_state_key', path: `state.${key}`, severity: 'warning' });
+          diagnostics.push({
+            code: 'invalid_state_key',
+            path: `state.${key}`,
+            severity: 'warning',
+          });
           continue;
         }
         if (!isPrimitive(value)) {
-          diagnostics.push({ code: 'invalid_state_value', path: `state.${key}`, severity: 'warning' });
+          diagnostics.push({
+            code: 'invalid_state_value',
+            path: `state.${key}`,
+            severity: 'warning',
+          });
           continue;
         }
         state[key] = value;
@@ -82,18 +105,18 @@ export function validateUISpec(input: unknown): UIValidationResult {
     }
   }
 
-  // ---- root ----
+  // ---- 根 ----
   const walkCtx: WalkCtx = { diagnostics, counter: { nodes: 0 }, fatal: false };
   const root = walkNode(input.root, 0, 'root', walkCtx, state);
   if (!root || walkCtx.fatal) fatal = true;
 
-  // ---- title ----
+  // ---- 标题 ----
   let title: string | undefined;
   if (typeof input.title === 'string') {
     title = input.title.slice(0, 200);
   }
 
-  // ---- framed ----
+  // ---- 带框 ----
   let framed: boolean | undefined;
   if (typeof input.framed === 'boolean') framed = input.framed;
 
@@ -212,7 +235,7 @@ function walkNode(
     return null;
   }
 
-  // ---- children ----
+  // ---- 子节点 ----
   let children: Array<UINode | string | UIBinding> | undefined;
   if (raw.children !== undefined) {
     if (!component.children) {
@@ -251,7 +274,10 @@ function walkNode(
     }
   }
 
-  if (component.requiredChildren && (!children || children.every((c) => typeof c === 'string' && c.trim() === ''))) {
+  if (
+    component.requiredChildren &&
+    (!children || children.every((c) => typeof c === 'string' && c.trim() === ''))
+  ) {
     diag(ctx, 'missing_children', `${path}.children`, 'warning', component.name);
   }
 
@@ -262,7 +288,10 @@ function walkNode(
 }
 
 /** 缺少哪些「结构必需」属性（缺失则组件无法渲染） */
-function requiredPropMissing(component: UIComponentSpec, props: Record<string, UIPropValue>): string[] {
+function requiredPropMissing(
+  component: UIComponentSpec,
+  props: Record<string, UIPropValue>,
+): string[] {
   const missing: string[] = [];
   for (const [key, spec] of Object.entries(component.props)) {
     if (!spec.required) continue;
@@ -330,7 +359,13 @@ function sanitizeProp(
     }
     case 'enum': {
       if (typeof value !== 'string' || !(spec.values ?? []).includes(value)) {
-        diag(ctx, 'invalid_literal', path, 'warning', `expected one of ${(spec.values ?? []).join(', ')}`);
+        diag(
+          ctx,
+          'invalid_literal',
+          path,
+          'warning',
+          `expected one of ${(spec.values ?? []).join(', ')}`,
+        );
         return undefined;
       }
       return value;
@@ -427,7 +462,11 @@ function sanitizeBinding(
 }
 
 function isSafeHref(href: string): boolean {
-  return href.startsWith('https://') || href.startsWith('http://') || (href.startsWith('/') && !href.startsWith('//'));
+  return (
+    href.startsWith('https://') ||
+    href.startsWith('http://') ||
+    (href.startsWith('/') && !href.startsWith('//'))
+  );
 }
 
 function sanitizeColumns(value: unknown, path: string, ctx: WalkCtx): UIPropValue | undefined {
@@ -482,7 +521,13 @@ function sanitizeRows(
           cells.push(null);
           continue;
         }
-        const clean = sanitizeBinding(binding, { kind: 'bindingOrValue' }, `${path}[${i}][${j}]`, ctx, state);
+        const clean = sanitizeBinding(
+          binding,
+          { kind: 'bindingOrValue' },
+          `${path}[${i}][${j}]`,
+          ctx,
+          state,
+        );
         cells.push(clean ?? null);
         continue;
       }
@@ -501,8 +546,19 @@ function sanitizeChartData(value: unknown, path: string, ctx: WalkCtx): UIPropVa
   const out: UIPropValue[] = [];
   for (let i = 0; i < Math.min(value.length, UI_LIMITS.maxChartPoints); i++) {
     const item = value[i];
-    if (!isPlainObject(item) || typeof item.label !== 'string' || typeof item.value !== 'number' || !Number.isFinite(item.value)) {
-      diag(ctx, 'invalid_literal', `${path}[${i}]`, 'warning', 'datum needs label:string + value:number');
+    if (
+      !isPlainObject(item) ||
+      typeof item.label !== 'string' ||
+      typeof item.value !== 'number' ||
+      !Number.isFinite(item.value)
+    ) {
+      diag(
+        ctx,
+        'invalid_literal',
+        `${path}[${i}]`,
+        'warning',
+        'datum needs label:string + value:number',
+      );
       continue;
     }
     out.push({ label: item.label.slice(0, 200), value: item.value });
@@ -534,7 +590,9 @@ function sanitizeKeyValue(
       if ('$action' in binding) {
         diag(ctx, 'invalid_binding', `${path}[${i}].value`, 'warning');
       } else {
-        cleanValue = sanitizeBinding(binding, { kind: 'bindingOrValue' }, `${path}[${i}].value`, ctx, state) ?? null;
+        cleanValue =
+          sanitizeBinding(binding, { kind: 'bindingOrValue' }, `${path}[${i}].value`, ctx, state) ??
+          null;
       }
     } else if (isPrimitive(rawValue)) {
       cleanValue = rawValue;
@@ -581,7 +639,9 @@ function sanitizeListItems(
     }
     out.push({
       label: item.label.slice(0, 500),
-      ...(typeof item.description === 'string' ? { description: item.description.slice(0, 2000) } : {}),
+      ...(typeof item.description === 'string'
+        ? { description: item.description.slice(0, 2000) }
+        : {}),
       value: sanitizeItemValue(item.value, `${path}[${i}].value`, ctx, state),
       ...(typeof item.icon === 'string' ? { icon: item.icon.slice(0, 80) } : {}),
       ...(typeof item.tone === 'string' ? { tone: item.tone.slice(0, 40) } : {}),
@@ -609,7 +669,9 @@ function sanitizeTimelineItems(
     }
     out.push({
       label: item.label.slice(0, 500),
-      ...(typeof item.description === 'string' ? { description: item.description.slice(0, 2000) } : {}),
+      ...(typeof item.description === 'string'
+        ? { description: item.description.slice(0, 2000) }
+        : {}),
       ...(typeof item.time === 'string' ? { time: item.time.slice(0, 200) } : {}),
       ...(typeof item.icon === 'string' ? { icon: item.icon.slice(0, 80) } : {}),
       ...(typeof item.tone === 'string' ? { tone: item.tone.slice(0, 40) } : {}),
@@ -672,12 +734,20 @@ function sanitizeTabs(
     }
     const content = walkNode(item.content, depth, `${path}[${i}].content`, ctx, state);
     if (!content) {
-      diag(ctx, 'invalid_literal', `${path}[${i}].content`, 'warning', 'tab content must be a node');
+      diag(
+        ctx,
+        'invalid_literal',
+        `${path}[${i}].content`,
+        'warning',
+        'tab content must be a node',
+      );
       continue;
     }
-    out.push({ value: item.value.slice(0, 200), label: item.label.slice(0, 500), content } as unknown as UIPropValue);
+    out.push({
+      value: item.value.slice(0, 200),
+      label: item.label.slice(0, 500),
+      content,
+    } as unknown as UIPropValue);
   }
   return out.length > 0 ? out : undefined;
 }
-
-

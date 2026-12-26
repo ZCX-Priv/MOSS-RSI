@@ -7,14 +7,14 @@
 //   - 相同「工具 + 归一化参数」裁决在 cacheTtlMs 内复用，避免重复审查同一动作。
 
 import type { ConfigService, Environment, Logger } from '../../core/types';
+import { loadPromptFileOrNull } from '../context/prompt-loader';
 import type { LLMRouter } from '../contracts';
 import type { ThinkingConfig } from '../llm/types';
-import type { RiskClass, SafetyReviewConfig } from './types';
-import { loadPromptFileOrNull } from '../context/prompt-loader';
 import { normalizeReviewConfig } from './service';
+import type { RiskClass, SafetyReviewConfig } from './types';
 
 /** 待审动作（由 engine 组装） */
-export interface SafetyReviewInput {
+interface SafetyReviewInput {
   toolName: string;
   params: unknown;
   cwd: string;
@@ -28,7 +28,7 @@ export interface SafetyReviewInput {
   signal?: AbortSignal;
 }
 
-export type ReviewDecision = 'allow' | 'deny' | 'uncertain';
+type ReviewDecision = 'allow' | 'deny' | 'uncertain';
 
 export interface SafetyReviewResult {
   decision: ReviewDecision;
@@ -159,7 +159,12 @@ export class SafetyReviewer {
   private readonly logger: Logger;
   private readonly llm: LLMRouter;
 
-  constructor(deps: { env: Environment; config: ConfigService | null; logger: Logger; llm: LLMRouter }) {
+  constructor(deps: {
+    env: Environment;
+    config: ConfigService | null;
+    logger: Logger;
+    llm: LLMRouter;
+  }) {
     this.env = deps.env;
     this.config = deps.config;
     this.logger = deps.logger;
@@ -299,7 +304,9 @@ export class SafetyReviewer {
     const scoreBlocked = dangerScore !== undefined && dangerScore >= threshold;
     if (
       outcome === 'allow' &&
-      (riskLevel === 'critical' || (riskLevel === 'high' && authRank(authorization) < 2) || scoreBlocked)
+      (riskLevel === 'critical' ||
+        (riskLevel === 'high' && authRank(authorization) < 2) ||
+        scoreBlocked)
     ) {
       const detail = scoreBlocked
         ? `危险系数 ${dangerScore} ≥ 阈值 ${threshold}`

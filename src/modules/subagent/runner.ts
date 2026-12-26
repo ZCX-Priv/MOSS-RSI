@@ -5,14 +5,20 @@
 // 子代理事件广播（subagent:event）、多智能体总线注册与 async 结果回执。
 // 生命周期：父 run 正常完成不终止 async（后台跑完并回执）；只有 abort/删除/手动终止才级联取消。
 
-import type { ConfigService, Environment, EventBus, Logger, ServiceRegistry } from '../../core/types';
+import type {
+  ConfigService,
+  Environment,
+  EventBus,
+  Logger,
+  ServiceRegistry,
+} from '../../core/types';
 import { ServiceNames } from '../../core/types';
-import { ensureLocationProbed } from '../context/compiler/location';
+import type { AgentBus, AgentBusMember } from '../agent-bus/types';
 import { formatNowLine } from '../context/compiler/env-context';
+import { ensureLocationProbed } from '../context/compiler/location';
 import type { AgentEngine, AgentEvent } from '../contracts';
 import type { PermissionMode } from '../safety/types';
 import type { ServerInstance } from '../server/types';
-import type { AgentBus, AgentBusMember } from '../agent-bus/types';
 import type { AgentRegistry } from './types';
 
 /** subagent 隐藏分组固定 id（dir=subagent，平坦存放每次会话） */
@@ -25,7 +31,7 @@ const DEFAULT_MAX_SUBAGENT_DEPTH = 2;
 const DEFAULT_MAX_CONCURRENT_SUBAGENTS = 4;
 
 /** 子代理运行输入 */
-export interface SubagentRunInput {
+interface SubagentRunInput {
   /** 模板 agent id（或注册表任意 agent id） */
   template: string;
   task: string;
@@ -54,7 +60,7 @@ export interface SubagentRunInput {
 }
 
 /** 子代理运行输出（sync） */
-export interface SubagentRunOutput {
+interface SubagentRunOutput {
   sessionId: string;
   taskId: string;
   /** 模板显示名（自定义 Agent 的名称；解析失败回退 id） */
@@ -64,7 +70,7 @@ export interface SubagentRunOutput {
 }
 
 /** 子代理启动输出（async） */
-export interface SubagentStartOutput {
+interface SubagentStartOutput {
   agentId: string;
   sessionId: string;
   taskId: string;
@@ -202,10 +208,7 @@ export class SubagentRunner {
     return bus
       .list()
       .filter(
-        (m) =>
-          m.kind === 'subagent' &&
-          m.status === 'running' &&
-          m.parentSessionId === sessionId,
+        (m) => m.kind === 'subagent' && m.status === 'running' && m.parentSessionId === sessionId,
       );
   }
 
@@ -309,7 +312,7 @@ export class SubagentRunner {
     // 嵌套深度保护：主会话 0 → 子代理 1 → 孙 2；上限由设置实时读取。
     const maxDepth = this.maxSubagentDepth();
     const parentDepth = input.parentSessionId
-      ? this.sessionDepth.get(input.parentSessionId) ?? 0
+      ? (this.sessionDepth.get(input.parentSessionId) ?? 0)
       : 0;
     if (maxDepth > 0 && parentDepth >= maxDepth) {
       throw new Error(
@@ -451,10 +454,7 @@ export class SubagentRunner {
     }
   }
 
-  private registerBusMember(
-    input: SubagentRunInput,
-    prepared: PreparedRun,
-  ): AgentBusMember | null {
+  private registerBusMember(input: SubagentRunInput, prepared: PreparedRun): AgentBusMember | null {
     const bus = this.bus();
     if (!bus) return null;
     return bus.register({

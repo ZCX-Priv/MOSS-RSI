@@ -2,6 +2,7 @@
 // 机器人身份派生与展示脱敏。botId 由平台身份哈希派生，保证重装/重复添加时身份稳定。
 
 import { createHash, randomInt } from 'node:crypto';
+
 import type { ImChannelId } from './types';
 
 /** 渠道前缀（botId 可读性用） */

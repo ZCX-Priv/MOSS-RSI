@@ -21,9 +21,7 @@ export function installProcessGuards(logger: Logger): void {
   const report = (kind: string, err: unknown): void => {
     crashCount++;
     const detail =
-      err instanceof Error
-        ? { message: err.message, stack: err.stack }
-        : { message: String(err) };
+      err instanceof Error ? { message: err.message, stack: err.stack } : { message: String(err) };
     logger.error(`process:${kind} (kept alive, total=${crashCount})`, detail);
     if (crashCount === 20 || crashCount === 100) {
       logger.error(

@@ -2,12 +2,12 @@
 // 子代理 REST 路由：手动运行一次性 subagent（供 UI 面板与外部调用）
 // POST /api/subagents/run
 
-import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
+import { ErrorCode } from '../../../core/error-codes';
 import type { ServiceRegistry } from '../../../core/types';
 import { ServiceNames } from '../../../core/types';
-import { ErrorCode } from '../../../core/error-codes';
-import type { SubagentRunner } from '../../subagent/runner';
 import type { PermissionMode } from '../../safety/types';
+import type { SubagentRunner } from '../../subagent/runner';
+import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
 
 function resolveRunner(services: ServiceRegistry): SubagentRunner | null {
   return services.tryResolve<SubagentRunner>(ServiceNames.SUBAGENT_RUNNER);
@@ -42,7 +42,13 @@ export function createRunSubagentHandler(services: ServiceRegistry): RouteHandle
       });
       return { status: 200, body: output };
     } catch (err) {
-      return { status: 400, body: { error: ErrorCode.SUBAGENT_TEMPLATE_REQUIRED, message: err instanceof Error ? err.message : String(err) } };
+      return {
+        status: 400,
+        body: {
+          error: ErrorCode.SUBAGENT_TEMPLATE_REQUIRED,
+          message: err instanceof Error ? err.message : String(err),
+        },
+      };
     }
   };
 }

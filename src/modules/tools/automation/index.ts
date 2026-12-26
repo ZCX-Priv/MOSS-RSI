@@ -1,13 +1,13 @@
-// tools/automation/index.ts
+// src/modules/tools/automation/index.ts
 // automation 工具 execute 逻辑：自动化定时任务的模型级管理
 // （create/update/delete/list/get/trigger/pause/resume/history），
 // 通过 ToolContext.services 解析 automation.service（AutomationService）操作持久化任务。
 // 静态导出形式（无需 env）。元数据见同目录 tool.json。
 
 import { t } from '../../../core/i18n';
+import type { AutomationService } from '../../automation';
 import type { ToolContext, ToolResult } from '../types';
 import { errorResult } from '../types';
-import type { AutomationService } from '../../automation';
 
 /** update 可修改的字段白名单（不含 id/action） */
 const UPDATABLE_FIELDS = [
@@ -39,7 +39,16 @@ export default {
     const historyLimit = readLimit(ctx.toolConfig?.historyLimit, 20, 1, 200);
 
     const p = params as {
-      action: 'create' | 'update' | 'delete' | 'list' | 'get' | 'trigger' | 'pause' | 'resume' | 'history';
+      action:
+        | 'create'
+        | 'update'
+        | 'delete'
+        | 'list'
+        | 'get'
+        | 'trigger'
+        | 'pause'
+        | 'resume'
+        | 'history';
       id?: string;
       title?: string;
       description?: string;
@@ -78,7 +87,12 @@ export default {
             runAt: p.runAt,
           });
           return {
-            content: [{ type: 'text', text: `${t('tools.automationCreated')}:\n${JSON.stringify(item, null, 2)}` }],
+            content: [
+              {
+                type: 'text',
+                text: `${t('tools.automationCreated')}:\n${JSON.stringify(item, null, 2)}`,
+              },
+            ],
             metadata: { action: 'create', id: item.id },
           };
         } catch (err) {
@@ -106,7 +120,12 @@ export default {
             return errorResult(t('tools.automationNotFound', { id: p.id }));
           }
           return {
-            content: [{ type: 'text', text: `${t('tools.automationUpdated')}:\n${JSON.stringify(item, null, 2)}` }],
+            content: [
+              {
+                type: 'text',
+                text: `${t('tools.automationUpdated')}:\n${JSON.stringify(item, null, 2)}`,
+              },
+            ],
             metadata: { action: 'update', id: item.id },
           };
         } catch (err) {
@@ -132,9 +151,10 @@ export default {
         const items = svc.list();
         const shown = items.slice(0, listLimit);
         const truncated = items.length > shown.length;
-        const text = shown.length === 0
-          ? t('tools.automationEmpty')
-          : `${t('tools.automationListHeader', { count: shown.length })}:\n${JSON.stringify(shown, null, 2)}${truncated ? `\n(${t('tools.automationListTruncated', { total: items.length, limit: listLimit })})` : ''}`;
+        const text =
+          shown.length === 0
+            ? t('tools.automationEmpty')
+            : `${t('tools.automationListHeader', { count: shown.length })}:\n${JSON.stringify(shown, null, 2)}${truncated ? `\n(${t('tools.automationListTruncated', { total: items.length, limit: listLimit })})` : ''}`;
         return {
           content: [{ type: 'text', text }],
           metadata: { action: 'list', count: shown.length, total: items.length },
@@ -151,7 +171,12 @@ export default {
         }
         const history = svc.getHistory(p.id).slice(-historyLimit);
         return {
-          content: [{ type: 'text', text: `${t('tools.automationGetHeader')}:\n${JSON.stringify({ ...item, history }, null, 2)}` }],
+          content: [
+            {
+              type: 'text',
+              text: `${t('tools.automationGetHeader')}:\n${JSON.stringify({ ...item, history }, null, 2)}`,
+            },
+          ],
           metadata: { action: 'get', id: p.id, historyCount: history.length },
         };
       }
@@ -209,7 +234,12 @@ export default {
         }
         const history = svc.getHistory(p.id).slice(-historyLimit);
         return {
-          content: [{ type: 'text', text: `${t('tools.automationHistoryHeader', { count: history.length })}:\n${JSON.stringify(history, null, 2)}` }],
+          content: [
+            {
+              type: 'text',
+              text: `${t('tools.automationHistoryHeader', { count: history.length })}:\n${JSON.stringify(history, null, 2)}`,
+            },
+          ],
           metadata: { action: 'history', id: p.id, count: history.length },
         };
       }

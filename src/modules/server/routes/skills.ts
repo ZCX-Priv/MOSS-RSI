@@ -3,29 +3,23 @@
 // POST /api/skills（新建目录式 skill）、POST /api/skills/import（前端 zip 解包后批量写文件）
 // （自定义斜杠命令 CRUD 见 routes/commands.ts —— command 与 skill 是两个体系）
 
-import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
-import type { ConfigService, Environment, ServiceRegistry } from '../../../core/types';
-import type { SkillRegistry, Skill } from '../../tools/shared/skill-registry';
 import { ErrorCode } from '../../../core/error-codes';
+import type { ConfigService, Environment, ServiceRegistry } from '../../../core/types';
+import type { Skill, SkillRegistry } from '../../tools/shared/skill-registry';
+import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
 
 /**
  * 内置技能判定：包内 skills/<name>/SKILL.md 存在即视为内置（播种源即内置目录）。
  * 内置技能不允许从用户目录删除（避免破坏随包分发的能力）。
  */
 function isBuiltinSkill(env: Environment, name: string): boolean {
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
   const fs = require('node:fs');
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
   const path = require('node:path');
   return fs.existsSync(path.join(env.packageRoot, 'skills', name, 'SKILL.md'));
 }
 
 /** Skill → 前端 API 形状（含启停状态与扩展字段） */
-function toSkillItem(
-  s: Skill,
-  registry: SkillRegistry,
-  env: Environment,
-): Record<string, unknown> {
+function toSkillItem(s: Skill, registry: SkillRegistry, env: Environment): Record<string, unknown> {
   return {
     name: s.name,
     description: s.description,
@@ -52,12 +46,8 @@ interface SkillFileEntry {
  * 读取技能详情内容：SKILL.md 原文（≤1MB）+ 文件清单大小。
  * 任何读取失败都静默降级，不影响既有字段。
  */
-function buildSkillContent(
-  skill: Skill,
-): { markdown?: string; fileEntries?: SkillFileEntry[] } {
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
+function buildSkillContent(skill: Skill): { markdown?: string; fileEntries?: SkillFileEntry[] } {
   const fs = require('node:fs');
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
   const path = require('node:path');
   const fileEntries: SkillFileEntry[] = [];
   let markdown: string | undefined;
@@ -98,7 +88,7 @@ export function createListSkillsHandler(services: ServiceRegistry, env: Environm
     if (!registry) {
       return { status: 200, body: { skills: [] } };
     }
-    const skills = registry.list().map(s => toSkillItem(s, registry, env));
+    const skills = registry.list().map((s) => toSkillItem(s, registry, env));
     return { status: 200, body: { skills } };
   };
 }
@@ -121,9 +111,7 @@ export function createGetSkillHandler(services: ServiceRegistry, env: Environmen
     let iconSvg: string | undefined;
     if (skill.icon && skill.icon.endsWith('.svg') && skill.dir) {
       try {
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
         const fs = require('node:fs');
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
         const path = require('node:path');
         const iconPath = path.resolve(skill.dir, skill.icon);
         // 路径穿越防护：解析后必须仍在 skill 目录内
@@ -199,7 +187,11 @@ function buildSkillMarkdown(data: {
   prompt: string;
   icon?: string;
 }): string {
-  const lines: string[] = ['---', `name: ${data.name}`, `description: ${yamlString(data.description)}`];
+  const lines: string[] = [
+    '---',
+    `name: ${data.name}`,
+    `description: ${yamlString(data.description)}`,
+  ];
   if (data.icon) lines.push(`icon: ${data.icon}`);
   lines.push('---', '', data.prompt.trim(), '');
   return lines.join('\n');
@@ -235,7 +227,6 @@ export function createDeleteSkillHandler(
       return { status: 500, body: { error: 'skill source path unavailable' } };
     }
     try {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
       const fs = require('node:fs');
       fs.rmSync(target, { recursive: true, force: true });
       // 同步注销，列表立即一致（fs.watch 随后不会重复广播移除）
@@ -282,9 +273,7 @@ export function createCreateSkillHandler(
     const prompt = typeof body?.prompt === 'string' ? body.prompt : '';
     const icon = typeof body?.icon === 'string' && body.icon.trim() ? body.icon.trim() : undefined;
 
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
     const fs = require('node:fs');
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
     const path = require('node:path');
     const skillDir = path.join(env.dataDir, 'skills', name);
     try {
@@ -340,11 +329,8 @@ export function createImportSkillHandler(
       return { status: 409, body: { error: ErrorCode.SKILL_ALREADY_EXISTS } };
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
     const fs = require('node:fs');
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
     const path = require('node:path');
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { isPathInside } = require('../../../utils/fs');
     const skillRoot = path.resolve(env.dataDir, 'skills', name);
 
@@ -352,11 +338,7 @@ export function createImportSkillHandler(
     const pending: Array<{ target: string; content: string; encoding: 'utf8' | 'base64' }> = [];
     for (const f of body.files as ImportSkillFileBody[]) {
       const rel = typeof f?.path === 'string' ? f.path.replace(/\\/g, '/').replace(/^\/+/, '') : '';
-      if (
-        !rel ||
-        rel.split('/').includes('..') ||
-        rel.includes('\0')
-      ) {
+      if (!rel || rel.split('/').includes('..') || rel.includes('\0')) {
         return { status: 400, body: { error: ErrorCode.SKILL_NAME_INVALID } };
       }
       const target = path.resolve(skillRoot, rel);

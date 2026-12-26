@@ -11,8 +11,8 @@
 //   - drain 有超时上限，绝不让翻译拖死 agent turn。
 
 import type { Environment, Logger } from '../../core/types';
-import type { LLMRouter } from '../contracts';
 import { loadPromptFileOrNull, renderTemplate } from '../context/prompt-loader';
+import type { LLMRouter } from '../contracts';
 import { effortToThinking, resolveAuxRequestModel } from './aux-model';
 
 /** 单段最小字符数（低于此长度不切段，避免碎片化调用） */
@@ -31,7 +31,7 @@ const MAX_CONCURRENT_SEGMENTS = 3;
 const OPEN_TAG = '<translation>';
 const CLOSE_TAG = '</translation>';
 
-export interface ThinkingTranslatorOptions {
+interface ThinkingTranslatorOptions {
   env: Environment;
   llm: LLMRouter;
   logger: Logger;
@@ -86,7 +86,15 @@ export function findSegmentCut(
       // \n\n 视为一个整体段落边界
       return i + (buffer[i + 1] === '\n' ? 2 : 1);
     }
-    if (ch === '。' || ch === '！' || ch === '？' || ch === '；' || ch === '!' || ch === '?' || ch === ';') {
+    if (
+      ch === '。' ||
+      ch === '！' ||
+      ch === '？' ||
+      ch === '；' ||
+      ch === '!' ||
+      ch === '?' ||
+      ch === ';'
+    ) {
       return i + 1;
     }
     if (ch === '.' && (i + 1 >= len || /\s/.test(buffer[i + 1]))) {

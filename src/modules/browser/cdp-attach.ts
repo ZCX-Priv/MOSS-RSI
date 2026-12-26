@@ -35,14 +35,14 @@ function sleep(ms: number): Promise<void> {
 }
 
 /** 端点规范化结果：ws 直接连接；http 需要先发现浏览器级 WS */
-export interface NormalizedCdpEndpoint {
+interface NormalizedCdpEndpoint {
   kind: 'ws' | 'http';
   value: string;
   /** 用于状态展示与去重的规范形式 */
   display: string;
 }
 
-export function normalizeCdpEndpoint(input: string): NormalizedCdpEndpoint {
+function normalizeCdpEndpoint(input: string): NormalizedCdpEndpoint {
   const raw = input.trim();
   if (!raw) {
     const fallback = 'http://127.0.0.1:9222';
@@ -76,7 +76,7 @@ async function discoverWsUrl(httpBase: string): Promise<string> {
   }
 }
 
-export interface CdpBrowserManagerDeps {
+interface CdpBrowserManagerDeps {
   logger: Logger;
   /** 每次实时读取配置的默认端点（支持热更新） */
   getDefaultEndpoint: () => string;

@@ -7,9 +7,9 @@
 // 更危险的是 cmdStop 随后会 taskkill /T /F 强杀它（可能直接蓝屏）。
 // 因此本文件的存活判定一律走 inspectPid()：PID 存在 ∧ 映像名是运行时 ∧ 未跨重启。
 
-import { readFileSync, writeFileSync, existsSync, unlinkSync, mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { uptime } from 'node:os';
+import { dirname } from 'node:path';
 
 export interface PidInfo {
   pid: number;
@@ -35,7 +35,7 @@ const MOSS_IMAGE_NAMES = new Set(['bun.exe', 'node.exe', 'bun', 'node', 'moss.ex
 /** 开机时间与 startedAt 比较时的容差，吸收时钟抖动 */
 const BOOT_TIME_TOLERANCE_MS = 2000;
 
-export type PidStateReason =
+type PidStateReason =
   /** 该 PID 确实是活着的 MOSS 进程 */
   | 'ok'
   /** 该 PID 当前没有任何进程占用 */
@@ -90,7 +90,7 @@ export function classifyPid(
 }
 
 /** 本次开机时刻（毫秒时间戳）；查询失败返回 0 表示「不可用」，此时跳过跨重启判定 */
-export function getBootTimeMs(): number {
+function getBootTimeMs(): number {
   try {
     const seconds = uptime();
     if (!Number.isFinite(seconds) || seconds < 0) return 0;
@@ -123,8 +123,7 @@ export function parseTasklistCsv(csv: string): Map<number, string> {
 /** 查询单个 PID 的映像名；Windows 专用，查不到返回 null */
 function queryImageName(pid: number): string | null {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const result = (Bun as any).spawnSync({
+    const result = Bun.spawnSync({
       cmd: ['tasklist', '/FI', `PID eq ${pid}`, '/NH', '/FO', 'CSV'],
       stdout: 'pipe',
       stderr: 'pipe',
@@ -224,7 +223,11 @@ export function currentProcessIdentity(): Pick<PidInfo, 'imageName' | 'execPath'
  * 这是防止「残留 PID 落到 svchost.exe 上 → 强杀系统服务 → 蓝屏」的最后一道闸，
  * 即使调用方忘了先 inspectPid 也不会造成破坏。
  */
-export async function killProcess(pid: number, timeoutMs = 5000, expected?: PidInfo): Promise<boolean> {
+export async function killProcess(
+  pid: number,
+  timeoutMs = 5000,
+  expected?: PidInfo,
+): Promise<boolean> {
   const target: PidInfo =
     expected && expected.pid === pid
       ? expected
@@ -239,8 +242,7 @@ export async function killProcess(pid: number, timeoutMs = 5000, expected?: PidI
   try {
     if (process.platform === 'win32') {
       // taskkill /T 杀进程树
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (Bun as any).spawnSync({
+      Bun.spawnSync({
         cmd: ['taskkill', '/PID', String(pid), '/T', '/F'],
         stdout: 'pipe',
         stderr: 'pipe',
@@ -265,5 +267,5 @@ export async function killProcess(pid: number, timeoutMs = 5000, expected?: PidI
 }
 
 function sleep(ms: number): Promise<void> {
-  return new Promise(r => setTimeout(r, ms));
+  return new Promise((r) => setTimeout(r, ms));
 }

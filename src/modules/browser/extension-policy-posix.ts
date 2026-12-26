@@ -5,20 +5,14 @@
 //
 // 写入由提权子进程（browser-policy）完成；主进程只读取状态与发起系统授权。
 
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  writeFileSync,
-} from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+
 import type { Environment } from '../../core/types';
 import type { BrowserRegistryStatus } from './types';
 
-export interface PosixPolicyTarget {
+interface PosixPolicyTarget {
   browserId: string;
   name: string;
   /** 系统级策略文件（Linux JSON / macOS plist） */
@@ -88,10 +82,7 @@ const POSIX_BROWSERS: PosixBrowserSpec[] = [
   {
     id: 'vivaldi',
     name: 'Vivaldi',
-    executables: [
-      '/Applications/Vivaldi.app/Contents/MacOS/Vivaldi',
-      '/usr/bin/vivaldi',
-    ],
+    executables: ['/Applications/Vivaldi.app/Contents/MacOS/Vivaldi', '/usr/bin/vivaldi'],
     linuxPolicy: '/etc/opt/vivaldi/policies/managed/moss-extension.json',
     macBundleId: 'com.vivaldi.Vivaldi',
   },

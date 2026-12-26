@@ -1,14 +1,15 @@
 // src/modules/context/context-refs.test.ts
 // 稳定 refs：分配 / 不复用 / 区间解析 / 旧会话补齐。
 
-import { describe, it, expect } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
+
 import {
   ensureMessageRefs,
   formatRef,
+  latestRef,
   parseRef,
   parseRefRange,
   resolveRefRange,
-  latestRef,
 } from './context-refs';
 import type { ContextMessage, ContextSessionLike } from './types';
 
@@ -24,7 +25,7 @@ describe('context refs', () => {
   it('惰性分配 m00001…；已有序号单调递增不复用', () => {
     const s = session(3);
     expect(ensureMessageRefs(s)).toBe(true);
-    expect(s.messages.map(m => m.ref)).toEqual(['m00001', 'm00002', 'm00003']);
+    expect(s.messages.map((m) => m.ref)).toEqual(['m00001', 'm00002', 'm00003']);
     expect(s.contextRefSeq).toBe(3);
     // 再次调用无变更
     expect(ensureMessageRefs(s)).toBe(false);

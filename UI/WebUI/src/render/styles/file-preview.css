@@ -1,0 +1,174 @@
+/* UI/WebUI/src/render/styles/file-preview.css
+   文件预览专用样式：代码行号视图 / PPTX 容器 / HTML 沙箱 / 字体样张 / 表格。
+   由 render/index.ts 统一引入。
+
+   护栏：第三方样式表一律不得全局 import（历史事故：PPT 编辑器库的 styles 是全文档级
+   Tailwind preflight + :root 主题变量，注入后把整站配色/字体改掉）。若确需引入，
+   必须 ?inline + 给选择器统一加前缀做作用域化。
+   本文件仅包含自有作用域类（.code-file-* / .pptx-viewer-host / .html-preview-frame 等）。 */
+
+/* ============ 代码文件：行号 + 高亮 ============ */
+.code-file-viewer {
+  font-family:
+    ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.code-file-body pre,
+.code-file-body pre.shiki,
+.code-file-plain {
+  margin: 0;
+  padding: 6px 0;
+  background: transparent !important;
+  /* 折叠 .line 之间的换行文本节点，避免行间出现空行
+     （shiki 输出为 <span class="line">…</span>\n<span class="line">…</span>，新行在 span 之外） */
+  white-space: normal;
+  min-width: max-content;
+}
+
+.code-file-body code,
+.code-file-plain code {
+  display: block;
+  counter-reset: codeline;
+}
+
+.code-file-body .line,
+.code-file-plain .line {
+  counter-increment: codeline;
+  display: block;
+  /* 行内保留原始空白（缩进） */
+  white-space: pre;
+  min-height: 1.6em;
+  padding-left: 3.5rem;
+  position: relative;
+}
+
+.code-file-body .line::before,
+.code-file-plain .line::before {
+  content: counter(codeline);
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 2.75rem;
+  padding-right: 0.75rem;
+  text-align: right;
+  color: var(--muted-foreground);
+  opacity: 0.6;
+  user-select: none;
+}
+
+/* ============ PPTX 高保真容器 ============ */
+.pptx-viewer-host {
+  width: 100%;
+  height: 100%;
+  min-height: 320px;
+}
+
+/* ============ HTML 沙箱预览 ============ */
+.html-preview-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #ffffff;
+}
+
+/* ============ 字体样张 ============ */
+.font-preview-sample {
+  font-size: 28px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+/* ============ 分隔符表格（CSV/TSV） ============ */
+.data-table td,
+.data-table th {
+  white-space: nowrap;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ============ 电子表格（统一观感组件 WorkbookViewer，两个引擎共用） ============ */
+.sheet-grid {
+  border-collapse: separate;
+  font-variant-numeric: tabular-nums;
+  min-width: max-content;
+}
+
+.sheet-grid th,
+.sheet-grid td {
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.sheet-hdr {
+  background: var(--muted);
+  color: var(--muted-foreground);
+}
+
+.sheet-cell {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: 320px;
+}
+
+/* 选中单元格/合并区域：浅底 + 描边 */
+.sheet-cell-sel {
+  background: color-mix(in oklab, var(--primary) 14%, transparent);
+}
+
+.sheet-cell-active {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+  position: relative;
+  z-index: 1;
+}
+
+/* 公式栏名称框 */
+.sheet-namebox {
+  background: var(--muted);
+}
+
+/* 底部工作表标签 */
+.sheet-tab {
+  flex: 0 0 auto;
+  max-width: 12rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-bottom: 2px solid transparent;
+  padding: 0.25rem 0.6rem;
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+  transition:
+    color 120ms ease,
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
+
+.sheet-tab:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.sheet-tab-active {
+  border-bottom-color: var(--primary);
+  color: var(--foreground);
+  font-weight: 500;
+  background: color-mix(in oklab, var(--primary) 8%, transparent);
+}
+
+/* ============ 媒体宿主（图片查看器 / 视频 Video.js / 音频波形） ============ */
+.image-viewer-host {
+  position: relative;
+}
+
+.video-js-host .video-js {
+  width: 100%;
+  height: 100%;
+}
+
+.audio-waveform {
+  min-height: 88px;
+}

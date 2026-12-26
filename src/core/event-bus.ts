@@ -2,13 +2,7 @@
 // 事件总线（Hook 系统）：Filter 模式（链式数据修改）+ Action 模式（并行副作用）。
 
 import { t } from './i18n';
-import type {
-  EventBus,
-  EventBusSubscription,
-  FilterHandler,
-  ActionHandler,
-  Logger,
-} from './types';
+import type { ActionHandler, EventBus, EventBusSubscription, FilterHandler, Logger } from './types';
 
 interface FilterEntry {
   event: string;
@@ -66,7 +60,7 @@ class EventBusImpl implements EventBus {
       unsubscribe: () => {
         const arr = this.actions.get(event);
         if (!arr) return;
-        const idx = arr.findIndex(e => e.handler === handler);
+        const idx = arr.findIndex((e) => e.handler === handler);
         if (idx >= 0) arr.splice(idx, 1);
         if (arr.length === 0) this.actions.delete(event);
       },
@@ -101,7 +95,7 @@ class EventBusImpl implements EventBus {
     if (!list || list.length === 0) return;
 
     // 并行执行，单个失败不影响其他
-    const results = await Promise.allSettled(list.map(entry => entry.handler(data)));
+    const results = await Promise.allSettled(list.map((entry) => entry.handler(data)));
     let failureCount = 0;
     results.forEach((r, idx) => {
       if (r.status === 'rejected') {
@@ -114,37 +108,39 @@ class EventBusImpl implements EventBus {
       }
     });
     if (failureCount > 0) {
-      this.logger.warn(t('eventBus.handlersFailed', { event, failed: failureCount, total: list.length }));
+      this.logger.warn(
+        t('eventBus.handlersFailed', { event, failed: failureCount, total: list.length }),
+      );
     }
   }
 
   off(event: string, handler: Function): void {
-    // Filter
+    // 过滤
     const fList = this.filters.get(event);
     if (fList) {
-      const idx = fList.findIndex(e => e.handler === handler as FilterHandler<unknown>);
+      const idx = fList.findIndex((e) => e.handler === (handler as FilterHandler<unknown>));
       if (idx >= 0) fList.splice(idx, 1);
       if (fList.length === 0) this.filters.delete(event);
     }
-    // Action
+    // 动作
     const aList = this.actions.get(event);
     if (aList) {
-      const idx = aList.findIndex(e => e.handler === handler as ActionHandler);
+      const idx = aList.findIndex((e) => e.handler === (handler as ActionHandler));
       if (idx >= 0) aList.splice(idx, 1);
       if (aList.length === 0) this.actions.delete(event);
     }
   }
 
   offAll(scope: string): void {
-    // Filter
+    // 过滤
     for (const [event, list] of this.filters) {
-      const remaining = list.filter(e => e.scope !== scope);
+      const remaining = list.filter((e) => e.scope !== scope);
       if (remaining.length === 0) this.filters.delete(event);
       else this.filters.set(event, remaining);
     }
-    // Action
+    // 动作
     for (const [event, list] of this.actions) {
-      const remaining = list.filter(e => e.scope !== scope);
+      const remaining = list.filter((e) => e.scope !== scope);
       if (remaining.length === 0) this.actions.delete(event);
       else this.actions.set(event, remaining);
     }

@@ -40,7 +40,10 @@ export function segmentsToText(segments: ImSegment[]): string {
         parts.push('[消息]');
     }
   }
-  return parts.join('').replace(/\n{3,}/g, '\n\n').trim();
+  return parts
+    .join('')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 /** 按出现顺序收集媒体引用 */
@@ -48,7 +51,12 @@ export function takeMedia(segments: ImSegment[]): ImMediaRef[] {
   const media: ImMediaRef[] = [];
   const walk = (list: ImSegment[]): void => {
     for (const segment of list) {
-      if (segment.type === 'image' || segment.type === 'file' || segment.type === 'video' || segment.type === 'audio') {
+      if (
+        segment.type === 'image' ||
+        segment.type === 'file' ||
+        segment.type === 'video' ||
+        segment.type === 'audio'
+      ) {
         media.push(segment.media);
       }
       if (segment.type === 'forward') {
@@ -58,10 +66,4 @@ export function takeMedia(segments: ImSegment[]): ImMediaRef[] {
   };
   walk(segments);
   return media;
-}
-
-/** 构造单个文本段的便捷函数（适配器常用） */
-export function textSegments(text: string): ImSegment[] {
-  const trimmed = text.trim();
-  return trimmed ? [{ type: 'text', text: trimmed }] : [];
 }

@@ -3,6 +3,7 @@
 // 不启动内核，只处理固定格式的 payload 文件。
 
 import { readFileSync } from 'node:fs';
+
 import {
   applyPosixPolicyFromPayload,
   type PosixPolicyPayload,

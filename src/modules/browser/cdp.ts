@@ -1,7 +1,7 @@
 // src/modules/browser/cdp.ts
 // 浏览器级 CDP 连接：直连内置 Chrome 的 DevTools WebSocket，使用 flat session 操作页面。
 
-export type CdpEventHandler = (method: string, params: unknown, sessionId?: string) => void;
+type CdpEventHandler = (method: string, params: unknown, sessionId?: string) => void;
 
 interface PendingCall {
   resolve: (value: unknown) => void;
@@ -138,7 +138,10 @@ export class CdpConnection {
   }
 
   private handleMessage(event: MessageEvent): void {
-    const text = typeof event.data === 'string' ? event.data : new TextDecoder().decode(event.data as ArrayBuffer);
+    const text =
+      typeof event.data === 'string'
+        ? event.data
+        : new TextDecoder().decode(event.data as ArrayBuffer);
     let message: CdpMessage;
     try {
       message = JSON.parse(text) as CdpMessage;
@@ -150,7 +153,9 @@ export class CdpConnection {
       this.pending.delete(message.id);
       clearTimeout(call.timer);
       if (message.error) {
-        call.reject(new Error(message.error.message ?? `CDP 错误 ${message.error.code ?? ''}`.trim()));
+        call.reject(
+          new Error(message.error.message ?? `CDP 错误 ${message.error.code ?? ''}`.trim()),
+        );
       } else {
         call.resolve(message.result ?? {});
       }

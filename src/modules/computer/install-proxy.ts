@@ -4,7 +4,7 @@
 
 const GITHUB_RELEASES = 'https://github.com/trycua/cua/releases/download';
 
-export interface InstallDownloadProgress {
+interface InstallDownloadProgress {
   received: number;
   total: number;
   asset: string | null;

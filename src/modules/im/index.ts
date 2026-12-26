@@ -17,7 +17,7 @@ import { ImBotStore } from './store';
 import type { ImStatusSnapshot } from './types';
 
 /** 对外暴露的 IM 服务（其他模块/路由可读状态） */
-export interface ImService {
+interface ImService {
   status(): ImStatusSnapshot;
   descriptors(): ReturnType<ImController['descriptors']>;
 }
@@ -86,13 +86,11 @@ class ImModule implements Module {
       });
     }
     const bots = this.store?.list() ?? [];
-    void this.controller
-      ?.startAll()
-      .catch((err: unknown) => {
-        ctx.logger.warn(t('im.moduleInitialized', { bots: bots.length, enabled: 0 }), {
-          error: err instanceof Error ? err.message : String(err),
-        });
+    void this.controller?.startAll().catch((err: unknown) => {
+      ctx.logger.warn(t('im.moduleInitialized', { bots: bots.length, enabled: 0 }), {
+        error: err instanceof Error ? err.message : String(err),
       });
+    });
     ctx.logger.info(
       t('im.moduleInitialized', {
         bots: bots.length,

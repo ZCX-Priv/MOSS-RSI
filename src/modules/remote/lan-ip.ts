@@ -12,10 +12,12 @@ import { networkInterfaces } from 'node:os';
 const PRIVATE_IPV4_RE = /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/;
 
 /** 名称像真实物理网卡的接口（WLAN / Wi-Fi / Ethernet / 以太网 / en / eth …） */
-const PHYSICAL_IFACE_RE = /^(?:wlan|wi-?fi|wireless|ethernet|eth\d|en\d|wlp\d|以太网|有线|无线|本地连接)/i;
+const PHYSICAL_IFACE_RE =
+  /^(?:wlan|wi-?fi|wireless|ethernet|eth\d|en\d|wlp\d|以太网|有线|无线|本地连接)/i;
 
 /** 常见的 VPN / 虚拟网卡名称（手机通常无法通过它们直连电脑） */
-const VPN_IFACE_RE = /(?:radmin|tailscale|zerotier|easytier|et_|tun|tap|vpn|vethernet|virtual|vmware|virtualbox|wsl|docker|teredo|hamachi|bluetooth|bridge|hyper-v|loopback)/i;
+const VPN_IFACE_RE =
+  /(?:radmin|tailscale|zerotier|easytier|et_|tun|tap|vpn|vethernet|virtual|vmware|virtualbox|wsl|docker|teredo|hamachi|bluetooth|bridge|hyper-v|loopback)/i;
 
 interface IfaceAddress {
   family: string;
@@ -27,7 +29,7 @@ interface IfaceAddress {
  * 从 networkInterfaces() 接口表里选出手机最可能可达的 IPv4。
  * 没有任何私网地址时回退到最高分地址（纯 VPN 环境仍可用）。
  */
-export function selectLanIPv4(interfaces: Record<string, IfaceAddress[]>): string | null {
+function selectLanIPv4(interfaces: Record<string, IfaceAddress[]>): string | null {
   const candidates: Array<{ ip: string; score: number; order: number }> = [];
   for (const [name, addrs] of Object.entries(interfaces ?? {})) {
     for (const addr of addrs ?? []) {
@@ -49,7 +51,7 @@ export function selectLanIPv4(interfaces: Record<string, IfaceAddress[]>): strin
 }
 
 /** 收集所有可手动选择的局域网/Tailnet 候选 IPv4（去重，保持枚举顺序）。 */
-export function listLanCandidateIps(interfaces: Record<string, IfaceAddress[]>): string[] {
+function listLanCandidateIps(interfaces: Record<string, IfaceAddress[]>): string[] {
   const ips: string[] = [];
   for (const [, addrs] of Object.entries(interfaces ?? {})) {
     for (const addr of addrs ?? []) {
@@ -94,7 +96,7 @@ export class LanIpExplorer {
 export function isValidIpv4(value: string): boolean {
   const parts = value.trim().split('.');
   if (parts.length !== 4) return false;
-  return parts.every(p => {
+  return parts.every((p) => {
     if (!/^\d{1,3}$/.test(p)) return false;
     const n = Number(p);
     return n >= 0 && n <= 255;

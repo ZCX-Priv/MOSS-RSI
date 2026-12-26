@@ -17,7 +17,7 @@ import type {
   GuardVerdict,
   RequestGuard,
 } from '../server/types';
-import { RemoteAuth } from './auth';
+import { type RemoteAuth } from './auth';
 import { lanDisabledPageHtml, loginPageHtml, tunnelNotRunningPageHtml } from './login-page';
 import type { RemoteScope } from './types';
 
@@ -63,14 +63,18 @@ function redirectHomeResponse(): GuardResponse {
 
 /** 判定地址是否 loopback（兼容 IPv6-mapped 格式 ::ffff:127.0.0.1） */
 export function isLoopbackAddress(addr: string): boolean {
-  let ip = String(addr ?? '').trim().toLowerCase();
+  let ip = String(addr ?? '')
+    .trim()
+    .toLowerCase();
   if (ip.startsWith('::ffff:')) ip = ip.slice(7);
   return ip === '127.0.0.1' || ip === '::1' || ip === '0.0.0.0' || ip.startsWith('127.');
 }
 
 /** 从 Host 头提取主机名（去端口、去 IPv6 方括号） */
 export function hostnameOf(host: string): string {
-  let name = String(host ?? '').trim().toLowerCase();
+  let name = String(host ?? '')
+    .trim()
+    .toLowerCase();
   if (name.startsWith('[')) {
     const end = name.indexOf(']');
     if (end >= 0) return name.slice(1, end);
@@ -120,7 +124,7 @@ export function effectiveClientIp(ctx: GuardRequestContext): string {
   return ctx.clientIp || 'unknown';
 }
 
-export interface RemoteGuardOptions {
+interface RemoteGuardOptions {
   config: ConfigService;
   auth: RemoteAuth;
   /** 隧道是否运行中（service 注入；避免 guard↔service 循环依赖） */
@@ -157,7 +161,9 @@ export class RemoteGuard implements RequestGuard {
       const scope: RemoteScope = tunnelHost ? 'public' : 'lan';
       const authed =
         scope === 'lan'
-          ? remote.lanEnabled && (!remote.lanPasswordEnabled || this.auth.checkCookie(ctx.headers['cookie'] ?? '', 'lan'))
+          ? remote.lanEnabled &&
+            (!remote.lanPasswordEnabled ||
+              this.auth.checkCookie(ctx.headers['cookie'] ?? '', 'lan'))
           : this.auth.checkCookie(ctx.headers['cookie'] ?? '', 'public');
       if (authed) return { action: 'respond', response: redirectHomeResponse() };
       if (isHtmlRequest(ctx) && (scope === 'public' || remote.lanEnabled)) {
@@ -214,7 +220,10 @@ export class RemoteGuard implements RequestGuard {
     // 速率限制：锁定期间直接 429
     const rl = this.auth.limiter.status(ip);
     if (rl.locked) {
-      return htmlResponse(loginPageHtml({ error: 'locked', isPublic: scope === 'public', retryAfter: rl.retryAfter }), 429);
+      return htmlResponse(
+        loginPageHtml({ error: 'locked', isPublic: scope === 'public', retryAfter: rl.retryAfter }),
+        429,
+      );
     }
 
     // 解析表单（application/x-www-form-urlencoded）

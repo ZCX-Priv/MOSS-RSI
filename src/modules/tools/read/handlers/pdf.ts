@@ -1,9 +1,10 @@
-// read/handlers/pdf.ts
+// src/modules/tools/read/handlers/pdf.ts
 // PDF 文件处理：动态 import pdf-parse v2 的 PDFParse 类，提取文本。
 // v2 API：new PDFParse({ data }) → getText(params) → destroy()
 // 注意：destroy() 必须在 finally 中调用，释放 pdfjs worker 句柄避免内存泄漏。
 
 import { readFileSync } from 'node:fs';
+
 import type { ToolResult } from '../../types';
 
 /** pdf-parse v2 的 TextResult 结构 */
@@ -67,7 +68,12 @@ export async function readPdf(path: string, pages?: string): Promise<ToolResult>
     };
   } catch (err) {
     return {
-      content: [{ type: 'text', text: `Error reading PDF: ${err instanceof Error ? err.message : String(err)}` }],
+      content: [
+        {
+          type: 'text',
+          text: `Error reading PDF: ${err instanceof Error ? err.message : String(err)}`,
+        },
+      ],
       isError: true,
     };
   } finally {

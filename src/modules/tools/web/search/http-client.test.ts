@@ -1,13 +1,14 @@
-// tools/web/search/http-client.test.ts
+// src/modules/tools/web/search/http-client.test.ts
 // HTTP 加固层单测：浏览器头、CookieJar、冷却、代理、单次重试。
 
-import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+
 import {
+  __resetHttpStateForTests,
+  __setFastModeForTests,
   engineRequest,
   getEngineCooldown,
   warmUpEngine,
-  __resetHttpStateForTests,
-  __setFastModeForTests,
 } from './http-client';
 import { EngineRequestError } from './types';
 
@@ -106,7 +107,9 @@ describe('engineRequest', () => {
       timeoutMs: 3000,
       proxyUrl: 'http://127.0.0.1:7890',
     });
-    expect((calls[0]!.init as RequestInit & { proxy?: string }).proxy).toBe('http://127.0.0.1:7890/');
+    expect((calls[0]!.init as RequestInit & { proxy?: string }).proxy).toBe(
+      'http://127.0.0.1:7890/',
+    );
   });
 
   it('网络错误重试一次后成功', async () => {

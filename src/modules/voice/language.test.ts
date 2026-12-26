@@ -1,5 +1,6 @@
 // src/modules/voice/language.test.ts
 import { describe, expect, test } from 'bun:test';
+
 import { detectScript, normalizeAsrText, resolveLanguage } from './language';
 
 describe('voice/language（脚本检测 + 文本后处理）', () => {

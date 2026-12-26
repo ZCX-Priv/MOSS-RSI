@@ -2,6 +2,7 @@
 // healer schema 自愈单测：覆盖真实工具调用失误（enum 近似值、单值数组、嵌套参数）。
 
 import { describe, expect, test } from 'bun:test';
+
 import { validateAndFixSchema } from './schema-fix';
 
 const toolSchema = {
@@ -37,7 +38,9 @@ describe('validateAndFixSchema', () => {
     const result = validateAndFixSchema({ action: 'execute' }, toolSchema, true);
     expect(result.valid).toBe(true);
     expect(result.args.action).toBe('exec');
-    expect(result.fixes.some((f) => f.includes('corrected "execute" to enum value "exec"'))).toBe(true);
+    expect(result.fixes.some((f) => f.includes('corrected "execute" to enum value "exec"'))).toBe(
+      true,
+    );
   });
 
   test('enum 大小写纠正：EXEC → exec', () => {

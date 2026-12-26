@@ -1,10 +1,10 @@
 // src/modules/server/routes/health.ts
 // GET /api/health - 健康检查
 
-import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
-import { ServiceNames } from '../../../core/types';
-import type { ServiceRegistry } from '../../../core/types';
 import { getStartupSummary } from '../../../core/startup-profiler';
+import type { ServiceRegistry } from '../../../core/types';
+import { ServiceNames } from '../../../core/types';
+import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
 
 interface ModuleStateInfo {
   getList?: () => Array<{ name: string; state: string }>;

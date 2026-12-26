@@ -2,11 +2,11 @@
 // 工具描述注入（工具 schema 构建）。
 // 系统提示词构建已迁入 context 引擎（compiler/system-prompt.ts：静态前缀 + 缓存对齐布局）。
 
-import type { UnifiedTool } from '../llm/types';
 import type { ToolRegistry } from '../contracts';
+import type { UnifiedTool } from '../llm/types';
 
 /** PTC wire 过滤选项（按完整工具名，MCP 用 mcp__server__tool） */
-export interface BuildToolsOptions {
+interface BuildToolsOptions {
   /** 只暴露这些工具（ptc 模式：仅 run_code） */
   includeOnly?: ReadonlySet<string>;
   /** 排除这些工具（PTC 关闭时排除 run_code） */
@@ -93,7 +93,11 @@ export function buildTools(
       const toolName = `mcp__${t.server}__${t.name}`;
       if (!allowed(toolName)) continue;
       const titleSuffix = t.title && t.title !== t.name ? ` "${t.title}"` : '';
-      const parameters = t.inputSchema ?? { type: 'object', properties: {}, additionalProperties: true };
+      const parameters = t.inputSchema ?? {
+        type: 'object',
+        properties: {},
+        additionalProperties: true,
+      };
       tools.push({
         type: 'function',
         function: {

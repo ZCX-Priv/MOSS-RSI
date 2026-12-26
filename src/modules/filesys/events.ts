@@ -4,7 +4,7 @@
 
 import type { FileChangeEvent } from './types';
 
-export type FileChangeHandler = (event: FileChangeEvent) => void;
+type FileChangeHandler = (event: FileChangeEvent) => void;
 
 export class FilesysEventBus {
   private readonly listeners = new Set<FileChangeHandler>();

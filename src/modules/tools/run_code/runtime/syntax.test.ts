@@ -2,6 +2,7 @@
 // 结构扫描/顶层切块/错误定位的回归测试。
 
 import { describe, expect, test } from 'bun:test';
+
 import {
   formatSourceExcerpt,
   locateChunkFailure,
@@ -17,7 +18,12 @@ function issueOf(source: string) {
 
 describe('scanStructure', () => {
   test('定位多余的 }（会话中的真实错误）', () => {
-    const source = ['const a = ui.box({ gap: 1 }, [', "  ui.text({}, 'x'),", '] }));', "return 'ok';"].join('\n');
+    const source = [
+      'const a = ui.box({ gap: 1 }, [',
+      "  ui.text({}, 'x'),",
+      '] }));',
+      "return 'ok';",
+    ].join('\n');
     const issue = issueOf(source);
     expect(issue.line).toBe(3);
     expect(issue.column).toBe(3);

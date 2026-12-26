@@ -3,9 +3,9 @@
 // 只缓存目录枚举结果（不读文件内容、不做全树 stat），TTL + LRU 控制内存，
 // 避免重蹈旧文件索引体系「启动全量扫描 + 常驻内存膨胀」的性能问题。
 
-import { walkFiles, type WalkEntry } from './search-core';
+import { type WalkEntry, walkFiles } from './search-core';
 
-export interface ScanCacheOptions {
+interface ScanCacheOptions {
   /** 缓存有效期（ms）；过期后下次调用重新枚举 */
   ttlMs?: number;
   /** 同时保留的根目录数量（LRU 淘汰） */

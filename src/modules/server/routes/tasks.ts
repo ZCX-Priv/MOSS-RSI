@@ -10,13 +10,14 @@
 // PATCH  /api/task-groups/:id —— 更新分组
 // DELETE /api/task-groups/:id —— 删除分组
 
-import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
-import type { ServiceRegistry, Environment } from '../../../core/types';
+import { ErrorCode } from '../../../core/error-codes';
+import type { Environment, ServiceRegistry } from '../../../core/types';
 import { ServiceNames } from '../../../core/types';
 import type { AgentEngine } from '../../contracts';
 import type { FilesysService } from '../../filesys/types';
 import { getSessionTodoPath, readSessionTodoStore } from '../../tools/todo/shared/store';
-import { ErrorCode } from '../../../core/error-codes';
+import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
+import { type SideChatMeta, type SideChatTaskLike, toSideChatMeta } from './side-chat-meta';
 
 /**
  * 任务列表实时广播（所有客户端侧边栏零刷新同步）。
@@ -33,7 +34,9 @@ function broadcastWS(services: ServiceRegistry, message: unknown): void {
 }
 
 /** 可见任务（剔除隐藏分组） */
-function visibleTasks(engine: AgentEngineWithTasks): ReturnType<NonNullable<AgentEngineWithTasks['listTasks']>> {
+function visibleTasks(
+  engine: AgentEngineWithTasks,
+): ReturnType<NonNullable<AgentEngineWithTasks['listTasks']>> {
   const hidden = hiddenGroupIds(engine);
   return (engine.listTasks?.() ?? []).filter((tk) => !hidden.has(tk.groupId));
 }
@@ -77,9 +80,17 @@ function withGroupRuntime<T extends { id: string }>(
 }
 
 /** 可见分组（剔除隐藏分组） */
-function visibleGroups(services: ServiceRegistry, engine: AgentEngineWithTasks): ReturnType<NonNullable<AgentEngineWithTasks['listTaskGroups']>> {
+function visibleGroups(
+  services: ServiceRegistry,
+  engine: AgentEngineWithTasks,
+): ReturnType<NonNullable<AgentEngineWithTasks['listTaskGroups']>> {
   const groups = (engine.listTaskGroups?.() ?? []).filter((g) => g.hidden !== true);
   return withGroupRuntime(services, engine, groups);
+}
+
+/** 某主对话的侧边对话元数据（缺失能力/无数据统一返回 []） */
+function sideChatsOf(engine: AgentEngineWithTasks, parentId: string): SideChatMeta[] {
+  return (engine.listSideChats?.(parentId) ?? []).map((tk) => toSideChatMeta(tk, parentId));
 }
 
 /** 给任务补上后端权威运行/错误态（列表、全量快照、重排响应统一口径） */
@@ -87,7 +98,7 @@ function enrichTasks<T extends { id: string; sessionId?: string }>(
   services: ServiceRegistry,
   engine: AgentEngineWithTasks,
   tasks: T[],
-): Array<T & { running: boolean; error: boolean }> {
+): Array<T & { running: boolean; error: boolean; sideChats: SideChatMeta[] }> {
   const server = services.tryResolve<{ isSessionRunning?: (sid: string) => boolean }>(
     ServiceNames.SERVER_INSTANCE,
   );
@@ -98,6 +109,7 @@ function enrichTasks<T extends { id: string; sessionId?: string }>(
       ...tk,
       running,
       error: running ? false : Boolean(engine.getSessionLastError?.(sid)),
+      sideChats: sideChatsOf(engine, tk.id),
     };
   });
 }
@@ -148,7 +160,11 @@ type AgentEngineWithTasks = AgentEngine & {
     active?: boolean;
     sessionId?: string;
   } | null;
-  createTask?: (title: string, groupId?: string, id?: string) => {
+  createTask?: (
+    title: string,
+    groupId?: string,
+    id?: string,
+  ) => {
     id: string;
     title: string;
     groupId: string;
@@ -157,7 +173,10 @@ type AgentEngineWithTasks = AgentEngine & {
     active?: boolean;
     sessionId?: string;
   };
-  updateTask?: (id: string, patch: { title?: string; groupId?: string }) => {
+  updateTask?: (
+    id: string,
+    patch: { title?: string; groupId?: string },
+  ) => {
     id: string;
     title: string;
     groupId: string;
@@ -170,6 +189,8 @@ type AgentEngineWithTasks = AgentEngine & {
   reorderTasks?: (taskIds: string[]) => boolean;
   /** 会话最近一次 run 的错误（任务/分组错误态事实源） */
   getSessionLastError?: (id: string) => { message: string; at: string } | undefined;
+  /** 某主对话下的侧边对话任务（隐藏 sidechat 分组；createdAt 升序） */
+  listSideChats?: (parentId: string) => SideChatTaskLike[];
   listTaskGroups?: () => Array<{
     id: string;
     name: string;
@@ -194,16 +215,16 @@ type AgentEngineWithTasks = AgentEngine & {
     dir?: string;
     hidden?: boolean;
   };
-  updateTaskGroup?: (id: string, patch: { name?: string; expanded?: boolean }) => {
+  updateTaskGroup?: (
+    id: string,
+    patch: { name?: string; expanded?: boolean },
+  ) => {
     id: string;
     name: string;
     expanded?: boolean;
     taskCount?: number;
   } | null;
-  deleteTaskGroup?: (
-    id: string,
-    opts?: { moveTasksTo?: string; deleteTasks?: boolean },
-  ) => boolean;
+  deleteTaskGroup?: (id: string, opts?: { moveTasksTo?: string; deleteTasks?: boolean }) => boolean;
   getHistory?: (id: string) => unknown[];
   getPermissionMode?: (id: string) => 'ask' | 'auto' | 'skip' | undefined;
   getAutoModelState?: (id: string) => unknown;
@@ -275,9 +296,9 @@ function resolveFolderGroup(
   groupName: string,
 ): { id: string; name: string; source?: 'folder' | 'manual' } | undefined {
   try {
-    const found = engine.listTaskGroups?.().find(
-      (g) => g.name.toLowerCase() === groupName.toLowerCase(),
-    );
+    const found = engine
+      .listTaskGroups?.()
+      .find((g) => g.name.toLowerCase() === groupName.toLowerCase());
     if (found) return found;
     return engine.createTaskGroup?.(groupName, 'folder');
   } catch {
@@ -292,7 +313,12 @@ export function createCreateTaskHandler(services: ServiceRegistry): RouteHandler
     if (!engine?.createTask) {
       return { status: 503, body: { error: ErrorCode.AGENT_ENGINE_UNAVAILABLE } };
     }
-    const body = (req.body ?? {}) as { title?: string; groupId?: string; deriveGroupName?: string; id?: string };
+    const body = (req.body ?? {}) as {
+      title?: string;
+      groupId?: string;
+      deriveGroupName?: string;
+      id?: string;
+    };
     if (!body.title) {
       return { status: 400, body: { error: ErrorCode.TASK_TITLE_REQUIRED } };
     }
@@ -305,16 +331,19 @@ export function createCreateTaskHandler(services: ServiceRegistry): RouteHandler
       groupId = group?.id;
     }
     const task = engine.createTask(body.title, groupId, body.id);
+    const taskWithSideChats = { ...task, sideChats: sideChatsOf(engine, task.id) };
     // 分组必须随任务一起下发：否则前端拿到 groupId 却没有对应分组，任务行不会渲染
     // （默认分组 / 无 deriveGroupName 的创建路径尤其明显）。
     const resolvedGroup =
-      group ??
-      engine.listTaskGroups?.().find((g) => g.id === task.groupId && g.hidden !== true);
+      group ?? engine.listTaskGroups?.().find((g) => g.id === task.groupId && g.hidden !== true);
     broadcastWS(services, {
       type: 'task.created',
-      payload: { task, ...(resolvedGroup ? { group: resolvedGroup } : {}) },
+      payload: { task: taskWithSideChats, ...(resolvedGroup ? { group: resolvedGroup } : {}) },
     });
-    return { status: 201, body: { task, ...(resolvedGroup ? { group: resolvedGroup } : {}) } };
+    return {
+      status: 201,
+      body: { task: taskWithSideChats, ...(resolvedGroup ? { group: resolvedGroup } : {}) },
+    };
   };
 }
 
@@ -351,7 +380,7 @@ export function createGetTaskHandler(services: ServiceRegistry, env: Environment
     return {
       status: 200,
       body: {
-        task,
+        task: { ...task, sideChats: sideChatsOf(engine, task.id) },
         messages: history,
         todos,
         contextFiles,
@@ -377,10 +406,17 @@ export function createUpdateTaskHandler(services: ServiceRegistry): RouteHandler
     if (!task) {
       return { status: 404, body: { error: ErrorCode.TASK_NOT_FOUND } };
     }
+    const taskWithSideChats = { ...task, sideChats: sideChatsOf(engine, task.id) };
     // 移组可能触发空分组自动销毁 → 一并广播分组列表
-    broadcastWS(services, { type: 'task.updated', payload: { taskId: task.id, task } });
-    broadcastWS(services, { type: 'task-groups.changed', payload: { groups: visibleGroups(services, engine) } });
-    return { status: 200, body: task };
+    broadcastWS(services, {
+      type: 'task.updated',
+      payload: { taskId: taskWithSideChats.id, task: taskWithSideChats },
+    });
+    broadcastWS(services, {
+      type: 'task-groups.changed',
+      payload: { groups: visibleGroups(services, engine) },
+    });
+    return { status: 200, body: taskWithSideChats };
   };
 }
 
@@ -397,9 +433,13 @@ export function createDeleteTaskHandler(services: ServiceRegistry): RouteHandler
     // 先删 session 再删 task：session 文件路径按任务总管索引解析分组目录，
     // 任务元信息先删会导致索引失效（只能兜底扫描），先删 session 路径即精确命中
     engine.deleteSession?.(id);
-    // 解除该会话的实时文件监控（任务删除后不再记录外部变更）
+    // 解除该会话及其侧边对话的实时文件监控（任务删除后不再记录外部变更）
     try {
-      services.tryResolve<FilesysService>(ServiceNames.FILESYS)?.unwatchSession(id);
+      const filesys = services.tryResolve<FilesysService>(ServiceNames.FILESYS);
+      filesys?.unwatchSession(id);
+      for (const sideChat of engine.listSideChats?.(id) ?? []) {
+        filesys?.unwatchSession(sideChat.id);
+      }
     } catch {
       // filesys 未注册/异常不影响任务删除
     }
@@ -409,7 +449,10 @@ export function createDeleteTaskHandler(services: ServiceRegistry): RouteHandler
     }
     // 删除可能触发空分组自动销毁 → 一并广播分组列表
     broadcastWS(services, { type: 'task.deleted', payload: { taskId: id } });
-    broadcastWS(services, { type: 'task-groups.changed', payload: { groups: visibleGroups(services, engine) } });
+    broadcastWS(services, {
+      type: 'task-groups.changed',
+      payload: { groups: visibleGroups(services, engine) },
+    });
     return { status: 200, body: { deleted: true } };
   };
 }
@@ -467,7 +510,10 @@ export function createCreateTaskGroupHandler(services: ServiceRegistry): RouteHa
       return { status: 400, body: { error: ErrorCode.TASK_NAME_REQUIRED } };
     }
     const group = engine.createTaskGroup(body.name, body.source);
-    broadcastWS(services, { type: 'task-groups.changed', payload: { groups: visibleGroups(services, engine) } });
+    broadcastWS(services, {
+      type: 'task-groups.changed',
+      payload: { groups: visibleGroups(services, engine) },
+    });
     return { status: 201, body: group };
   };
 }
@@ -487,7 +533,10 @@ export function createUpdateTaskGroupHandler(services: ServiceRegistry): RouteHa
     if (!group) {
       return { status: 404, body: { error: ErrorCode.GROUP_NOT_FOUND } };
     }
-    broadcastWS(services, { type: 'task-groups.changed', payload: { groups: visibleGroups(services, engine) } });
+    broadcastWS(services, {
+      type: 'task-groups.changed',
+      payload: { groups: visibleGroups(services, engine) },
+    });
     return { status: 200, body: group };
   };
 }

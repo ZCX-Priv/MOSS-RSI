@@ -1,6 +1,7 @@
 // src/core/config-migration.test.ts
 // 旧 agent.codeMode → agent.ptc 迁移单测。
-import { describe, test, expect } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
+
 import { migrateLegacyPtcKey } from './config-service';
 
 describe('migrateLegacyPtcKey', () => {

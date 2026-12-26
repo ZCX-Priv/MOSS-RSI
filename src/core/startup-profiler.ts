@@ -8,7 +8,7 @@
 //
 // 设计约束：mark/recordModule 只做数组 push 与 performance.now()，不得引入任何 IO。
 
-export interface StartupModuleTiming {
+interface StartupModuleTiming {
   name: string;
   /** 相对启动时刻的开始毫秒 */
   startMs: number;
@@ -18,7 +18,7 @@ export interface StartupModuleTiming {
   syncMs: number;
 }
 
-export interface StartupSummary {
+interface StartupSummary {
   /** 允许直接作为 Logger context 传给日志器 */
   [key: string]: unknown;
   /** 进程启动的 epoch 毫秒（MOSS_BOOT_AT 或 performance.timeOrigin） */

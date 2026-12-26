@@ -1,10 +1,13 @@
 // src/modules/model-archive/model-archive.test.ts
 // 档案存储与自动选模纯逻辑测试：纯 Markdown 归一化、旧格式兼容、AI 直接选模 + 选挡位。
 
-import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+
+import { DEFAULT_THINKING_LEVELS } from '../../core/provider-utils';
 import type {
   ApiConfig,
   AppConfig,
@@ -13,16 +16,14 @@ import type {
   Logger,
   ProviderModelConfig,
 } from '../../core/types';
-import { DEFAULT_THINKING_LEVELS } from '../../core/provider-utils';
 import type { LLMRouter } from '../contracts';
-import type { UnifiedRequest, UnifiedResponse, UnifiedMessage, UnifiedToolCall } from '../llm/types';
-import {
-  ModelArchiveStore,
-  normalizeArchive,
-  normalizeArchiveText,
-  stripLegacyFrontMatter,
-} from './store';
-import { isValidArchive, type ModelArchive } from './types';
+import type {
+  UnifiedMessage,
+  UnifiedRequest,
+  UnifiedResponse,
+  UnifiedToolCall,
+} from '../llm/types';
+import { extractArchiveMarkdown, trimMessagesToBudget } from './generator';
 import {
   archiveDescription,
   availableLevels,
@@ -31,7 +32,13 @@ import {
   extractJson,
   selectForTask,
 } from './selector';
-import { extractArchiveMarkdown, trimMessagesToBudget } from './generator';
+import {
+  ModelArchiveStore,
+  normalizeArchive,
+  normalizeArchiveText,
+  stripLegacyFrontMatter,
+} from './store';
+import { isValidArchive, type ModelArchive } from './types';
 
 const logger: Logger = {
   debug: () => {},
@@ -464,9 +471,7 @@ describe('AI 选模智能体 + 挡位评估', () => {
           toolCall('c1', 'list_models', { offset: 1, limit: 1 }),
           toolCall('c2', 'search_models', { query: '写作' }),
         ]),
-        response('', [
-          toolCall('c3', 'select_model', { modelId: 'b', reasoningEffort: 'low' }),
-        ]),
+        response('', [toolCall('c3', 'select_model', { modelId: 'b', reasoningEffort: 'low' })]),
       ],
     };
     await selectForTask(makeDeps(makeStore(), makeScriptedLlm(script)), { taskText: '写报告' });
@@ -484,12 +489,8 @@ describe('AI 选模智能体 + 挡位评估', () => {
     const script: Script = {
       requests: [],
       responses: [
-        response('', [
-          toolCall('c1', 'select_model', { modelId: 'b', reasoningEffort: 'ultra' }),
-        ]),
-        response('', [
-          toolCall('c2', 'select_model', { modelId: 'b', reasoningEffort: 'medium' }),
-        ]),
+        response('', [toolCall('c1', 'select_model', { modelId: 'b', reasoningEffort: 'ultra' })]),
+        response('', [toolCall('c2', 'select_model', { modelId: 'b', reasoningEffort: 'medium' })]),
       ],
     };
     const result = await selectForTask(makeDeps(makeStore(), makeScriptedLlm(script)), {
@@ -609,9 +610,9 @@ describe('一句话简介提取', () => {
   });
 
   it('无一句话定位时取首个正文行', () => {
-    expect(
-      archiveDescription('# X\n\n## 1. 定位与总览\n\n- 厂商：Test\n- 上下文：1M'),
-    ).toBe('厂商：Test');
+    expect(archiveDescription('# X\n\n## 1. 定位与总览\n\n- 厂商：Test\n- 上下文：1M')).toBe(
+      '厂商：Test',
+    );
   });
 
   it('超长截断并压平空白', () => {

@@ -1,22 +1,12 @@
 // src/utils/fs.ts
 // 安全文件操作：路径解析、防越权、二进制检测。
 
+import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
+import { dirname, isAbsolute, join, normalize, parse, relative, sep } from 'node:path';
+
 import { t } from '../core/i18n';
-import { resolve, normalize, isAbsolute, relative, sep, parse, dirname, join } from 'node:path';
-import { existsSync, statSync, realpathSync, mkdirSync } from 'node:fs';
 import { isValidUtf8 } from './encoding';
 import { readHeadBytes } from './fs-atomic';
-
-/**
- * 解析工作目录下的路径：
- *  - 相对路径基于 cwd 解析
- *  - 绝对路径直接使用
- *  - 返回标准化后的绝对路径
- */
-export function resolvePath(path: string, cwd: string): string {
-  const base = cwd || process.cwd();
-  return isAbsolute(path) ? normalize(path) : normalize(resolve(base, path));
-}
 
 /**
  * 确保目录存在（幂等）。
@@ -54,19 +44,6 @@ export function ensureDirectory(dir: string): void {
 export function isPathInside(path: string, base: string): boolean {
   const rel = relative(base, path);
   return rel === '' || (!rel.startsWith('..' + sep) && !isAbsolute(rel));
-}
-
-/**
- * 解析工作目录下的路径并做严格隔离。
- *  - 相对路径基于 cwd 解析，绝对路径直接使用
- *  - 标准化后必须位于 cwd（含 cwd 自身）之内
- *  - 越出 cwd 返回 null（调用方应拒绝访问）
- */
-export function resolveWithinCwd(path: string, cwd: string): string | null {
-  const base = cwd || process.cwd();
-  const abs = isAbsolute(path) ? normalize(path) : normalize(resolve(base, path));
-  if (!isPathInside(abs, base)) return null;
-  return abs;
 }
 
 /**

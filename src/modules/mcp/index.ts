@@ -9,7 +9,6 @@ import { McpMarketServiceImpl } from './market';
 import { McpTaskRegistry } from './task-registry';
 
 class McpModule implements Module {
-
   private manager: MCPManagerImpl | null = null;
   /** MCP 市场服务（搜索 / 详情 / 安装托管） */
   private market: McpMarketServiceImpl | null = null;
@@ -51,7 +50,7 @@ class McpModule implements Module {
     });
 
     // 初始化连接（非阻塞，避免单个 MCP 服务器慢导致模块加载超时）
-    this.manager.initialize().catch(err => {
+    this.manager.initialize().catch((err) => {
       ctx.logger.error(t('mcp.managerInitFailed'), {
         error: err instanceof Error ? err.message : String(err),
       });
@@ -70,7 +69,7 @@ class McpModule implements Module {
       const next = mcpFingerprint();
       if (next === lastMcpFingerprint) return;
       lastMcpFingerprint = next;
-      this.manager?.reloadAll().catch(err => {
+      this.manager?.reloadAll().catch((err) => {
         ctx.logger.error(t('mcp.reloadFailed'), {
           error: err instanceof Error ? err.message : String(err),
         });

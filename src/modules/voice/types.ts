@@ -17,7 +17,7 @@ export type VoiceLocalEngine = 'zipformer' | 'paraformer' | 'sensevoice' | 'dolp
 export type VoiceDecodeMode = 'streaming' | 'offline';
 
 /** 单个直链模型文件（HuggingFace 预解压文件，免解压安装） */
-export interface VoiceModelFile {
+interface VoiceModelFile {
   /** 仓库内相对路径（如 encoder.int8.onnx） */
   path: string;
   /** 文件字节数（进度与校验） */
@@ -55,7 +55,7 @@ export interface VoiceModelDef {
  * 模型安装状态。
  * deploying = 下载已完成，正在解压/校验/落盘（前端显示「部署中」而非卡在 90%）。
  */
-export type VoiceModelState = 'not-installed' | 'downloading' | 'deploying' | 'installed' | 'error';
+type VoiceModelState = 'not-installed' | 'downloading' | 'deploying' | 'installed' | 'error';
 
 /** 暴露给前端的模型状态 */
 export interface VoiceModelStatus {

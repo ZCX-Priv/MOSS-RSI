@@ -30,7 +30,7 @@ export interface ShrinkOptions {
   keepTailChars: number;
 }
 
-export interface ShrinkResult {
+interface ShrinkResult {
   messages: UnifiedMessage[];
   /** 本次是否发生了降级（false = 无可降级目标） */
   changed: boolean;

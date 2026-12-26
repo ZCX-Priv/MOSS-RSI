@@ -2,13 +2,20 @@
 // 发送视图构建测试：ephemeral 尾部消息（L2 记忆召回）、锚定消息恒保留、
 // breakdown 的 rules/memory 构成统计。
 
-import { describe, test, expect } from 'bun:test';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildRequestView, ACTIVE_RULES_MSG_NAME, MEMORY_L1_MSG_NAME, MEMORY_RECALL_MSG_NAME } from './view-builder';
+
+import { describe, expect, test } from 'bun:test';
+
 import { ensureMessageRefs } from '../context-refs';
 import type { ContextMessage, ContextSessionLike } from '../types';
+import {
+  ACTIVE_RULES_MSG_NAME,
+  buildRequestView,
+  MEMORY_L1_MSG_NAME,
+  MEMORY_RECALL_MSG_NAME,
+} from './view-builder';
 
 function mkSession(messages: ContextMessage[]): ContextSessionLike {
   return {
@@ -22,7 +29,11 @@ describe('view-builder（ephemeral + breakdown 扩展）', () => {
   const baseMessages: ContextMessage[] = [
     { role: 'user', name: 'env-context', content: '[环境上下文]' },
     { role: 'user', content: '用户问题：如何优化缓存？' },
-    { role: 'assistant', content: '我来分析', toolCalls: [{ id: 'tc1', name: 'read', arguments: '{"path":"a.ts"}' }] },
+    {
+      role: 'assistant',
+      content: '我来分析',
+      toolCalls: [{ id: 'tc1', name: 'read', arguments: '{"path":"a.ts"}' }],
+    },
     { role: 'tool', toolCallId: 'tc1', name: 'read', content: '文件内容...' },
   ];
 
@@ -77,8 +88,12 @@ describe('view-builder（ephemeral + breakdown 扩展）', () => {
     expect(view.breakdown.rules).toBeGreaterThan(0);
     expect(view.breakdown.memory).toBeGreaterThan(0);
     expect(view.breakdown.total).toBe(
-      view.breakdown.system + view.breakdown.env + view.breakdown.summary +
-      view.breakdown.history + view.breakdown.rules + view.breakdown.memory,
+      view.breakdown.system +
+        view.breakdown.env +
+        view.breakdown.summary +
+        view.breakdown.history +
+        view.breakdown.rules +
+        view.breakdown.memory,
     );
   });
 
@@ -92,14 +107,22 @@ describe('view-builder（ephemeral + breakdown 扩展）', () => {
   test('单条超大工具结果：历史全保留、单条视图内截断、估算不超预算', () => {
     const messages: ContextMessage[] = [{ role: 'user', name: 'env-context', content: '[env]' }];
     for (let i = 0; i < 50; i++) {
-      messages.push({ role: i % 2 === 0 ? 'user' : 'assistant', content: `m${i} ${'x'.repeat(200)}` });
+      messages.push({
+        role: i % 2 === 0 ? 'user' : 'assistant',
+        content: `m${i} ${'x'.repeat(200)}`,
+      });
     }
     messages.push({
       role: 'assistant',
       content: '',
       toolCalls: [{ id: 't1', name: 'run_code', arguments: '{}' }],
     });
-    messages.push({ role: 'tool', toolCallId: 't1', name: 'run_code', content: '中'.repeat(200_000) });
+    messages.push({
+      role: 'tool',
+      toolCallId: 't1',
+      name: 'run_code',
+      content: '中'.repeat(200_000),
+    });
     messages.push({ role: 'user', content: '继续' });
     const session = mkSession(messages);
     ensureMessageRefs(session);
@@ -110,7 +133,7 @@ describe('view-builder（ephemeral + breakdown 扩展）', () => {
     expect(view.tailDropped).toBe(0);
     expect(view.messages.length).toBeGreaterThan(20);
     expect(view.breakdown.total).toBeLessThanOrEqual(budget);
-    const tool = view.messages.find(m => m.role === 'tool');
+    const tool = view.messages.find((m) => m.role === 'tool');
     expect(tool?.content).toContain('单条内容过大');
   });
 
@@ -128,9 +151,11 @@ describe('view-builder（ephemeral + breakdown 扩展）', () => {
     const session = mkSession(messages);
     ensureMessageRefs(session);
     const view = buildRequestView(session, 'SYSTEM', {});
-    expect(view.messages.some(m => m.content.includes('旧消息'))).toBe(false);
-    expect(view.messages.some(m => m.name === 'context-block')).toBe(true);
-    expect(view.messages.find(m => m.content.includes('新消息'))?.content).toMatch(/^\[m00004\] /);
+    expect(view.messages.some((m) => m.content.includes('旧消息'))).toBe(false);
+    expect(view.messages.some((m) => m.name === 'context-block')).toBe(true);
+    expect(view.messages.find((m) => m.content.includes('新消息'))?.content).toMatch(
+      /^\[m00004\] /,
+    );
   });
 
   test('thinking：默认剥离历史 thinking；includeThinking=true 保留全部（DeepSeek 全量回传数据源）', () => {
@@ -148,10 +173,10 @@ describe('view-builder（ephemeral + breakdown 扩展）', () => {
     ]);
 
     const stripped = buildRequestView(session, 'SYSTEM', {});
-    expect(stripped.messages.every(m => m.thinking === undefined)).toBe(true);
+    expect(stripped.messages.every((m) => m.thinking === undefined)).toBe(true);
 
     const kept = buildRequestView(session, 'SYSTEM', { includeThinking: true });
-    expect(kept.messages.find(m => m.toolCalls)?.thinking).toBe('历史思考');
+    expect(kept.messages.find((m) => m.toolCalls)?.thinking).toBe('历史思考');
     // 回传的 thinking 计入上下文估算（不可只保留不计量）
     expect(kept.breakdown.history).toBeGreaterThan(stripped.breakdown.history);
   });
@@ -162,11 +187,21 @@ describe('view-builder（ephemeral + breakdown 扩展）', () => {
       const p = join(dir, 'a.png');
       writeFileSync(p, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]));
       const session = mkSession([
-        { role: 'assistant', content: '', toolCalls: [{ id: 'tc1', name: 'read', arguments: '{"path":"a.png"}' }] },
-        { role: 'tool', toolCallId: 'tc1', name: 'read', content: '[image: image/png]', images: [p] },
+        {
+          role: 'assistant',
+          content: '',
+          toolCalls: [{ id: 'tc1', name: 'read', arguments: '{"path":"a.png"}' }],
+        },
+        {
+          role: 'tool',
+          toolCallId: 'tc1',
+          name: 'read',
+          content: '[image: image/png]',
+          images: [p],
+        },
       ]);
       const view = buildRequestView(session, 'SYSTEM', {});
-      const toolMsg = view.messages.find(m => m.role === 'tool');
+      const toolMsg = view.messages.find((m) => m.role === 'tool');
       expect(toolMsg?.images).toHaveLength(1);
       expect(toolMsg?.images?.[0].mimeType).toBe('image/png');
       expect(toolMsg?.images?.[0].path).toBe(p);
@@ -180,10 +215,14 @@ describe('view-builder（ephemeral + breakdown 扩展）', () => {
 
   test('多模态：非图片附件与不可读路径被静默跳过', () => {
     const session = mkSession([
-      { role: 'user', content: '看这个', attachments: ['D:\\nonexist\\x.mp4', 'D:\\nonexist\\y.png'] },
+      {
+        role: 'user',
+        content: '看这个',
+        attachments: ['D:\\nonexist\\x.mp4', 'D:\\nonexist\\y.png'],
+      },
     ]);
     const view = buildRequestView(session, 'SYSTEM', {});
-    const userMsg = view.messages.find(m => m.role === 'user' && m.content === '看这个');
+    const userMsg = view.messages.find((m) => m.role === 'user' && m.content === '看这个');
     expect(userMsg?.images).toBeUndefined();
   });
 
@@ -192,13 +231,24 @@ describe('view-builder（ephemeral + breakdown 扩展）', () => {
     try {
       const p = join(dir, 'a.png');
       writeFileSync(p, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]));
-      const toolMsg: ContextMessage = { role: 'tool', toolCallId: 'tc1', name: 'read', content: '[image: image/png]', images: [p], imagesSentAt: '2026-01-01T00:00:00.000Z' };
+      const toolMsg: ContextMessage = {
+        role: 'tool',
+        toolCallId: 'tc1',
+        name: 'read',
+        content: '[image: image/png]',
+        images: [p],
+        imagesSentAt: '2026-01-01T00:00:00.000Z',
+      };
       const session = mkSession([
-        { role: 'assistant', content: '', toolCalls: [{ id: 'tc1', name: 'read', arguments: '{"path":"a.png"}' }] },
+        {
+          role: 'assistant',
+          content: '',
+          toolCalls: [{ id: 'tc1', name: 'read', arguments: '{"path":"a.png"}' }],
+        },
         toolMsg,
       ]);
       const view = buildRequestView(session, 'SYSTEM', {});
-      const tool = view.messages.find(m => m.role === 'tool');
+      const tool = view.messages.find((m) => m.role === 'tool');
       // 图片持续内联（默认留存；仅在字节超预算时才淘汰）
       expect(tool?.images).toHaveLength(1);
       expect(tool?.content).not.toContain('占位符');
@@ -217,15 +267,20 @@ describe('view-builder（ephemeral + breakdown 扩展）', () => {
       writeFileSync(p1, Buffer.alloc(600_000)); // base64 ≈ 800_000 字节
       writeFileSync(p2, Buffer.alloc(600_000));
       const session = mkSession([
-        { role: 'user', content: '旧图（已看过）', attachments: [p1], imagesSentAt: '2026-01-01T00:00:00.000Z' },
+        {
+          role: 'user',
+          content: '旧图（已看过）',
+          attachments: [p1],
+          imagesSentAt: '2026-01-01T00:00:00.000Z',
+        },
         { role: 'assistant', content: '好的' },
         { role: 'user', content: '新图（未看过）', attachments: [p2] },
       ]);
       const view = buildRequestView(session, 'SYSTEM', {
         budgetBytes: 900_000, // 仅容得下一张图
       });
-      const oldMsg = view.messages.find(m => m.content.includes('旧图'));
-      const newMsg = view.messages.find(m => m.content.includes('新图'));
+      const oldMsg = view.messages.find((m) => m.content.includes('旧图'));
+      const newMsg = view.messages.find((m) => m.content.includes('新图'));
       // 已看过的旧图被淘汰 → 占位符（保留路径，可 read 重看）
       expect(oldMsg?.images).toBeUndefined();
       expect(oldMsg?.content).toContain('占位符');
@@ -243,13 +298,23 @@ describe('view-builder（ephemeral + breakdown 扩展）', () => {
     try {
       const p = join(dir, 'a.png');
       writeFileSync(p, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]));
-      const toolMsg: ContextMessage = { role: 'tool', toolCallId: 'tc1', name: 'read', content: 'x', images: [p] };
+      const toolMsg: ContextMessage = {
+        role: 'tool',
+        toolCallId: 'tc1',
+        name: 'read',
+        content: 'x',
+        images: [p],
+      };
       const session = mkSession([
-        { role: 'assistant', content: '', toolCalls: [{ id: 'tc1', name: 'read', arguments: '{}' }] },
+        {
+          role: 'assistant',
+          content: '',
+          toolCalls: [{ id: 'tc1', name: 'read', arguments: '{}' }],
+        },
         toolMsg,
       ]);
       const view = buildRequestView(session, 'SYSTEM', {});
-      expect(view.messages.find(m => m.role === 'tool')?.images).toHaveLength(1);
+      expect(view.messages.find((m) => m.role === 'tool')?.images).toHaveLength(1);
       // 必须是原始 session 对象（governor 才能把 imagesSentAt 落盘持久化）
       expect(view.imageMessagesToMark).toContain(toolMsg);
     } finally {
@@ -273,7 +338,10 @@ describe('view-builder（ephemeral + breakdown 扩展）', () => {
   test('budgetBytes：超字节预算时丢弃最旧的非锚定消息（锚定消息恒保留）', () => {
     const lines: ContextMessage[] = [];
     for (let i = 0; i < 30; i++) {
-      lines.push({ role: i % 2 === 0 ? 'user' : 'assistant', content: `${i}:${'x'.repeat(20_000)}` });
+      lines.push({
+        role: i % 2 === 0 ? 'user' : 'assistant',
+        content: `${i}:${'x'.repeat(20_000)}`,
+      });
     }
     const session = mkSession([
       { role: 'user', name: 'env-context', content: '[环境上下文]' },
@@ -285,7 +353,7 @@ describe('view-builder（ephemeral + breakdown 扩展）', () => {
     });
     expect(view.tailDropped).toBeGreaterThan(0);
     // 锚定消息与最新消息仍保留
-    expect(view.messages.some(m => m.name === 'env-context')).toBe(true);
-    expect(view.messages.some(m => m.role === 'user' && m.content === '最后一条问题')).toBe(true);
+    expect(view.messages.some((m) => m.name === 'env-context')).toBe(true);
+    expect(view.messages.some((m) => m.role === 'user' && m.content === '最后一条问题')).toBe(true);
   });
 });

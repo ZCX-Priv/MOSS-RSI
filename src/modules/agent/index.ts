@@ -4,8 +4,8 @@
 import { t } from '../../core/i18n';
 import type { Module, ModuleContext } from '../../core/types';
 import { ServiceNames } from '../../core/types';
-import { AgentEngineImpl } from './engine';
 import type { ContextEngine } from '../contracts';
+import { AgentEngineImpl } from './engine';
 
 class AgentModule implements Module {
   private engine: AgentEngineImpl | null = null;

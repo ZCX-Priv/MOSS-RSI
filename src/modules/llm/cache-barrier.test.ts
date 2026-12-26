@@ -1,6 +1,7 @@
 // src/modules/llm/cache-barrier.test.ts
-import { describe, test, expect } from 'bun:test';
-import { CacheBarrier, buildCacheKey, type CacheBarrierConfig } from './cache-barrier';
+import { describe, expect, test } from 'bun:test';
+
+import { buildCacheKey, CacheBarrier, type CacheBarrierConfig } from './cache-barrier';
 import type { UnifiedRequest } from './types';
 
 const cfg: CacheBarrierConfig = {
@@ -85,7 +86,12 @@ describe('CacheBarrier', () => {
 
     const toolsChanged = {
       ...base,
-      tools: [{ type: 'function' as const, function: { name: 'write', description: 'write', parameters: {} } }],
+      tools: [
+        {
+          type: 'function' as const,
+          function: { name: 'write', description: 'write', parameters: {} },
+        },
+      ],
     };
     expect(buildCacheKey(base, 'm', 'e')).not.toBe(buildCacheKey(toolsChanged, 'm', 'e'));
 

@@ -9,29 +9,29 @@
 // 数据模型：apiConfig.providers 为 ProviderConfig[]，服务商持有
 // format/endpoint/apiKey/balanceUrl/modelsUrl，模型挂其下（名称 + 模型 id + 模型级配置）。
 
-import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
-import type {
-  ConfigService,
-  ProviderConfig,
-  ProviderModelConfig,
-  ProviderServiceConfig,
-  ThinkingLevelConfig,
-  ServiceRegistry,
-  Logger,
-  ModelConfig,
-} from '../../../core/types';
-import { ServiceNames } from '../../../core/types';
-import type { LLMRouter } from '../../contracts';
-import type { ModelArchiveService } from '../../model-archive/types';
 import { ErrorCode } from '../../../core/error-codes';
 import {
   DEFAULT_THINKING_LEVELS,
-  generateProviderId,
-  generateModelId,
   findModelInProviders,
+  generateModelId,
+  generateProviderId,
 } from '../../../core/provider-utils';
-import { getProvider } from '../../llm/providers';
+import type {
+  ConfigService,
+  Logger,
+  ModelConfig,
+  ProviderConfig,
+  ProviderModelConfig,
+  ProviderServiceConfig,
+  ServiceRegistry,
+  ThinkingLevelConfig,
+} from '../../../core/types';
+import { ServiceNames } from '../../../core/types';
+import type { LLMRouter } from '../../contracts';
 import { httpRequest } from '../../llm/client';
+import { getProvider } from '../../llm/providers';
+import type { ModelArchiveService } from '../../model-archive/types';
+import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
 
 /** 外部请求超时（模型列表/余额查询，远低于 LLM 默认 120s） */
 const EXTERNAL_TIMEOUT_MS = 15_000;
@@ -61,7 +61,8 @@ function mergeThinking(
     out.label = patch.label !== undefined ? patch.label : existing.label;
   }
   if (patch.budgetTokens !== undefined || existing.budgetTokens !== undefined) {
-    out.budgetTokens = patch.budgetTokens !== undefined ? patch.budgetTokens : existing.budgetTokens;
+    out.budgetTokens =
+      patch.budgetTokens !== undefined ? patch.budgetTokens : existing.budgetTokens;
   }
   return out;
 }
@@ -274,7 +275,10 @@ export function createDeleteProviderHandler(
       }
       // 当前默认模型指向被删服务商旗下模型时重置
       const appConfig = config.getAppConfig();
-      if (appConfig.agent.defaultModel && provider.models.some((m) => m.id === appConfig.agent.defaultModel)) {
+      if (
+        appConfig.agent.defaultModel &&
+        provider.models.some((m) => m.id === appConfig.agent.defaultModel)
+      ) {
         await config.updateAppConfig({
           agent: { ...appConfig.agent, defaultModel: '' },
         });
@@ -391,7 +395,10 @@ export function createAddProviderModelsHandler(config: ConfigService): RouteHand
       const newProviders = [...apiConfig.providers];
       newProviders[idx] = newProvider;
       await config.updateApiConfig({ providers: newProviders });
-      return { status: 201, body: { provider: newProvider, added: toAdd.length, addedModels: toAdd } };
+      return {
+        status: 201,
+        body: { provider: newProvider, added: toAdd.length, addedModels: toAdd },
+      };
     } catch (err) {
       return {
         status: 400,
@@ -446,17 +453,24 @@ export function createUpdateProviderModelHandler(config: ConfigService): RouteHa
             // 回退目标：原列表前一个（更低档）；无则向后找；均需存在于新库
             let target: ThinkingLevelConfig | undefined;
             for (let j = i - 1; j >= 0; j--) {
-              if (newEfforts.has(oldLevels[j].effort)) { target = oldLevels[j]; break; }
+              if (newEfforts.has(oldLevels[j].effort)) {
+                target = oldLevels[j];
+                break;
+              }
             }
             if (!target) {
               for (let j = i + 1; j < oldLevels.length; j++) {
-                if (newEfforts.has(oldLevels[j].effort)) { target = oldLevels[j]; break; }
+                if (newEfforts.has(oldLevels[j].effort)) {
+                  target = oldLevels[j];
+                  break;
+                }
               }
             }
             if (target) {
-              nextThinking = target.effort === 'off'
-                ? { enabled: false }
-                : { enabled: true, effort: target.effort, label: target.label };
+              nextThinking =
+                target.effort === 'off'
+                  ? { enabled: false }
+                  : { enabled: true, effort: target.effort, label: target.label };
             }
           }
         }
@@ -863,10 +877,7 @@ export function createFetchProviderModelsHandler(
 // 余额查询（服务端代理，OpenAI 兼容计费格式）
 // ============================================================================
 
-export function createProviderBalanceHandler(
-  config: ConfigService,
-  logger: Logger,
-): RouteHandler {
+export function createProviderBalanceHandler(config: ConfigService, logger: Logger): RouteHandler {
   return async (_req: HttpRequest, params?: Record<string, string>): Promise<HttpResponse> => {
     const id = params?.id;
     if (!id) {
@@ -889,7 +900,13 @@ export function createProviderBalanceHandler(
 
     try {
       const subResp = await httpRequest(
-        { url: subscriptionUrl, method: 'GET', headers, body: null, timeoutMs: EXTERNAL_TIMEOUT_MS },
+        {
+          url: subscriptionUrl,
+          method: 'GET',
+          headers,
+          body: null,
+          timeoutMs: EXTERNAL_TIMEOUT_MS,
+        },
         logger,
       );
       if (subResp.status >= 400 || !subResp.text) {

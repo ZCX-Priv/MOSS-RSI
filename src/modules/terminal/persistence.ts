@@ -8,11 +8,20 @@
 // - 单会话最多保留 MAX_PERSISTED_PER_SESSION 条；单条缓冲截断到 MAX_PERSIST_CHARS。
 // - 任何读写/解析失败均静默降级（不阻塞终端运行）。
 
-import { readFileSync, readdirSync, rmdirSync, rmSync, existsSync, mkdirSync, renameSync } from 'node:fs';
-import { mkdir, readFile, readdir } from 'node:fs/promises';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+} from 'node:fs';
+import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { atomicWriteFileAsync } from '../../utils/fs-atomic';
+
 import type { Logger } from '../../core/types';
+import { atomicWriteFileAsync } from '../../utils/fs-atomic';
 import { type TerminalInfo } from './types';
 
 /** 单个持久化终端条目 */

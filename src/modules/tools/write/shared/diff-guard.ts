@@ -1,4 +1,4 @@
-// write/shared/diff-guard.ts
+// src/modules/tools/write/shared/diff-guard.ts
 // diff 守卫：基于字节阈值判断是否跳过 diff，并决定是否读取 oldContent。
 // 核心防爆内存点：大文件跳过 diff 时完全不读 oldContent，避免 content + oldContent + dp 矩阵叠加。
 // 与 file-history/diff.ts 的 MAX_DIFF_LINES=5000（行维度）互为补充，先字节后行数。
@@ -6,13 +6,13 @@
 import { readFileSync } from 'node:fs';
 
 /** 字节维度 diff 跳过阈值：1MB（对应约 1-2 万行代码，超过则跳过 diff 且不读 oldContent） */
-export const DIFF_SKIP_BYTES = 1 * 1024 * 1024;
+const DIFF_SKIP_BYTES = 1 * 1024 * 1024;
 
 /**
  * 判断是否应跳过 diff（基于写入内容字节大小）。
  * 超过 DIFF_SKIP_BYTES 则跳过，避免 computeLineDiff 的 O(n*m) 矩阵和 oldContent 全量读取。
  */
-export function shouldSkipDiff(contentBytes: number): boolean {
+function shouldSkipDiff(contentBytes: number): boolean {
   return contentBytes > DIFF_SKIP_BYTES;
 }
 

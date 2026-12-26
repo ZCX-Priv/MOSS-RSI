@@ -8,7 +8,7 @@
 /** 默认单条工具结果上限（字节；与 billion-context toolOutputMaxBytes 对齐） */
 export const DEFAULT_TOOL_RESULT_MAX_BYTES = 200 * 1024;
 
-export interface ClampedToolResult {
+interface ClampedToolResult {
   /** 替换后的上下文文本（头 + 中段省略说明 + 尾） */
   text: string;
   /** 是否发生截断 */

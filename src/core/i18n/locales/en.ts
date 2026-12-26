@@ -1,5 +1,5 @@
 // src/core/i18n/locales/en.ts
-// English language pack
+// 英文语言包
 
 export const en = {
   kernel: {
@@ -38,7 +38,8 @@ export const en = {
     configJsonValidationFailed: 'config.json validation failed:\n{{issues}}',
     apiJsonInvalid: 'api.json is not valid JSON: {{error}}',
     apiJsonValidationFailed: 'api.json validation failed:\n{{issues}}',
-    apiConfigMigrated: 'Migrated legacy flat models config to provider structure (providers, version 2)',
+    apiConfigMigrated:
+      'Migrated legacy flat models config to provider structure (providers, version 2)',
   },
   serviceRegistry: {
     serviceOverridden: 'Service "{{name}}" overridden by scope "{{scope}}" (was "{{oldScope}}")',
@@ -56,9 +57,12 @@ export const en = {
     llmStreamFailed: 'LLM stream failed',
     executeToolCallThrew: 'executeToolCall threw unexpectedly',
     reachedMaxTurns: 'Agent reached max turns ({{maxTurns}})',
-    maxTurnsNotice: 'Reached the max tool-call turns limit ({{maxTurns}}); the task may be unfinished. Progress and context are fully preserved — send a message to continue.',
-    healedDanglingToolCalls: 'Detected {{count}} tool results lost to a crash; auto-healed with error results to restore pairing',
-    finalTurnReminder: '[System notice] This is the final tool-call turn (turn limit reached). Do not start new long-running work; summarize current progress, completed items and remaining todos so the user can resume.',
+    maxTurnsNotice:
+      'Reached the max tool-call turns limit ({{maxTurns}}); the task may be unfinished. Progress and context are fully preserved — send a message to continue.',
+    healedDanglingToolCalls:
+      'Detected {{count}} tool results lost to a crash; auto-healed with error results to restore pairing',
+    finalTurnReminder:
+      '[System notice] This is the final tool-call turn (turn limit reached). Do not start new long-running work; summarize current progress, completed items and remaining todos so the user can resume.',
     runComplete: 'Agent run complete',
     notifySideEffectsFailed: 'notifyToolSideEffects failed',
     mcpDestructiveConfirm: 'MCP tool [{{server}}/{{tool}}] is marked destructive. Allow execution?',
@@ -80,13 +84,16 @@ export const en = {
     moduleInitialized: 'LLM module initialized',
     request: 'LLM request: {{model}}',
     streamRequest: 'LLM stream request: {{model}}',
-    httpStreamRetry: 'HTTP {{status}} (stream), retrying in {{delay}}ms (attempt {{attempt}}/{{maxRetries}})',
-    http429StreamRetry: 'HTTP 429 (stream), retrying in {{delay}}ms (attempt {{attempt}}/{{maxRetries}})',
+    httpStreamRetry:
+      'HTTP {{status}} (stream), retrying in {{delay}}ms (attempt {{attempt}}/{{maxRetries}})',
+    http429StreamRetry:
+      'HTTP 429 (stream), retrying in {{delay}}ms (attempt {{attempt}}/{{maxRetries}})',
     http429Retry: 'HTTP 429, retrying in {{delay}}ms (attempt {{attempt}}/{{maxRetries}})',
     httpRetry: 'HTTP {{status}}, retrying in {{delay}}ms (attempt {{attempt}}/{{maxRetries}})',
     requestTimeoutRetry: 'Request timeout, retrying (attempt {{attempt}}/{{maxRetries}})',
     requestTimeoutNoRetry: 'Request timed out after {{timeoutMs}}ms, failing fast (no retry)',
-    networkErrorRetry: 'Network error, retrying in {{delay}}ms (attempt {{attempt}}/{{maxRetries}}): {{error}}',
+    networkErrorRetry:
+      'Network error, retrying in {{delay}}ms (attempt {{attempt}}/{{maxRetries}}): {{error}}',
     openaiMissingChoices: 'OpenAI Chat response missing choices',
     unknownProviderFormat: 'Unknown provider format: {{format}}',
     requestBodyGuard:
@@ -101,7 +108,8 @@ export const en = {
   mcp: {
     managerInitializing: 'MCP manager initializing',
     connectFailed: 'MCP server "{{name}}" connect failed',
-    mcpServersDeprecated: 'config.json "mcpServers" is deprecated, please migrate to ~/.moss/mcps/*.json files. Legacy entries will be merged but may be overridden by directory files.',
+    mcpServersDeprecated:
+      'config.json "mcpServers" is deprecated, please migrate to ~/.moss/mcps/*.json files. Legacy entries will be merged but may be overridden by directory files.',
     missingTransport: 'MCP server file {{file}} missing "transport" field, skipped',
     parseFileFailed: 'Failed to parse MCP server file {{file}}',
     copyDefaultFailed: 'Failed to copy default MCP server file {{file}}',
@@ -133,11 +141,14 @@ export const en = {
     serverDisabledSkip: 'MCP server "{{name}}" is disabled, skipping connection',
     serverDisabled: 'MCP server "{{name}}" is disabled, cannot connect',
     serverConnecting: 'MCP server "{{name}}" is connecting',
-    serverReconnectScheduled: 'MCP server "{{name}}" will retry in {{delay}}ms (attempt {{attempt}})',
+    serverReconnectScheduled:
+      'MCP server "{{name}}" will retry in {{delay}}ms (attempt {{attempt}})',
     serverUnexpectedClose: 'MCP server "{{name}}" connection closed unexpectedly, reconnecting',
     connectTimeout: 'MCP server "{{name}}" connect timeout ({{timeout}}ms)',
-    invalidServerName: 'Invalid MCP server name: "{{name}}" (only letters/digits/hyphen/underscore allowed)',
-    invalidServerDef: 'Invalid MCP server definition (transport required; stdio needs command; http/sse needs url)',
+    invalidServerName:
+      'Invalid MCP server name: "{{name}}" (only letters/digits/hyphen/underscore allowed)',
+    invalidServerDef:
+      'Invalid MCP server definition (transport required; stdio needs command; http/sse needs url)',
     serverAlreadyExists: 'MCP server "{{name}}" already exists',
     serverNotFound: 'MCP server "{{name}}" definition file not found',
     marketSourceInvalid: 'Invalid MCP market source: "{{source}}"',
@@ -205,7 +216,8 @@ export const en = {
     loadCommandFailed: 'Failed to load command file {{file}}',
     commandReloaded: 'Command reloaded: {{name}}',
     commandReloadUnchanged: 'Command content unchanged, hot-reload skipped: {{name}}',
-    commandReloadInvalidSkipped: 'Command file parse failed, skipped (previous version kept): {{file}}',
+    commandReloadInvalidSkipped:
+      'Command file parse failed, skipped (previous version kept): {{file}}',
     commandReloadConflict: 'Command "{{name}}" conflicts with another source, skipped: {{file}}',
     commandRemoved: 'Command removed: {{name}}',
     reloadCommandFailed: 'Failed to reload command {{file}}',
@@ -223,16 +235,21 @@ export const en = {
     pathIsDirectory: 'Path is a directory, cannot write file: {{path}}',
     undoRestored: 'Undone {{count}} file changes: {{paths}}',
     fileHistoryUnavailable: 'File history service unavailable, cannot undo',
-    hashMismatch: 'File modified externally (sha256 mismatch). Please call read tool again to get latest content before retrying: {{path}}',
+    hashMismatch:
+      'File modified externally (sha256 mismatch). Please call read tool again to get latest content before retrying: {{path}}',
     fuzzyMatchUsed: 'Fuzzy tolerance match hit (level: {{level}}), replacement applied',
-    multiEditPartialFailure: '{{failed}} file edit(s) failed (skipped), {{success}} file edit(s) succeeded',
+    multiEditPartialFailure:
+      '{{failed}} file edit(s) failed (skipped), {{success}} file edit(s) succeeded',
     multiEditAllFailed: 'All file edits failed, no files written',
     dryRunPreview: 'dry-run preview mode, no file written',
-    expectHashMissing: 'expectHash not provided, skipping concurrency conflict check (recommend passing sha256 from read result)',
-    batchEditFailed: 'Edit #{{index}} not found in file (tolerance level: {{level}}), nothing written: {{path}}',
+    expectHashMissing:
+      'expectHash not provided, skipping concurrency conflict check (recommend passing sha256 from read result)',
+    batchEditFailed:
+      'Edit #{{index}} not found in file (tolerance level: {{level}}), nothing written: {{path}}',
     oldStringEmpty: 'oldString cannot be empty',
     oldStringNotFound: 'oldString not found in {{path}}',
-    oldStringNotUnique: 'oldString appears {{count}} times in {{path}}, make it more specific or set replaceAll=true',
+    oldStringNotUnique:
+      'oldString appears {{count}} times in {{path}}, make it more specific or set replaceAll=true',
     searchInvalidType: 'Unsupported file type "{{type}}", supported types: {{types}}',
     searchTruncatedHint: 'Results truncated; use a more specific pattern or paginate with offset',
     searchNoResults: '(no matches)',
@@ -248,22 +265,26 @@ export const en = {
     grepModeFilesWithMatches: 'file(s) with matches',
     grepFileUnitOne: 'file',
     grepFileUnitMany: 'files',
-    grepFoundHeader: 'Found {{total}} {{mode}} in {{files}} {{fileUnit}} (scanned {{scanned}}, {{elapsed}}ms)',
+    grepFoundHeader:
+      'Found {{total}} {{mode}} in {{files}} {{fileUnit}} (scanned {{scanned}}, {{elapsed}}ms)',
     grepShowingRange: '(showing {{from}}-{{to}})',
     webModeInvalid: 'Parameter mode must be "search" (web search) or "fetch" (fetch page)',
     webQueryRequired: 'the first search requires a non-empty query (use searchId when paging)',
     webQueryTooLong: 'query too long (max {{max}} chars)',
     webProviderInvalid: 'provider must be default, bing, baidu or sogou',
     webSearching: 'Searching the web…',
-    webResultHeader: '[web_search] provider: {{provider}} | {{range}} | engines: {{engines}} | {{elapsed}}ms',
+    webResultHeader:
+      '[web_search] provider: {{provider}} | {{range}} | engines: {{engines}} | {{elapsed}}ms',
     webSnippetLabel: 'Snippet',
     webSourceLabel: 'Source',
     webHitLabel: 'Hits',
     webContentLabel: 'Content',
-    webNoResults: 'No results found. Try different keywords, adjust the freshness filter, or switch provider (bing/baidu/sogou)',
+    webNoResults:
+      'No results found. Try different keywords, adjust the freshness filter, or switch provider (bing/baidu/sogou)',
     webAllEnginesFailed: 'All search engines failed',
     webEngineFailed: 'Failed engines',
-    webSearchNextHint: 'More available: web({ mode: "search", searchId: "{{searchId}}", offset: {{offset}}, pageSize: {{pageSize}} })',
+    webSearchNextHint:
+      'More available: web({ mode: "search", searchId: "{{searchId}}", offset: {{offset}}, pageSize: {{pageSize}} })',
     webSearchNoMore: 'No more results.',
     webSearchPartial: 'Results were cut by the time budget; raise timeoutMs or retry later',
     webBlockedPage: 'Target site returned a CAPTCHA/anti-bot page; garbage content was rejected',
@@ -286,7 +307,8 @@ export const en = {
     globPathNotFound: 'path not found: {{path}}',
     globEntryUnitOne: 'entry',
     globEntryUnitMany: 'entries',
-    globFoundHeader: 'Found {{total}} {{entryUnit}} matching "{{pattern}}"{{typeSuffix}} in {{path}}',
+    globFoundHeader:
+      'Found {{total}} {{entryUnit}} matching "{{pattern}}"{{typeSuffix}} in {{path}}',
     globTypeSuffix: '(type: {{type}})',
     globShowingRange: '(showing {{from}}-{{to}})',
     editEntryStringsInvalid: 'edit[{{index}}]: oldString and newString must be strings',
@@ -327,7 +349,8 @@ export const en = {
     copyRootRefused: 'refused to copy root path',
     copyVcsProtected: 'dev vault protection: path contains VCS marker (.git/.svn/.hg)',
     copyIntoItself: 'cannot copy a directory into itself',
-    copyDirTooLarge: 'directory too large ({{bytes}} bytes > {{limit}} limit). Use terminal tool instead.',
+    copyDirTooLarge:
+      'directory too large ({{bytes}} bytes > {{limit}} limit). Use terminal tool instead.',
     copyMultiSourceDestDir: 'multi-source mode requires dest to be an existing directory',
     copyDestExists: 'destination already exists: {{path}} (use overwrite="rename"/"overwrite")',
     copyDryRunWouldCopy: '[dryRun] would copy',
@@ -349,7 +372,8 @@ export const en = {
     moveRootRefused: 'refused to move root path',
     moveVcsProtected: 'dev vault protection: path contains VCS marker (.git/.svn/.hg)',
     moveIntoItself: 'cannot move a directory into itself',
-    moveDirTooLarge: 'directory too large ({{bytes}} bytes > {{limit}} limit). Use terminal tool instead.',
+    moveDirTooLarge:
+      'directory too large ({{bytes}} bytes > {{limit}} limit). Use terminal tool instead.',
     moveMultiSourceDestDir: 'multi-source mode requires dest to be an existing directory',
     moveDestExists: 'destination already exists: {{path}} (use overwrite="rename"/"overwrite")',
     moveSamePath: 'source and destination are identical',
@@ -359,26 +383,35 @@ export const en = {
     moveRenamedNote: ' (renamed to avoid conflict)',
     deletePathExclusive: '"path" and "paths" are mutually exclusive. Provide only one.',
     deletePathRequired: 'at least one of "path" or "paths" is required',
-    deleteDryRunSummary: '[dryRun] No files deleted. Would affect {{count}} item(s), total {{bytes}} bytes:',
+    deleteDryRunSummary:
+      '[dryRun] No files deleted. Would affect {{count}} item(s), total {{bytes}} bytes:',
     deleteDryRunLine: ' • {{path}} ({{type}}, {{bytes}} bytes) → {{action}}',
     deleteTypeFile: 'file',
     deleteTypeDirectory: 'directory',
-    deleteSummary: 'Deleted {{ok}}/{{total}} (trashed: {{trashed}}, hardDeleted: {{hardDeleted}}, backedUp: {{backedUp}})',
+    deleteSummary:
+      'Deleted {{ok}}/{{total}} (trashed: {{trashed}}, hardDeleted: {{hardDeleted}}, backedUp: {{backedUp}})',
     deleteFailedSuffix: ', failed: {{count}}',
     deletePathEscapesRoots: 'path escapes allowed roots',
     deletePathNotFound: 'path not found',
-    deleteSymlinkTraversal: 'refused to delete: real path "{{path}}" is outside the working directory (path escape or symlink resolution)',
+    deleteSymlinkTraversal:
+      'refused to delete: real path "{{path}}" is outside the working directory (path escape or symlink resolution)',
     deleteRootRefused: 'refused to delete root path (Windows path collapse protection)',
-    deleteVcsProtected: 'dev vault protection: path contains VCS marker (.git/.svn/.hg). Use force=true to override.',
+    deleteVcsProtected:
+      'dev vault protection: path contains VCS marker (.git/.svn/.hg). Use force=true to override.',
     deleteIsDirectory: 'is a directory. Set recursive=true to delete it.',
-    deleteDirTooLarge: 'directory too large ({{bytes}} bytes > {{limit}} limit). Use terminal tool for large directories.',
-    deleteReadFirstHint: 'Please call the read tool to read this file before deleting. Or use force=true to skip this check, or trash=true to send it to trash.',
+    deleteDirTooLarge:
+      'directory too large ({{bytes}} bytes > {{limit}} limit). Use terminal tool for large directories.',
+    deleteReadFirstHint:
+      'Please call the read tool to read this file before deleting. Or use force=true to skip this check, or trash=true to send it to trash.',
     deleteActionTrash: 'move to trash',
     deleteActionHardDelete: 'hard delete',
     deleteDryRunWould: '[dryRun] would {{action}}',
-    deleteTrashDirUnavailable: 'system trash failed and internal trash dir unavailable (file-history service not registered)',
-    deleteTrashed: 'moved to system trash (restore manually from the system trash, or undo to restore the original location)',
-    deleteTrashedFallback: 'moved to internal trash ({{path}}, recoverable for 7 days; system trash unavailable, automatically fell back)',
+    deleteTrashDirUnavailable:
+      'system trash failed and internal trash dir unavailable (file-history service not registered)',
+    deleteTrashed:
+      'moved to system trash (restore manually from the system trash, or undo to restore the original location)',
+    deleteTrashedFallback:
+      'moved to internal trash ({{path}}, recoverable for 7 days; system trash unavailable, automatically fell back)',
     deleteTrashFailed: 'trash failed: {{message}}',
     deleteFailed: 'delete failed: {{message}}',
     deleteBackupNote: ' (backed up: {{path}}, undo available)',
@@ -394,7 +427,8 @@ export const en = {
     readFileNotFound: 'file not found: {{path}}',
     readPathIsDirectory: 'path is a directory, not a file: {{path}}',
     readTooLarge: 'file too large ({{bytes}} bytes, {{sizeMB}}MB, max 50MB): {{path}}',
-    readTooLargeHint: 'Tip: the file exceeds the 50MB limit. You can:\n1. Use mode=precise + offset + limit to read a specific line range (e.g. offset=1&limit=1000 for the first 1000 lines)\n2. Use the grep tool to search for specific content instead of reading the whole file\n3. Write a program to parse the file (e.g. a Node.js script using readline, or fs.createReadStream for streaming)',
+    readTooLargeHint:
+      'Tip: the file exceeds the 50MB limit. You can:\n1. Use mode=precise + offset + limit to read a specific line range (e.g. offset=1&limit=1000 for the first 1000 lines)\n2. Use the grep tool to search for specific content instead of reading the whole file\n3. Write a program to parse the file (e.g. a Node.js script using readline, or fs.createReadStream for streaming)',
     terminalCommandRequired: 'command is required',
     terminalEnvValueType: 'env value for "{{key}}" must be string, got {{type}}',
     terminalCwdNotDir: 'cwd is not a directory: {{path}}',
@@ -417,32 +451,45 @@ export const en = {
     terminalStatusExited: 'exited (code {{code}})',
     terminalListEmpty: '(no terminals in this session)',
     terminalListHeader: 'Terminals in this session ({{count}}):',
-    terminalCreateResult: 'Created persistent terminal {{id}} ({{label}}), cwd: {{cwd}}. Use action=send with terminalId={{id}} to run commands inside it.',
+    terminalCreateResult:
+      'Created persistent terminal {{id}} ({{label}}), cwd: {{cwd}}. Use action=send with terminalId={{id}} to run commands inside it.',
     terminalKillResult: 'Closed terminal {{id}}',
     terminalReadHeader: 'Terminal {{id}} recent output ({{status}}):',
     terminalSendHeader: 'Terminal {{id}} run result ({{status}}):',
     terminalRunHeader: 'Terminal {{title}} ({{status}}) run result:',
     terminalRawHeader: '[raw] {{label}} · exit {{code}} · {{ms}}ms',
     terminalRawOnlyExec: 'raw is only supported with action=exec (one-shot non-PTY execution)',
-    terminalRawTimeout: '(raw command timed out after {{timeoutMs}}ms; the process was terminated and output may be incomplete)',
+    terminalRawTimeout:
+      '(raw command timed out after {{timeoutMs}}ms; the process was terminated and output may be incomplete)',
     terminalRawAborted: '(raw command was aborted; output may be incomplete)',
-    terminalRawTruncated: '(output exceeded the 32MB capture guard; the process was stopped and captured output was kept)',
-    terminalRunTimeoutInterrupted: '(command timed out after {{timeoutMs}}ms; Ctrl+C was sent to interrupt it, output may be incomplete)',
-    terminalRunAborted: '(command was aborted; Ctrl+C was sent to interrupt it, output may be incomplete)',
-    terminalRunSyntaxIncomplete: '(incomplete command syntax: the shell is waiting at a continuation prompt (e.g. >>) and the command was cancelled. Check that quotes/brackets/here-strings are closed and retry)',
-    terminalRunRestarted: '(repeated timeouts — the session default terminal was restarted automatically; the next exec runs in a fresh terminal and previous cwd/env state is lost)',
+    terminalRawTruncated:
+      '(output exceeded the 32MB capture guard; the process was stopped and captured output was kept)',
+    terminalRunTimeoutInterrupted:
+      '(command timed out after {{timeoutMs}}ms; Ctrl+C was sent to interrupt it, output may be incomplete)',
+    terminalRunAborted:
+      '(command was aborted; Ctrl+C was sent to interrupt it, output may be incomplete)',
+    terminalRunSyntaxIncomplete:
+      '(incomplete command syntax: the shell is waiting at a continuation prompt (e.g. >>) and the command was cancelled. Check that quotes/brackets/here-strings are closed and retry)',
+    terminalRunRestarted:
+      '(repeated timeouts — the session default terminal was restarted automatically; the next exec runs in a fresh terminal and previous cwd/env state is lost)',
     terminalDigestOmitted: '({{lines}} repetitive/low-value lines omitted to control context)',
-    terminalFullOutputRef: 'Full output ({{lines}} lines) saved to: {{path}}\nUse the read tool to view it when needed (for large files use type="precise" with offset/limit).',
+    terminalFullOutputRef:
+      'Full output ({{lines}} lines) saved to: {{path}}\nUse the read tool to view it when needed (for large files use type="precise" with offset/limit).',
     terminalRestartResult: 'Default terminal restarted: {{id}} ({{label}}), cwd: {{cwd}}',
     terminalDefaultMarker: '(default)',
-    terminalInterpreterFallback: '(requested interpreter {{requested}} is unavailable on this machine; using {{actual}} — write subsequent commands for it)',
+    terminalInterpreterFallback:
+      '(requested interpreter {{requested}} is unavailable on this machine; using {{actual}} — write subsequent commands for it)',
     computerServiceUnavailable: 'Computer service unavailable (computer module not loaded)',
-    computerDriverNotInstalled: 'cua-driver is not installed. Click “Install driver” in the Computer Control panel, or install manually and reconnect.',
+    computerDriverNotInstalled:
+      'cua-driver is not installed. Click “Install driver” in the Computer Control panel, or install manually and reconnect.',
     computerPaused: 'computer use is paused by the user. Resume it in the Computer Control panel.',
-    computerControlDisabled: 'Computer control is disabled. Enable it in Settings → Computer Control.',
+    computerControlDisabled:
+      'Computer control is disabled. Enable it in Settings → Computer Control.',
     computerActionFailed: 'Computer action failed: {{message}}',
-    computerUnsupportedAction: 'cua-driver does not support action {{action}}; available tools: {{tools}}',
-    computerForegroundDisabled: 'Foreground delivery is disabled by config (allowForeground=false); use background delivery or change the tool config.',
+    computerUnsupportedAction:
+      'cua-driver does not support action {{action}}; available tools: {{tools}}',
+    computerForegroundDisabled:
+      'Foreground delivery is disabled by config (allowForeground=false); use background delivery or change the tool config.',
     computerWaitTooLong: 'wait_ms exceeds the limit (10000ms)',
     computerScreenshotFailed: 'Screenshot failed (cua-driver returned no valid image)',
     computerWindowTargetRequired: 'This action requires pid and window_id (or element_token)',
@@ -459,10 +506,12 @@ export const en = {
     computerStatusLine: '{{state}} · {{toolCount}} tools · screen {{screen}}',
     computerActionDone: '{{action}} completed',
     computerFocusDone: 'Focused window pid={{pid}} id={{windowId}}',
-    computerFocusFallback: 'Target window could not be focused; fell back to main window pid={{pid}} id={{windowId}}',
+    computerFocusFallback:
+      'Target window could not be focused; fell back to main window pid={{pid}} id={{windowId}}',
     computerFocusFailed: 'Window focus failed (continuing in background): {{error}}',
     computerFocusOverlay: 'Focused the overlay/popup window pid={{pid}} id={{windowId}}',
-    computerWindowFallback: 'The original window is gone; fell back to window pid={{pid}} id={{windowId}}',
+    computerWindowFallback:
+      'The original window is gone; fell back to window pid={{pid}} id={{windowId}}',
     computerTargetAutoSwitched:
       'Detected a foreground overlay 0x{{windowId}} (class={{className}}, {{width}}x{{height}}); screenshot and element tree switched to that window.',
     computerWindowAutoResolved:
@@ -491,15 +540,21 @@ export const en = {
       'Hint: pass scope="desktop" plus the center/x,y above for click/type_text; do NOT pass window_id or element_token.',
     computerScreenshotFrameRetry: '(Captured a fresh window screenshot and retried once)',
     computerScrollVerified: 'The frame changed after scrolling; the action took effect.',
-    computerScrollRetryPage: 'The frame did not change after scrolling; retried with a page scroll.',
+    computerScrollRetryPage:
+      'The frame did not change after scrolling; retried with a page scroll.',
     computerScrollRetryKey: 'The wheel still had no effect; retried with PageDown/PageUp.',
-    computerScrollNoChange: 'The frame still did not change after scrolling (possibly at the boundary).',
-    computerScrollForegroundKnown: 'Background delivery is known to be unavailable for this window; used foreground directly.',
-    computerScrollCoordinateFixed: 'The scroll coordinates were outside the current screenshot; used the window center.',
+    computerScrollNoChange:
+      'The frame still did not change after scrolling (possibly at the boundary).',
+    computerScrollForegroundKnown:
+      'Background delivery is known to be unavailable for this window; used foreground directly.',
+    computerScrollCoordinateFixed:
+      'The scroll coordinates were outside the current screenshot; used the window center.',
     computerProgramScreenshot: 'Program window screenshot (preferred view): {{path}}',
-    computerDesktopFallback: 'Window capture unavailable; fell back to a full-screen screenshot: {{path}}',
+    computerDesktopFallback:
+      'Window capture unavailable; fell back to a full-screen screenshot: {{path}}',
     todoSessionIdRequired: 'sessionId is required for todo operations',
-    todoReplaceItemsRequired: 'items (non-empty array of {text, status?, priority?, id?}) is required for create mode=replace',
+    todoReplaceItemsRequired:
+      'items (non-empty array of {text, status?, priority?, id?}) is required for create mode=replace',
     todoTooManyItems: 'Todo list item limit reached ({{max}})',
     todoItemsMissingText: 'items[{{indexes}}] missing non-empty text. Nothing was modified.',
     todoReplaced: 'Todos replaced ({{count}} items)',
@@ -511,10 +566,13 @@ export const en = {
     todoEmpty: 'No todos in this session.',
     todoListHeader: 'Todos ({{count}})',
     todoOrderedIdsRequired: 'orderedIds (full id list in new order) is required for reorder',
-    todoOrderedIdsMismatch: 'orderedIds must be a permutation of all current todo ids ({{ids}}). Use action="list" first.',
+    todoOrderedIdsMismatch:
+      'orderedIds must be a permutation of all current todo ids ({{ids}}). Use action="list" first.',
     todoReordered: 'Todos reordered. New order: {{order}}',
-    todoUpdatesRequired: 'updates (array of {id, status?, text?, priority?}) is required for batch_update',
-    todoBatchNotFound: 'todos not found: {{ids}}. Nothing was modified. Use action="list" to see current todos.',
+    todoUpdatesRequired:
+      'updates (array of {id, status?, text?, priority?}) is required for batch_update',
+    todoBatchNotFound:
+      'todos not found: {{ids}}. Nothing was modified. Use action="list" to see current todos.',
     todoBatchUpdated: 'Updated {{count}} todos',
     todoUnknownAction: 'unknown action "{{action}}"',
     automationServiceUnavailable: 'automation.service not available (Automation module not loaded)',
@@ -522,7 +580,8 @@ export const en = {
     automationPromptRequired: 'prompt is required for create',
     automationCwdRequired: 'cwd (absolute working directory path) is required for create',
     automationIdRequired: 'id is required for this action (except create/list)',
-    automationNotFound: 'automation "{{id}}" not found. Use action="list" to see current automations',
+    automationNotFound:
+      'automation "{{id}}" not found. Use action="list" to see current automations',
     automationCreated: 'Automation created',
     automationUpdated: 'Automation updated',
     automationDeleted: 'Automation deleted: {{id}}',
@@ -535,7 +594,8 @@ export const en = {
     automationResumed: 'Automation resumed: {{id}}',
     automationHistoryHeader: 'Run history ({{count}})',
     automationUnknownAction: 'unknown action "{{action}}"',
-    askCancelled: 'The user cancelled this question without answering. Do not retry the same question as-is; replan the next steps or proceed differently.',
+    askCancelled:
+      'The user cancelled this question without answering. Do not retry the same question as-is; replan the next steps or proceed differently.',
     askOther: 'Other ({{text}})',
     askNoAnswer: '(no answer)',
     askYes: 'Yes',
@@ -576,12 +636,14 @@ export const en = {
     mcpMarketUnavailable: 'MCP market unavailable: {{message}}',
     mcpMarketNoResults: 'No matching MCP servers found in the market',
     mcpMarketSearchHeader: '=== MCP market search results ({{source}}, {{count}} total) ===',
-    mcpMarketSearchHint: 'Use the mcp tool (action=info, marketId=...) to inspect install options and required env, then action=install.',
+    mcpMarketSearchHint:
+      'Use the mcp tool (action=info, marketId=...) to inspect install options and required env, then action=install.',
     mcpMarketInfoHeader: '=== MCP market detail ({{source}}) ===',
     mcpMarketInfoNoOption: 'No install option is available for this entry',
     mcpMarketInstallSuccess: 'Installed MCP server "{{name}}" ({{source}})',
     mcpMarketInstalledDisconnected: 'Config written, but connection failed: {{error}}',
-    mcpMarketMissingEnv: 'Missing required environment variables: {{names}}. Ask the user for these values, then call install again.',
+    mcpMarketMissingEnv:
+      'Missing required environment variables: {{names}}. Ask the user for these values, then call install again.',
     mcpMarketInstallFailed: 'Failed to install MCP server: {{message}}',
     mcpMarketIdRequired: 'marketId is required',
     useSkillRequired: 'skill is required',
@@ -590,15 +652,18 @@ export const en = {
     useSkillNoneAvailable: '(none)',
     useSkillDisabled: 'skill "{{skill}}" is disabled',
     skillNotInWorkspace: 'skill "{{skill}}" is not part of the current workspace',
-    useSkillFilesHeader: '# Attached resources (read as needed with the read tool; do not read them all at once)',
+    useSkillFilesHeader:
+      '# Attached resources (read as needed with the read tool; do not read them all at once)',
     useSkillAllowedTools: '# Suggested tools only: {{tools}}',
     useSkillInvokeFailed: 'Error invoking skill "{{skill}}": {{message}}',
     setKindInvalid: 'kind must be one of rule / hook / command / mode / model',
     setActionInvalid: 'action must be one of list / create / update / delete / set',
     setModeInvalid: 'mode must be one of ask / auto / skip',
-    setModeUnavailable: 'Cannot switch the permission mode for this session (engine unavailable or session missing)',
+    setModeUnavailable:
+      'Cannot switch the permission mode for this session (engine unavailable or session missing)',
     setModeActionOnly: 'kind=mode only supports action=set',
-    setModeApplied: 'Session permission mode switched to {{mode}} (ask = per-action confirmation / auto = AI review / skip = allow all)',
+    setModeApplied:
+      'Session permission mode switched to {{mode}} (ask = per-action confirmation / auto = AI review / skip = allow all)',
     setNameRequired: 'name is required',
     setResourceNameInvalid: 'Invalid name "{{name}}": must match ^[a-z][a-z0-9-]*$',
     setContentRequired: 'content is required',
@@ -620,7 +685,8 @@ export const en = {
     setModelPatchRequired: 'kind=model requires an archive or archives patch',
     setModelUpdated: 'Updated {{updated}} model archive(s)',
     setModelNotFound: 'No unique model matched "{{name}}"',
-    skillActionInvalid: 'action must be one of list / use / create / update / delete / search / install',
+    skillActionInvalid:
+      'action must be one of list / use / create / update / delete / search / install',
     skillNameRequired: 'name is required',
     skillNameInvalid: 'Invalid name "{{name}}": must match ^[a-z][a-z0-9-]*$',
     skillDescriptionRequired: 'description is required',
@@ -641,17 +707,35 @@ export const en = {
     skillAlreadyInstalled: 'Skill "{{name}}" is already installed; not overwritten',
     skillInstallFailed: 'Install failed: {{message}}',
     documentsRootUnavailable: 'Document library unavailable: agent/documents not found',
-    documentsActionRequired: 'action must be list / search / read',
+    documentsActionRequired:
+      'action must be one of list / search / read / write / patch / append / delete',
     documentsQueryRequired: 'query is required for search',
-    documentsPathRequired: 'path is required for read',
+    documentsPathRequired: 'path is required for read / write / patch / append / delete',
     documentsPathInvalid: 'Invalid document path: {{path}}',
     documentsNotFound: 'Document not found: {{path}}',
     documentsNoMatches: 'No documents matched "{{query}}"',
     documentsEmpty: 'The document library is empty',
     documentsListHeader: '=== Document library ({{count}} files) ===',
     documentsSearchHeader: '=== Search "{{query}}": {{count}} matches / {{files}} files ===',
-    documentsSearchTruncated: '(Results truncated; narrow the keyword or use a more specific query)',
+    documentsSearchTruncated:
+      '(Results truncated; narrow the keyword or use a more specific query)',
     documentsReadTruncated: '(Content exceeds {{max}} characters and was truncated)',
+    documentsContentString: 'write / append requires a string content',
+    documentsOldTextRequired: 'patch requires a non-empty oldText',
+    documentsNewTextString: 'patch requires a string newText (an empty string is allowed)',
+    documentsPatchNotFound: 'Text to replace was not found: {{path}}',
+    documentsPatchAmbiguous:
+      'The text to replace occurs {{count}} times in {{path}}; provide more context or set replaceAll=true',
+    documentsWriteCreated: 'Created document: {{path}} ({{bytes}} bytes)',
+    documentsWriteOverwrote: 'Updated document: {{path}} ({{bytes}} bytes)',
+    documentsWriteFailed: 'Failed to write document: {{message}}',
+    documentsAppended: 'Appended to document: {{path}} (+{{bytes}} bytes)',
+    documentsPatched: 'Patched document: {{path}} ({{count}} replacements)',
+    documentsDeleted: 'Deleted document: {{path}} (moved to the system trash)',
+    documentsDeleteFailed: 'Failed to delete document: {{message}}',
+    documentsDeleteDirectory: 'Cannot delete a directory: {{path}}',
+    documentsDeleteIndexForbidden:
+      'Cannot delete the document library index INDEX.md; use write / patch to adjust it',
   },
   toolsExtra: {
     toolNotFoundResult: 'Error: Tool "{{name}}" not found',
@@ -665,7 +749,8 @@ export const en = {
     backupCreated: 'Backup created: {{path}}',
     restored: 'Restored file: {{path}}',
     undoFailed: 'Undo failed: {{error}}',
-    layoutMigrated: 'File history layout unified: dirs moved [{{dirs}}], transcripts moved {{transcripts}}, backup paths rewritten {{rewrites}}',
+    layoutMigrated:
+      'File history layout unified: dirs moved [{{dirs}}], transcripts moved {{transcripts}}, backup paths rewritten {{rewrites}}',
     layoutMigrationFailed: 'File history layout migration failed: {{error}}',
   },
   subagent: {
@@ -693,7 +778,8 @@ export const en = {
     onceRunAtInvalidThrow: 'runAt is not a valid time: {{runAt}}',
     onceRunAtPastThrow: 'runAt must be in the future: {{runAt}}',
     onceRunAtInvalid: 'runAt of one-shot automation {{id}} is invalid; scheduling skipped',
-    onceSkippedExpired: 'runAt of one-shot automation {{id}} has expired; marked completed without running',
+    onceSkippedExpired:
+      'runAt of one-shot automation {{id}} has expired; marked completed without running',
     onceCompleted: 'one-shot automation completed: {{id}}',
     systemGroup: 'System',
     cronParseFailed: 'Failed to parse cron for automation {{id}}',
@@ -707,9 +793,11 @@ export const en = {
   server: {
     started: 'Server module started at http://{{host}}:{{port}}',
     stopped: 'Server module stopped',
-    autoPortUnavailable: 'autoPort: configured port {{configured}} unavailable, using {{actual}}. If using vite dev proxy (hardcoded to {{configured}}), WS/HTTP from webui may fail. Set server.autoPort=false or free port {{configured}}.',
+    autoPortUnavailable:
+      'autoPort: configured port {{configured}} unavailable, using {{actual}}. If using vite dev proxy (hardcoded to {{configured}}), WS/HTTP from webui may fail. Set server.autoPort=false or free port {{configured}}.',
     wsMessageFailed: 'WS message handling failed',
-    bindInUse: 'Failed to bind {{host}}:{{port}}: address already in use. A previous MOSS process may still be running. Run "moss stop" to stop it, or on Windows run "netstat -ano | findstr :{{port}}" then "taskkill /PID <pid> /T /F". You can also remove the stale PID file at ~/.moss/moss.pid.',
+    bindInUse:
+      'Failed to bind {{host}}:{{port}}: address already in use. A previous MOSS process may still be running. Run "moss stop" to stop it, or on Windows run "netstat -ano | findstr :{{port}}" then "taskkill /PID <pid> /T /F". You can also remove the stale PID file at ~/.moss/moss.pid.',
     startFailed: 'Failed to start server on {{host}}:{{port}}: {{msg}}',
     httpRequest: '{{method}} {{url}}',
     wsConnected: 'WS connected: {{id}}',
@@ -748,14 +836,18 @@ export const en = {
       askHead: '❓ Question {{index}}/{{total}}: {{question}}',
       askTextHint: 'Reply with your answer.',
       askFormHint: 'Reply one "field=value" per line.',
-      askSingleHint: 'Reply with [number] or number; reply 0 to cancel; any other text is sent as the "Other" answer.',
-      askMultiHint: 'Reply with option numbers, comma separated (e.g. [1],[3] or 1,3); reply 0 to cancel; any other text is sent as the "Other" answer.',
-      askInvalid: 'Reply with an option number (e.g. [1] or 1), or type your own answer; reply 0 to cancel.',
+      askSingleHint:
+        'Reply with [number] or number; reply 0 to cancel; any other text is sent as the "Other" answer.',
+      askMultiHint:
+        'Reply with option numbers, comma separated (e.g. [1],[3] or 1,3); reply 0 to cancel; any other text is sent as the "Other" answer.',
+      askInvalid:
+        'Reply with an option number (e.g. [1] or 1), or type your own answer; reply 0 to cancel.',
       askOtherOption: 'Other: just type and send your answer',
       askFormInvalid: 'Invalid format; reply one "field=value" per line.',
       askCancelled: 'Question cancelled.',
       askAccepted: 'All questions answered, continuing…',
-      askExpired: 'This question is no longer active (it may have timed out or been answered elsewhere).',
+      askExpired:
+        'This question is no longer active (it may have timed out or been answered elsewhere).',
       askTimeout: 'The question timed out and was cancelled automatically.',
       yes: 'Yes',
       no: 'No',
@@ -766,7 +858,8 @@ export const en = {
       confirmInvalid: 'Reply [1] / [2] / [3].',
       confirmAllowed: 'Allowed this operation.',
       confirmDenied: 'Denied this operation.',
-      confirmExpired: 'This confirmation is no longer active (it may have timed out or been handled elsewhere).',
+      confirmExpired:
+        'This confirmation is no longer active (it may have timed out or been handled elsewhere).',
       confirmCancel: 'Confirmation request cancelled.',
       engineUnavailable: 'MOSS agent engine is not ready yet, please retry later.',
       todoTitle: 'Task list',
@@ -792,8 +885,10 @@ export const en = {
   },
   fs: {
     pathEscapesBase: 'Path "{{path}}" escapes base directory "{{base}}"',
-    pathOutsideRoots: 'Path "{{path}}" is outside the allowed directories (working directory{{roots}})',
-    driveRootWriteDenied: 'Windows does not allow a non-elevated process to create files directly in the drive root "{{dir}}" (the system ACL only grants subdirectory creation). Use a subdirectory under this drive (e.g. "{{dir}}moss-work"), or run MOSS as administrator.',
+    pathOutsideRoots:
+      'Path "{{path}}" is outside the allowed directories (working directory{{roots}})',
+    driveRootWriteDenied:
+      'Windows does not allow a non-elevated process to create files directly in the drive root "{{dir}}" (the system ACL only grants subdirectory creation). Use a subdirectory under this drive (e.g. "{{dir}}moss-work"), or run MOSS as administrator.',
   },
   filesys: {
     moduleInitialized: 'Filesys module initialized (unified filesystem service)',
@@ -804,7 +899,8 @@ export const en = {
   },
   terminal: {
     moduleInitialized: 'Terminal module initialized (persistent terminal service)',
-    tooManyPerSession: 'Terminal limit reached for this session ({{max}}); close some terminals first',
+    tooManyPerSession:
+      'Terminal limit reached for this session ({{max}}); close some terminals first',
     notFound: 'Terminal not found: {{id}}',
     commandRequired: 'command is required',
     spawnFailed: 'Failed to start terminal: {{message}}',
@@ -812,7 +908,8 @@ export const en = {
   },
   computer: {
     moduleInitialized: 'Computer control module initialized (cua-driver)',
-    moduleInitializedWithoutDriver: 'Computer control module initialized: cua-driver not found (install it from the Computer Control panel)',
+    moduleInitializedWithoutDriver:
+      'Computer control module initialized: cua-driver not found (install it from the Computer Control panel)',
     disconnectFailed: 'Failed to disconnect cua-driver: {{error}}',
     connectFailed: 'Failed to connect cua-driver: {{error}}',
     connectFailedWithReason: 'cua-driver connection failed: {{message}}',
@@ -821,14 +918,17 @@ export const en = {
     focusFailed: 'Failed to focus window (pid {{pid}})',
     serviceDisposed: 'Computer service disposed',
     serviceUnavailable: 'Computer service unavailable',
-    driverNotInstalled: 'cua-driver is not installed. Install it from the Computer Control panel, or install manually and reconnect.',
+    driverNotInstalled:
+      'cua-driver is not installed. Install it from the Computer Control panel, or install manually and reconnect.',
     connected: 'cua-driver connected',
     pausedByUser: 'computer use is paused by the user. Resume it in the Computer Control panel.',
-    userBusy: 'The user is currently using the mouse/keyboard, so this foreground action was deferred. Retry later or disable User Priority in Computer settings.',
+    userBusy:
+      'The user is currently using the mouse/keyboard, so this foreground action was deferred. Retry later or disable User Priority in Computer settings.',
     saveImageFailed: 'Failed to save screenshot: {{error}}',
     screenshotFailed: 'Screenshot failed (cua-driver returned no valid image)',
     screenSizeFailed: 'Failed to read screen size: {{error}}',
-    installUnsupported: 'One-click install is not supported on this platform; see cua.ai/docs/cua-driver.',
+    installUnsupported:
+      'One-click install is not supported on this platform; see cua.ai/docs/cua-driver.',
     installTimeout: 'cua-driver installation timed out (5 minutes)',
     installFailed: 'cua-driver installation failed (exit code {{code}})',
     installPathNotFound: 'Installer finished but cua-driver executable was not found',
@@ -841,16 +941,23 @@ export const en = {
     installDownloadingAsset: 'Downloading {{asset}}',
   },
   browser: {
-    builtinNotAvailable: 'Built-in Chrome is unavailable; start it from Settings → Browser or download Chrome for Testing',
-    noExternalInstance: 'No external browser is connected (the extension may be reconnecting): wait 2-5 seconds and retry action=status or action=open; if still missing, ask the user to load the MOSS extension from Settings → Browser',
-    noBrowserAvailable: 'No browser available. Use action=open browser=builtin to launch built-in Chrome, or action=setup to install the external extension',
+    builtinNotAvailable:
+      'Built-in Chrome is unavailable; start it from Settings → Browser or download Chrome for Testing',
+    noExternalInstance:
+      'No external browser is connected (the extension may be reconnecting): wait 2-5 seconds and retry action=status or action=open; if still missing, ask the user to load the MOSS extension from Settings → Browser',
+    noBrowserAvailable:
+      'No browser available. Use action=open browser=builtin to launch built-in Chrome, or action=setup to install the external extension',
     instanceNotFound: 'Browser instance not found or disconnected: {{id}}',
     tabCreateFailed: 'Failed to create AI tab',
     builtinNotRunning: 'Built-in Chrome is not running',
-    cdpNotConnected: 'External CDP is not connected; connect from Settings → Browser → CDP or pass cdp_endpoint',
-    cdpLocked: 'The current browser mode is not CDP: connecting external CDP was blocked. Switch to CDP or Auto in Settings → Browser.',
-    builtinLocked: 'The current browser mode is not Built-in: launching built-in Chrome was blocked. Switch to Built-in or Auto in Settings → Browser.',
-    modeLocked: 'The user locked the browser mode to {{mode}}; ask the user to switch to Auto to let the model choose per task.',
+    cdpNotConnected:
+      'External CDP is not connected; connect from Settings → Browser → CDP or pass cdp_endpoint',
+    cdpLocked:
+      'The current browser mode is not CDP: connecting external CDP was blocked. Switch to CDP or Auto in Settings → Browser.',
+    builtinLocked:
+      'The current browser mode is not Built-in: launching built-in Chrome was blocked. Switch to Built-in or Auto in Settings → Browser.',
+    modeLocked:
+      'The user locked the browser mode to {{mode}}; ask the user to switch to Auto to let the model choose per task.',
     cdpConnectFailed: 'Failed to connect to the CDP endpoint: {{error}}',
     cdpNoTarget: 'The CDP browser has no usable page and cannot create a new tab',
     targetNotFound: 'No page target found for tab {{tab}} (it may have been closed)',
@@ -867,7 +974,8 @@ export const en = {
     statusTitle: 'MOSS Browser status',
     bridgeRunning: 'Bridge: running ws://127.0.0.1:{{port}} (token: {{token}})',
     bridgeStopped: 'Bridge: stopped ({{error}})',
-    bridgePortMismatch: 'Note: configured port {{configured}} differs from actual port {{actual}}; restart MOSS after changing the port',
+    bridgePortMismatch:
+      'Note: configured port {{configured}} differs from actual port {{actual}}; restart MOSS after changing the port',
     tokenOn: 'enabled',
     tokenOff: 'disabled',
     extensionLine: 'Extension directory: {{dir}} (v{{version}})',
@@ -895,9 +1003,11 @@ export const en = {
     controlOn: 'enabled',
     controlOff: 'disabled',
     controlDisabled: 'Browser control is disabled. Enable it in Settings → Browser.',
-    lockedModeLine: 'Mode locked: {{mode}} (strict isolation; other modes are hidden and unavailable)',
+    lockedModeLine:
+      'Mode locked: {{mode}} (strict isolation; other modes are hidden and unavailable)',
     modeSelectHint: 'Auto mode: pass mode=builtin|extension|cdp to choose the mode for this task.',
-    modeLocked: 'mode={{mode}} conflicts with the user-locked mode {{locked}}; rejected. Ask the user to switch to Auto.',
+    modeLocked:
+      'mode={{mode}} conflicts with the user-locked mode {{locked}}; rejected. Ask the user to switch to Auto.',
     cdpModeLocked: 'cdp_endpoint is not allowed in the current mode; switch to CDP or Auto.',
     modePreferenceLine: 'Mode preference: auto (effective: {{mode}})',
     registryLine: 'Registry install: {{state}} · extension ID {{id}}',
@@ -911,11 +1021,15 @@ export const en = {
       'The registry policy key is not writable (HKCU\\Software\\Policies is protected by system policy); use UI automation installation instead.',
     registryNotWritableHint:
       'Registry policy is unavailable; ask the user to use "Manual install (UI automation)" in Settings → Browser.',
-    elevationNotAdmin: 'The current account is not in the Administrators group; UAC elevation is unavailable.',
-    elevationCancelled: 'Administrator authorization was cancelled; the registry policy was not written.',
-    elevationTimeout: 'Timed out waiting for administrator authorization; the registry policy was not confirmed.',
+    elevationNotAdmin:
+      'The current account is not in the Administrators group; UAC elevation is unavailable.',
+    elevationCancelled:
+      'Administrator authorization was cancelled; the registry policy was not written.',
+    elevationTimeout:
+      'Timed out waiting for administrator authorization; the registry policy was not confirmed.',
     elevationFailed: 'Elevated installation failed (exit code/reason: {{code}}).',
-    noPolicyTargets: 'No browser found for policy installation (install Chrome/Edge or another Chromium browser first).',
+    noPolicyTargets:
+      'No browser found for policy installation (install Chrome/Edge or another Chromium browser first).',
     modeBuiltin: 'built-in Chrome',
     modeExtension: 'browser extension',
     modeCdp: 'external CDP',
@@ -929,7 +1043,8 @@ export const en = {
     groupNoneShort: 'none',
     setupTitle: 'MOSS browser extension setup',
     setupPath: 'Extension directory: {{dir}}',
-    setupSteps: 'Steps: 1) open chrome://extensions  2) enable Developer mode  3) click "Load unpacked"  4) select the directory above  5) return to Settings → Browser and confirm the instance is connected',
+    setupSteps:
+      'Steps: 1) open chrome://extensions  2) enable Developer mode  3) click "Load unpacked"  4) select the directory above  5) return to Settings → Browser and confirm the instance is connected',
     setupOpened: 'Opened the extension directory in your file manager',
     installerHeader: 'Extension installation:',
     installerNone: '(no Chromium browser detected)',
@@ -946,12 +1061,15 @@ export const en = {
       manual: 'manual',
       failed: 'failed',
     },
-    opened: 'Opened AI tab {{tab}} ({{browser}}), group: {{group}}. URL: {{url}}. Next: call snapshot to get element refs.',
-    openedNewTab: 'Click opened a new tab {{tab}} ({{title}}): {{url}}; use that tab for subsequent actions.',
+    opened:
+      'Opened AI tab {{tab}} ({{browser}}), group: {{group}}. URL: {{url}}. Next: call snapshot to get element refs.',
+    openedNewTab:
+      'Click opened a new tab {{tab}} ({{title}}): {{url}}; use that tab for subsequent actions.',
     tabsListTitle: 'AI tabs:',
     nativeTabsTitle: 'All browser tabs:',
     nativeTabsEmpty: '(the browser has no tabs)',
-    nativeHint: '("native:" entries are existing browser tabs, read-only; the tool never takes them over)',
+    nativeHint:
+      '("native:" entries are existing browser tabs, read-only; the tool never takes them over)',
     focused: 'Activated AI tab {{tab}} inside its group',
     focusSkipped: 'Tab {{tab}} was not switched: {{reason}}',
     closed: 'Closed AI tab {{tab}}',
@@ -993,14 +1111,15 @@ export const en = {
     tabDetached:
       'Tab {{tab}} is no longer in this session\'s fixed group "{{title}}"; the operation was rejected',
     tabNotOwned: 'Tab {{tab}} does not belong to this session; the operation was rejected',
-    tabModeLocked: 'Tab {{tab}} does not belong to the current browser mode; the operation was rejected. Run open in the current mode first.',
-    sessionGroupTitle: 'This session\'s fixed group: {{title}} (group_id: {{id}})',
+    tabModeLocked:
+      'Tab {{tab}} does not belong to the current browser mode; the operation was rejected. Run open in the current mode first.',
+    sessionGroupTitle: "This session's fixed group: {{title}} (group_id: {{id}})",
     groupFixedHint:
-      'This session\'s fixed group: {{title}} (group_id: {{id}}). Later opens may omit group_name/group_id; if passed, they must match',
+      "This session's fixed group: {{title}} (group_id: {{id}}). Later opens may omit group_name/group_id; if passed, they must match",
     autoReopened:
       'The previous tab left this session\'s fixed group; a blank tab was created in "{{title}}". Use navigate or open to load a page',
     reopenFailed:
-      'Could not create a tab in this session\'s fixed group (the browser returned no group); check that the extension is connected and allowed to manage tab groups',
+      "Could not create a tab in this session's fixed group (the browser returned no group); check that the extension is connected and allowed to manage tab groups",
   },
   cli: {
     unknownCommand: 'Unknown command: {{command}}',
@@ -1012,15 +1131,18 @@ export const en = {
     daemonPidFileMissing: 'Daemon started but PID file not detected (process may have failed)',
     notRunningNoPid: 'MOSS is not running (no PID file)',
     processNotAlive: 'MOSS process (PID {{pid}}) is not alive, cleaning PID file',
-    pidReusedByOther: 'PID {{pid}} is currently held by {{imageName}} (not MOSS: Windows reused this PID after reboot). Removed the stale PID file and continuing to start.',
-    pidStaleAcrossBoot: 'PID file entry (PID {{pid}}) predates this boot, so it is a leftover from before the restart. Cleaned up.',
+    pidReusedByOther:
+      'PID {{pid}} is currently held by {{imageName}} (not MOSS: Windows reused this PID after reboot). Removed the stale PID file and continuing to start.',
+    pidStaleAcrossBoot:
+      'PID file entry (PID {{pid}}) predates this boot, so it is a leftover from before the restart. Cleaned up.',
     stalePidCleaned: 'Removed the stale PID file (PID {{pid}}); continuing to start.',
     stopping: 'Stopping MOSS (PID {{pid}})...',
     stopped: 'MOSS stopped',
     failedToStop: 'Failed to stop MOSS process',
     statusNotRunningNoPid: 'MOSS: not running (no PID file)',
     statusNotRunningStalePid: 'MOSS: not running (stale PID file, PID {{pid}})',
-    statusPidReused: 'MOSS: not running (PID {{pid}} is currently held by {{imageName}} — the OS reused this PID; it is not MOSS)',
+    statusPidReused:
+      'MOSS: not running (PID {{pid}} is currently held by {{imageName}} — the OS reused this PID; it is not MOSS)',
     statusPidStaleAcrossBoot: 'MOSS: not running (PID file entry predates this boot, PID {{pid}})',
     statusRunning: 'MOSS: running',
     statusPid: '  PID:        {{pid}}',
@@ -1034,7 +1156,8 @@ export const en = {
     versionRuntime: 'Bun {{version}}',
     versionPlatform: 'Platform: {{platform}}/{{arch}}',
     failedToReadVersion: 'Failed to read version: {{error}}',
-    helpText: 'MOSS - AI Agent Application\n\nUsage: moss <command> [options]\n\nCommands:\n  start       Start MOSS as a daemon (default)\n  stop        Stop the running daemon\n  status      Show running status\n  restart     Restart the daemon\n  mcp         Run the MCP server over stdio (for Claude Desktop / Cursor etc.)\n  update      Check for updates\n  version     Show version info\n  help        Show this help\n\nOptions:\n  --foreground, -f    Run in foreground (no daemon)\n  --log-level <level> Set log level (debug/info/warn/error/fatal)\n\nExamples:\n  moss start --foreground --log-level debug\n  moss status\n',
+    helpText:
+      'MOSS - AI Agent Application\n\nUsage: moss <command> [options]\n\nCommands:\n  start       Start MOSS as a daemon (default)\n  stop        Stop the running daemon\n  status      Show running status\n  restart     Restart the daemon\n  mcp         Run the MCP server over stdio (for Claude Desktop / Cursor etc.)\n  update      Check for updates\n  version     Show version info\n  help        Show this help\n\nOptions:\n  --foreground, -f    Run in foreground (no daemon)\n  --log-level <level> Set log level (debug/info/warn/error/fatal)\n\nExamples:\n  moss start --foreground --log-level debug\n  moss status\n',
     mcpStarted: 'MOSS MCP server started (stdio)',
     mcpFailed: 'Failed to start MCP server: {{error}}',
   },

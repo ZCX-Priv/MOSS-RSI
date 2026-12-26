@@ -24,10 +24,7 @@ export type UIAction =
   | { kind: 'open'; href: string | UIBinding };
 
 /** 属性绑定：读状态 / 受限表达式 / 事件动作 */
-export type UIBinding =
-  | { $state: string }
-  | { $expr: string }
-  | { $action: UIAction };
+export type UIBinding = { $state: string } | { $expr: string } | { $action: UIAction };
 
 /** 组件树节点：children 允许字符串（文本）、子节点或文本绑定（{expr}/{state}） */
 export interface UINode {
@@ -37,11 +34,7 @@ export interface UINode {
 }
 
 /** 属性值：标量 / 绑定 / 嵌套数组或对象（用于表格、图表等结构化数据） */
-export type UIPropValue =
-  | UIStateValue
-  | UIBinding
-  | UIPropValue[]
-  | { [key: string]: UIPropValue };
+export type UIPropValue = UIStateValue | UIBinding | UIPropValue[] | { [key: string]: UIPropValue };
 
 /** 一次 run_code 产生的界面规格 */
 export interface UISpec {
@@ -92,7 +85,7 @@ export const UI_LIMITS = {
 } as const;
 
 /** 合法的 state key / 表达式标识符 */
-export const UI_STATE_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+const UI_STATE_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
 /** 禁止作为状态键的名称（原型污染面） */
 const FORBIDDEN_STATE_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
@@ -148,7 +141,8 @@ export function isUIAction(value: unknown, depth = 0): value is UIAction {
   if (kind === 'reset') return true;
   if (kind === 'seq') {
     // 空 seq 是合法 no-op（构建器在参数非法时用它兜底）
-    if (!Array.isArray(a.actions) || a.actions.length > UI_ACTION_LIMITS.maxSeqActions) return false;
+    if (!Array.isArray(a.actions) || a.actions.length > UI_ACTION_LIMITS.maxSeqActions)
+      return false;
     return a.actions.every((child) => isUIAction(child, depth + 1));
   }
   if (kind === 'copy') {
@@ -173,16 +167,19 @@ export function isSafeExprSource(source: string): { ok: true } | { ok: false; re
   const withoutNumbers = withoutStrings.replace(/(?:\d+(?:\.\d*)?|\.\d+)/g, '0');
   const withoutComparisons = withoutNumbers.replace(/==|!=|<=|>=/g, ' ');
   if (/[.[\]{};=]/.test(withoutComparisons)) {
-    return { ok: false, reason: 'property access, indexing, literals, assignment and statements are not allowed' };
+    return {
+      ok: false,
+      reason: 'property access, indexing, literals, assignment and statements are not allowed',
+    };
   }
-  if (/`/.test(withoutComparisons)) return { ok: false, reason: 'template literals are not allowed' };
-  if (/(^|[^A-Za-z0-9_$])(eval|Function|constructor|prototype|__proto__)([^A-Za-z0-9_$]|$)/.test(source)) {
+  if (/`/.test(withoutComparisons))
+    return { ok: false, reason: 'template literals are not allowed' };
+  if (
+    /(^|[^A-Za-z0-9_$])(eval|Function|constructor|prototype|__proto__)([^A-Za-z0-9_$]|$)/.test(
+      source,
+    )
+  ) {
     return { ok: false, reason: 'forbidden identifier' };
   }
   return { ok: true };
-}
-
-/** 图片地址白名单：只允许本机媒体通道，避免外链追踪/数据注入 */
-export function isSafeImageSrc(src: string): boolean {
-  return src.startsWith('/api/filesystem/media?') || src.startsWith('/api/filesystem/media/');
 }

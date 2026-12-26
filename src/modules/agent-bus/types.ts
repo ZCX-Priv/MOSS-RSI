@@ -2,8 +2,8 @@
 // 多智能体总线契约：成员树、消息、收件箱、审计快照。
 // 供 AgentEngine / SubagentRunner / tools / server 与前端共享（前端有独立副本）。
 
-export type AgentBusMemberKind = 'main' | 'subagent';
-export type AgentBusMemberStatus = 'running' | 'completed' | 'failed' | 'aborted';
+type AgentBusMemberKind = 'main' | 'subagent';
+type AgentBusMemberStatus = 'running' | 'completed' | 'failed' | 'aborted';
 
 /** 总线成员（一次运行 = 一个成员；完成/失败后保留供面板回看） */
 export interface AgentBusMember {
@@ -112,7 +112,7 @@ export interface RegisterAgentInput {
 /** 发送消息输入 */
 export interface SendAgentMessageInput {
   fromSessionId: string;
-  /** 'all' | 'parent' | agentId（main/a1/a2） | sessionId */
+  /** 目标：'all' | 'parent' | agentId（main/a1/a2） | sessionId */
   to: string;
   content: string;
   kind?: 'chat' | 'result';

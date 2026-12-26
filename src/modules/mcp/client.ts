@@ -13,6 +13,7 @@
 //   - StreamableHTTPClientTransport         @modelcontextprotocol/sdk/client/streamableHttp
 //   - SSEClientTransport                    @modelcontextprotocol/sdk/client/sse
 
+import { APP_VERSION } from '../../core/app-version';
 import { t } from '../../core/i18n';
 import type { EventBus, Logger } from '../../core/types';
 
@@ -44,13 +45,7 @@ export interface ServerConfig {
 
 /** MCP 市场安装阶段（前端进度面板只展示阶段，不展示伪造百分比） */
 export type McpInstallPhase =
-  | 'prepare'
-  | 'start'
-  | 'download'
-  | 'install'
-  | 'connect'
-  | 'done'
-  | 'error';
+  'prepare' | 'start' | 'download' | 'install' | 'connect' | 'done' | 'error';
 
 export interface McpInstallProgressPayload {
   source?: 'mcpmarket' | 'official' | 'modelscope';
@@ -110,7 +105,7 @@ export type McpElicitOutcome =
   | { action: 'cancel' };
 
 /** MCP sampling 请求（SDK CreateMessageRequest 兼容） */
-export interface McpSamplingRequest {
+interface McpSamplingRequest {
   messages: Array<{ role: 'user' | 'assistant'; content: unknown }>;
   model?: string;
   maxTokens: number;
@@ -120,7 +115,7 @@ export interface McpSamplingRequest {
 }
 
 /** MCP sampling 结果（SDK CreateMessageResult 兼容） */
-export interface McpSamplingResult {
+interface McpSamplingResult {
   role: 'assistant';
   model: string;
   content: { type: 'text'; text: string };
@@ -163,7 +158,14 @@ interface McpSdkClient {
     resultSchema?: unknown,
     options?: { timeout?: number; signal?: AbortSignal; resetTimeoutOnProgress?: boolean },
   ): Promise<{
-    content?: Array<{ type: string; text?: string; data?: string; mimeType?: string; uri?: string; blob?: string }>;
+    content?: Array<{
+      type: string;
+      text?: string;
+      data?: string;
+      mimeType?: string;
+      uri?: string;
+      blob?: string;
+    }>;
     isError?: boolean;
     structuredContent?: unknown;
   }>;
@@ -177,7 +179,10 @@ interface McpSdkTransport {
 }
 
 interface McpSdkModule {
-  Client?: new (info: { name: string; version: string }, opts: { capabilities: Record<string, unknown> }) => McpSdkClient;
+  Client?: new (
+    info: { name: string; version: string },
+    opts: { capabilities: Record<string, unknown> },
+  ) => McpSdkClient;
   StdioClientTransport?: new (opts: {
     command: string;
     args?: string[];
@@ -212,7 +217,7 @@ export interface McpClientHooks {
 /** 连接超时默认值：stdio 首次启动 npx/uvx 需要下载依赖，SDK 默认 60s 不够 */
 export const DEFAULT_CONNECT_TIMEOUT_MS = 180_000;
 
-export type McpTransportKind = 'stdio' | 'http' | 'sse';
+type McpTransportKind = 'stdio' | 'http' | 'sse';
 
 /**
  * 远端传输尝试顺序：配置声明的传输优先，失败后尝试另一种。
@@ -252,7 +257,13 @@ export class McpClient {
   /** 本次连接是否输出依赖下载/安装日志（仅市场安装首次连接开启） */
   private verbose = false;
 
-  constructor(name: string, config: ServerConfig, logger: Logger, _eventBus: EventBus, hooks?: McpClientHooks) {
+  constructor(
+    name: string,
+    config: ServerConfig,
+    logger: Logger,
+    _eventBus: EventBus,
+    hooks?: McpClientHooks,
+  ) {
     this.name = name;
     this.config = config;
     this.logger = logger;
@@ -267,7 +278,8 @@ export class McpClient {
   async connect(timeoutMs?: number, opts?: { verbose?: boolean }): Promise<void> {
     this.cancelled = false;
     this.verbose = opts?.verbose === true;
-    const budget = timeoutMs !== undefined && timeoutMs > 0 ? timeoutMs : DEFAULT_CONNECT_TIMEOUT_MS;
+    const budget =
+      timeoutMs !== undefined && timeoutMs > 0 ? timeoutMs : DEFAULT_CONNECT_TIMEOUT_MS;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(
@@ -363,7 +375,7 @@ export class McpClient {
 
       // 每次尝试使用全新的 SDK Client，避免复用失败连接对象
       const client = new Client(
-        { name: 'moss', version: '1.1.0' },
+        { name: 'moss', version: APP_VERSION },
         { capabilities: this.buildCapabilities() },
       );
       this.sdkClient = client;
@@ -479,7 +491,7 @@ export class McpClient {
     if (!this.sdkClient) return;
     try {
       const result = await this.sdkClient.listTools();
-      this.tools = (result.tools ?? []).map(tool => ({
+      this.tools = (result.tools ?? []).map((tool) => ({
         name: tool.name,
         title: tool.title,
         description: tool.description,
@@ -497,7 +509,7 @@ export class McpClient {
 
   /** 查询单个工具信息（含 annotations；未连接或不存在返回 null） */
   getTool(toolName: string): McpToolInfo | null {
-    return this.tools.find(tool => tool.name === toolName) ?? null;
+    return this.tools.find((tool) => tool.name === toolName) ?? null;
   }
 
   async callTool(
@@ -605,7 +617,7 @@ export class McpClient {
     };
     // elicitation：动态桥（callTool 期间设置；无桥时 decline）
     if (client.setElicitationHandler) {
-      client.setElicitationHandler(async req => {
+      client.setElicitationHandler(async (req) => {
         if (this.elicitationBridge) {
           return await this.elicitationBridge(req);
         }
@@ -614,7 +626,7 @@ export class McpClient {
     }
     // sampling：全局钩子（manager 注入；内部含 allowSampling 检查）
     if (this.hooks?.onSampling && client.setSamplingHandler) {
-      client.setSamplingHandler(async req => {
+      client.setSamplingHandler(async (req) => {
         try {
           return await this.hooks!.onSampling!(req);
         } catch (err) {
@@ -628,7 +640,9 @@ export class McpClient {
   }
 
   /** 设置当前 callTool 的 elicitation 桥（callTool 开始设置、finally 清理） */
-  setElicitationBridge(bridge: ((req: McpElicitRequest) => Promise<McpElicitOutcome>) | null): void {
+  setElicitationBridge(
+    bridge: ((req: McpElicitRequest) => Promise<McpElicitOutcome>) | null,
+  ): void {
     this.elicitationBridge = bridge;
   }
 
@@ -671,7 +685,8 @@ export class McpClient {
   }
 
   private async createHttpTransport(): Promise<McpSdkTransport> {
-    const httpMod = (await import('@modelcontextprotocol/sdk/client/streamableHttp.js')) as McpSdkModule;
+    const httpMod =
+      (await import('@modelcontextprotocol/sdk/client/streamableHttp.js')) as McpSdkModule;
     const HttpTransport = httpMod.StreamableHTTPClientTransport;
     if (!HttpTransport) throw new Error(t('mcp.httpTransportNotFound'));
     if (!this.config.url) throw new Error(t('mcp.httpRequiresUrl'));

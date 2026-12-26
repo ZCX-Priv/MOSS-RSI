@@ -10,7 +10,7 @@
 
 import { cpSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
-import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
+
 import type {
   ConfigService,
   Environment,
@@ -26,6 +26,7 @@ import type {
   McpMarketInstallOption,
   McpMarketService,
 } from '../../mcp/market';
+import { installMarketSkill } from '../../tools/shared/skill-market';
 import type { SkillRegistry } from '../../tools/shared/skill-registry';
 import {
   WORKSPACE_ID_RE,
@@ -34,7 +35,7 @@ import {
   type WorkspaceRegistry,
   type WorkspaceSkillRef,
 } from '../../tools/shared/workspace-registry';
-import { installMarketSkill } from '../../tools/shared/skill-market';
+import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
 
 const MCP_NAME_RE = /^[a-zA-Z0-9_-]+$/;
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -235,7 +236,8 @@ export function createWorkspaceIconHandler(services: ServiceRegistry): RouteHand
     if (!entry) return { status: 404, body: { error: 'WORKSPACE_NOT_FOUND' } };
     const icon = readIconInfo(entry);
     try {
-      if (!existsSync(icon.path)) return { status: 404, body: { error: 'WORKSPACE_ICON_NOT_FOUND' } };
+      if (!existsSync(icon.path))
+        return { status: 404, body: { error: 'WORKSPACE_ICON_NOT_FOUND' } };
       const buf = readFileSync(icon.path);
       return {
         status: 200,
@@ -355,11 +357,16 @@ export function createInstallWorkspaceHandler(
     const results: WorkspaceInstallResult[] = [];
     const localMcpToConnect: string[] = [];
 
-    // 1) Skill
+    // 1) 技能
     for (const ref of entry.skills) {
       if (ref.source === 'market') {
         if (!ref.canonicalName) {
-          results.push({ kind: 'skill', name: ref.name, ok: false, message: 'canonicalName missing' });
+          results.push({
+            kind: 'skill',
+            name: ref.name,
+            ok: false,
+            message: 'canonicalName missing',
+          });
           continue;
         }
         try {
@@ -383,7 +390,12 @@ export function createInstallWorkspaceHandler(
       }
       const src = ref.dir ? resolveInside(entry.rootDir, ref.dir) : null;
       if (!src || !existsSync(src)) {
-        results.push({ kind: 'skill', name: ref.name, ok: false, message: 'source directory missing' });
+        results.push({
+          kind: 'skill',
+          name: ref.name,
+          ok: false,
+          message: 'source directory missing',
+        });
         continue;
       }
       const dest = join(env.dataDir, 'skills', ref.name);
@@ -417,7 +429,12 @@ export function createInstallWorkspaceHandler(
           const detail = await market.detail(ref.marketSource ?? 'mcpmarket', ref.id);
           const option = pickInstallOption(detail, ref.prefer);
           if (!option) {
-            results.push({ kind: 'mcp', name: ref.name, ok: false, message: 'no supported option' });
+            results.push({
+              kind: 'mcp',
+              name: ref.name,
+              ok: false,
+              message: 'no supported option',
+            });
             continue;
           }
           await market.install(
@@ -438,12 +455,22 @@ export function createInstallWorkspaceHandler(
       }
 
       if (!manager) {
-        results.push({ kind: 'mcp', name: ref.name, ok: false, message: 'MCP manager unavailable' });
+        results.push({
+          kind: 'mcp',
+          name: ref.name,
+          ok: false,
+          message: 'MCP manager unavailable',
+        });
         continue;
       }
       const file = ref.file ? resolveInside(entry.rootDir, ref.file) : null;
       if (!file || !existsSync(file)) {
-        results.push({ kind: 'mcp', name: ref.name, ok: false, message: 'definition file missing' });
+        results.push({
+          kind: 'mcp',
+          name: ref.name,
+          ok: false,
+          message: 'definition file missing',
+        });
         continue;
       }
       try {

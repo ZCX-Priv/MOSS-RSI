@@ -5,18 +5,19 @@
 
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Logger, ConfigService, Environment } from '../../core/types';
+
+import type { ConfigService, Environment, Logger } from '../../core/types';
+import { atomicWriteFile } from '../../utils/fs-atomic';
+import { SYSTEM_SCOPE, systemRoot } from '../filesys/roots';
+import { evaluate as evaluatePolicy, normalizeMode } from './policy';
 import type {
+  PermissionMode,
+  SafetyConfig,
   SafetyDecision,
   SafetyRequest,
-  SafetyRules,
-  SafetyConfig,
   SafetyReviewConfig,
-  PermissionMode,
+  SafetyRules,
 } from './types';
-import { evaluate as evaluatePolicy, normalizeMode } from './policy';
-import { systemRoot, SYSTEM_SCOPE } from '../filesys/roots';
-import { atomicWriteFile } from '../../utils/fs-atomic';
 
 /** 空规则表 */
 const EMPTY_RULES: SafetyRules = { allow: [], deny: [], ask: [] };
@@ -37,8 +38,7 @@ export function normalizeReviewConfig(raw: unknown): SafetyReviewConfig {
     enabled: cfg.enabled !== false,
     model: typeof cfg.model === 'string' ? cfg.model : '',
     reasoningEffort,
-    sensitivity:
-      rawSensitivity === 'low' || rawSensitivity === 'high' ? rawSensitivity : 'medium',
+    sensitivity: rawSensitivity === 'low' || rawSensitivity === 'high' ? rawSensitivity : 'medium',
     timeoutMs:
       typeof cfg.timeoutMs === 'number' && cfg.timeoutMs >= 1000
         ? Math.min(cfg.timeoutMs, 300000)

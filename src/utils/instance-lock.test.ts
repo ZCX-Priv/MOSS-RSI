@@ -1,15 +1,13 @@
 // src/utils/instance-lock.test.ts
 // 单实例锁：原子性、僵尸接管、归属校验、等待窗口。
 
-import { describe, it, expect, afterEach } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import {
-  acquireInstanceLock,
-  InstanceLockError,
-  type InstanceLockInfo,
-} from './instance-lock';
+
+import { afterEach, describe, expect, it } from 'bun:test';
+
+import { acquireInstanceLock, InstanceLockError, type InstanceLockInfo } from './instance-lock';
 import type { PidInspection } from './pid';
 
 const dirs: string[] = [];
@@ -25,7 +23,7 @@ function lockInfo(lockPath: string): InstanceLockInfo {
 }
 
 function staleLockFiles(lockPath: string): string[] {
-  return readdirSync(dirname(lockPath)).filter(name => name.includes('.stale-'));
+  return readdirSync(dirname(lockPath)).filter((name) => name.includes('.stale-'));
 }
 
 const asAlive = (info: InstanceLockInfo): PidInspection => ({

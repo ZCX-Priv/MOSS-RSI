@@ -6,15 +6,15 @@
 // - action=manage：管理注册表中的内置/自定义 Agent。
 // 注册到 ToolRegistry（subagent 模块 initialize 时），随系统提示词暴露给模型。
 
+import type { ConfigService, Environment, Logger, ServiceRegistry } from '../../core/types';
 import { ServiceNames } from '../../core/types';
-import type { ConfigService, ServiceRegistry, Logger, Environment } from '../../core/types';
-import type { Tool, ToolResult, ToolContext } from '../tools/types';
-import { textResult, errorResult } from '../tools/types';
-import type { AgentEngine, ToolRegistry } from '../contracts';
-import { loadPromptFileOrNull } from '../context/prompt-loader';
 import type { AgentBus, AgentBusMember } from '../agent-bus/types';
-import type { AgentDetail, AgentRegistry } from './types';
+import { loadPromptFileOrNull } from '../context/prompt-loader';
+import type { AgentEngine, ToolRegistry } from '../contracts';
+import type { Tool, ToolContext, ToolResult } from '../tools/types';
+import { errorResult, textResult } from '../tools/types';
 import type { SubagentRunner } from './runner';
+import type { AgentDetail, AgentRegistry } from './types';
 
 /** 子代理默认/最低工具调用轮数（不填按 200；低于 200 提升为 200） */
 const DEFAULT_SUBAGENT_MAX_TURNS = 200;
@@ -24,7 +24,7 @@ type AgentAction = 'delegate' | 'status' | 'message' | 'board' | 'manage';
 
 interface AgentToolParams {
   action?: AgentAction;
-  // delegate
+  // 委托
   /** 注册表 agent id（如 agent_explorer） */
   template?: string;
   /** 完整自包含的任务描述（子代理只看得到它） */
@@ -38,17 +38,17 @@ interface AgentToolParams {
   maxTurns?: number | string;
   /** 是否附带父会话最近一条用户请求作为背景（默认 true） */
   inherit_context?: boolean;
-  // status
+  // 状态
   sessionId?: string;
   statusAction?: 'list' | 'get' | 'cancel';
-  // message
+  // 消息
   to?: string;
   content?: string;
-  // board
+  // 看板
   boardAction?: 'read' | 'post' | 'rule' | 'remove';
   title?: string;
   boardId?: string;
-  // manage
+  // 管理
   manageAction?: 'list' | 'get' | 'create' | 'update' | 'delete' | 'tools';
   id?: string;
   name?: string;
@@ -300,9 +300,7 @@ function runStatus(p: AgentToolParams, ctx: ToolContext, runner: SubagentRunner)
     if (!member) return errorResult(`未找到智能体 "${targetId}"`);
     const snapshot = bus.snapshot(self.rootSessionId, { limit: 200 });
     const recent = snapshot.messages
-      .filter(
-        (m) => m.fromSessionId === member.sessionId || m.toSessionId === member.sessionId,
-      )
+      .filter((m) => m.fromSessionId === member.sessionId || m.toSessionId === member.sessionId)
       .slice(-10)
       .map((m) => {
         const to = m.toAgentId ?? '频道';
@@ -343,9 +341,7 @@ function runMessage(p: AgentToolParams, ctx: ToolContext): ToolResult {
 
   const result = bus.send({ fromSessionId: ctx.sessionId, to, content, kind: 'chat' });
   if (result.error) return errorResult(result.error);
-  const recipients = result.recipients
-    .map((m) => `${m.agentId}(${m.name})`)
-    .join(', ');
+  const recipients = result.recipients.map((m) => `${m.agentId}(${m.name})`).join(', ');
   return textResult(`已送达 ${result.delivered} 个智能体：${recipients}`);
 }
 
@@ -417,7 +413,9 @@ function runBoard(p: AgentToolParams, ctx: ToolContext): ToolResult {
     const id = (p.boardId ?? '').trim();
     if (!id) return errorResult('remove 需要 boardId');
     const removed = bus.removeBoardNote({ fromSessionId: ctx.sessionId, id });
-    return removed.ok ? textResult(`已删除白板规则 "${id}"`) : errorResult(removed.error ?? '删除失败');
+    return removed.ok
+      ? textResult(`已删除白板规则 "${id}"`)
+      : errorResult(removed.error ?? '删除失败');
   }
 
   return errorResult(`未知 board 操作 "${String(action)}"；可选 read / post / rule / remove`);
@@ -438,10 +436,9 @@ function runManage(p: AgentToolParams, ctx: ToolContext): ToolResult {
   if (manageAction === 'list') {
     const items = registry.list();
     const lines = items.map((item) => {
-      const flags = [
-        item.builtIn ? 'builtin' : 'custom',
-        item.default ? 'default' : '',
-      ].filter(Boolean).join(',');
+      const flags = [item.builtIn ? 'builtin' : 'custom', item.default ? 'default' : '']
+        .filter(Boolean)
+        .join(',');
       return `- ${item.id}｜${item.name}｜${flags}${item.description ? `｜${item.description}` : ''}`;
     });
     return textResult(`Agent 列表（${items.length}）：\n${lines.join('\n')}`);
@@ -450,7 +447,10 @@ function runManage(p: AgentToolParams, ctx: ToolContext): ToolResult {
   if (manageAction === 'tools') {
     const toolRegistry = ctx.services.tryResolve<ToolRegistry>(ServiceNames.TOOL_REGISTRY);
     if (!toolRegistry) return errorResult('工具注册表不可用');
-    const names = toolRegistry.listSchemas().map((tool) => tool.name).sort();
+    const names = toolRegistry
+      .listSchemas()
+      .map((tool) => tool.name)
+      .sort();
     return textResult(`可用工具（${names.length}）：\n${names.join(', ')}`);
   }
 
@@ -517,7 +517,8 @@ function concurrentSubagentText(services: ServiceRegistry): string {
   try {
     const cfg = services.tryResolve<ConfigService>(ServiceNames.CONFIG_SERVICE)?.getAppConfig();
     const raw = cfg?.agent.maxConcurrentSubagents;
-    const value = typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, Math.floor(raw)) : 4;
+    const value =
+      typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, Math.floor(raw)) : 4;
     return value === 0
       ? '当前同轮并行上限：不限制（0）；仍建议按任务独立性与资源情况分批。'
       : `当前同轮并行上限：${value}；超过上限的调用会排队执行，不会失败。`;
@@ -558,24 +559,29 @@ function createAgentTool(
         statusAction: {
           type: 'string',
           enum: ['list', 'get', 'cancel'],
-          description: 'status 子操作：list（默认）列出成员；get 查看单个成员；cancel 取消后台子代理',
+          description:
+            'status 子操作：list（默认）列出成员；get 查看单个成员；cancel 取消后台子代理',
           description_en: 'status sub-operation: list (default) | get | cancel',
         },
         manageAction: {
           type: 'string',
           enum: ['list', 'get', 'create', 'update', 'delete', 'tools'],
           description: 'manage 子操作：list（默认）| get | create | update | delete | tools',
-          description_en: 'manage sub-operation: list (default) | get | create | update | delete | tools',
+          description_en:
+            'manage sub-operation: list (default) | get | create | update | delete | tools',
         },
         template: {
           type: 'string',
-          description: 'delegate：注册表 agent id，如 agent_explorer / agent_planner / agent_coder / agent_reviewer',
-          description_en: 'delegate: registry agent id, e.g. agent_explorer / agent_planner / agent_coder / agent_reviewer',
+          description:
+            'delegate：注册表 agent id，如 agent_explorer / agent_planner / agent_coder / agent_reviewer',
+          description_en:
+            'delegate: registry agent id, e.g. agent_explorer / agent_planner / agent_coder / agent_reviewer',
         },
         task: {
           type: 'string',
           description: 'delegate：完整自包含的任务描述（子代理只能看到这段内容）',
-          description_en: 'delegate: complete self-contained task description (the subagent sees only this)',
+          description_en:
+            'delegate: complete self-contained task description (the subagent sees only this)',
         },
         mode: {
           type: 'string',
@@ -614,14 +620,16 @@ function createAgentTool(
         },
         inherit_context: {
           type: 'boolean',
-          description: 'delegate：是否附带父会话最近一条用户请求作为背景（默认 true；仅帮助理解目标，不扩大任务范围）',
+          description:
+            'delegate：是否附带父会话最近一条用户请求作为背景（默认 true；仅帮助理解目标，不扩大任务范围）',
           description_en:
             'delegate: attach the parent session last user request as background (default true; context only)',
         },
         sessionId: {
           type: 'string',
           description: 'status：目标智能体 sessionId（get/cancel 必填；也可传 agentId 如 a1）',
-          description_en: 'status: target agent sessionId (required for get/cancel; agentId like a1 also accepted)',
+          description_en:
+            'status: target agent sessionId (required for get/cancel; agentId like a1 also accepted)',
         },
         to: {
           type: 'string',
@@ -708,7 +716,9 @@ function createAgentTool(
           case 'manage':
             return runManage(p, ctx);
           default:
-            return errorResult(`未知 action "${String(action)}"；可选 delegate / status / message / board / manage`);
+            return errorResult(
+              `未知 action "${String(action)}"；可选 delegate / status / message / board / manage`,
+            );
         }
       } catch (err) {
         return errorResult(err instanceof Error ? err.message : String(err));

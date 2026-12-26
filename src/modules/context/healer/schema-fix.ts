@@ -9,7 +9,7 @@
 
 import { editDistance } from './tool-match';
 
-export interface SchemaFixResult {
+interface SchemaFixResult {
   /** 修正后的参数（原对象不被修改，返回新对象） */
   args: Record<string, unknown>;
   /** 已执行的自动修正说明 */
@@ -58,15 +58,20 @@ export function validateAndFixSchema(
     return { args, fixes: ctx.fixes, errors: ctx.errors, valid: true };
   }
   const schema = inputSchema as JsonSchemaLike;
-  if (schema.type && schema.type !== 'object' && !(Array.isArray(schema.type) && schema.type.includes('object'))) {
+  if (
+    schema.type &&
+    schema.type !== 'object' &&
+    !(Array.isArray(schema.type) && schema.type.includes('object'))
+  ) {
     // 非 object 型 schema：跳过校验（当前所有工具均为 object 参数）
     return { args, fixes: ctx.fixes, errors: ctx.errors, valid: true };
   }
 
   const value = fixNode(args, schema, '', ctx);
-  const out = value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : args;
+  const out =
+    value !== null && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : args;
   return { args: out, fixes: ctx.fixes, errors: ctx.errors, valid: ctx.errors.length === 0 };
 }
 
@@ -118,7 +123,9 @@ function fixNode(value: unknown, schema: JsonSchemaLike, path: string, ctx: FixC
     }
     if (!schema.items) return arr;
     ctx.depth++;
-    const fixed = arr.map((item, i) => fixNode(item, schema.items as JsonSchemaLike, itemPath(path, i), ctx));
+    const fixed = arr.map((item, i) =>
+      fixNode(item, schema.items as JsonSchemaLike, itemPath(path, i), ctx),
+    );
     ctx.depth--;
     return fixed;
   }
@@ -145,7 +152,9 @@ function fixNode(value: unknown, schema: JsonSchemaLike, path: string, ctx: FixC
       for (const key of Object.keys(out)) {
         if (!(key in props)) {
           delete out[key];
-          ctx.fixes.push(`removed unknown parameter "${childPath(path, key)}" (schema forbids additional properties)`);
+          ctx.fixes.push(
+            `removed unknown parameter "${childPath(path, key)}" (schema forbids additional properties)`,
+          );
         }
       }
     }
@@ -241,8 +250,12 @@ function fixEnumValue(
     const stem = enumValues.filter((e) => {
       const candidate = String(e).toLowerCase();
       if (Math.min(candidate.length, lower.length) < 3) return false;
-      return candidate.startsWith(lower) || lower.startsWith(candidate)
-        || candidate.endsWith(lower) || lower.endsWith(candidate);
+      return (
+        candidate.startsWith(lower) ||
+        lower.startsWith(candidate) ||
+        candidate.endsWith(lower) ||
+        lower.endsWith(candidate)
+      );
     });
     if (stem.length === 1) return acceptEnum(stem[0], raw, path, ctx, 'prefix');
 

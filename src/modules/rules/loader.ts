@@ -7,6 +7,7 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+
 import type { Environment } from '../../core/types';
 import { globalRulesDir, listRules, projectRulesDir } from './storage';
 import type { CompiledRuleSet, ScopedRuleRecord } from './types';
@@ -56,24 +57,24 @@ export function loadCompiledRuleSet(env: Environment, cwd: string): CompiledRule
     return cache.set;
   }
 
-  const globalRules = listRules(globalDir, 'global').filter(r => r.enabled);
-  const projectRules = listRules(projectDir, 'project').filter(r => r.enabled);
+  const globalRules = listRules(globalDir, 'global').filter((r) => r.enabled);
+  const projectRules = listRules(projectDir, 'project').filter((r) => r.enabled);
 
   // 项目级按 name 覆盖全局（项目级 +100 基础优先级）
-  const projectNames = new Set(projectRules.map(r => r.name));
+  const projectNames = new Set(projectRules.map((r) => r.name));
   const merged: ScopedRuleRecord[] = [
-    ...globalRules.filter(r => !projectNames.has(r.name)),
+    ...globalRules.filter((r) => !projectNames.has(r.name)),
     ...projectRules,
   ];
 
-  const alwaysRules = merged.filter(r => r.paths.length === 0);
-  const pathRules = merged.filter(r => r.paths.length > 0);
+  const alwaysRules = merged.filter((r) => r.paths.length === 0);
+  const pathRules = merged.filter((r) => r.paths.length > 0);
 
   // 内容指纹：规则集的确定性摘要（缓存键；任何变更即失效）
   const fingerprint = createHash('sha256')
     .update(
       merged
-        .map(r => `${r.id}:${r.name}:${r.priority}:${r.scope}`)
+        .map((r) => `${r.id}:${r.name}:${r.priority}:${r.scope}`)
         .sort()
         .join('|'),
     )

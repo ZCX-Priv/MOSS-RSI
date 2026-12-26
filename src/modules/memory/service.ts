@@ -2,16 +2,17 @@
 // 记忆引擎服务实现：L1/L2 召回（governor 消费）、异步蒸馏调度（agent Stop 挂载）、
 // 检索直通（memory_* 工具与 REST 路由消费）。
 
+import { flattenModels } from '../../core/provider-utils';
 import type { ConfigService, Environment, Logger, ServiceRegistry } from '../../core/types';
 import { ServiceNames } from '../../core/types';
-import { flattenModels } from '../../core/provider-utils';
-import { DEFAULT_MEMORY_CONFIG } from '../context/types';
-import type { ContextSessionLike } from '../context/types';
-import type { LLMRouter } from '../contracts';
-import { loadPromptFileOrNull, renderTemplate } from '../context/prompt-loader';
 import { resolveSummaryModel } from '../context/compressor';
-import { MemoryRetriever, type RecallFilter, type RecallWeights } from './retriever';
+import { loadPromptFileOrNull, renderTemplate } from '../context/prompt-loader';
+import type { ContextSessionLike } from '../context/types';
+import type { SessionMemoryState } from '../context/types';
+import { DEFAULT_MEMORY_CONFIG } from '../context/types';
+import type { LLMRouter } from '../contracts';
 import { distillSession } from './distiller';
+import { MemoryRetriever, type RecallFilter, type RecallWeights } from './retriever';
 import {
   buildMemoryRecord,
   buildPalaceTree,
@@ -39,7 +40,6 @@ import type {
   ScopedMemoryRecord,
   ScoredMemoryRecord,
 } from './types';
-import type { SessionMemoryState } from '../context/types';
 
 export interface MemoryEngineServiceDeps {
   env: Environment;
@@ -96,9 +96,7 @@ export class MemoryEngineServiceImpl {
     if (facts.length === 0) return null;
     const template = loadPromptFileOrNull(this.env, 'memory/inject-l1.md');
     if (!template) return null;
-    const lines = facts.map(
-      f => `- [${f.wing}/${f.room}] ${f.insight}${f.pinned ? ' 📌' : ''}`,
-    );
+    const lines = facts.map((f) => `- [${f.wing}/${f.room}] ${f.insight}${f.pinned ? ' 📌' : ''}`);
     return renderTemplate(template, { FACTS: lines.join('\n') }).trimEnd();
   }
 
@@ -110,14 +108,13 @@ export class MemoryEngineServiceImpl {
    *   若排除同一主题记忆，下一轮模型会突然「失忆」。重复注入只是少量 token 成本。
    * @returns 注入文本与召回 id 集合（count=0 时 text=null）；queryChanged 表示消息发生切换（调用方持久化）
    */
-  buildRecallSection(
-    session: ContextSessionLike,
-    query: string,
-    cwd: string,
-  ): MemoryRecallSection {
+  buildRecallSection(session: ContextSessionLike, query: string, cwd: string): MemoryRecallSection {
     const cfg = this.getConfig();
-    const state: SessionMemoryState =
-      session.memoryState ?? { excludeFromRecall: [], currentRecalled: [], lastDistilledIndex: 0 };
+    const state: SessionMemoryState = session.memoryState ?? {
+      excludeFromRecall: [],
+      currentRecalled: [],
+      lastDistilledIndex: 0,
+    };
     session.memoryState = state;
 
     // query 键（截断防膨胀）；切换即重置本消息召回
@@ -157,18 +154,21 @@ export class MemoryEngineServiceImpl {
     }
 
     // 本消息召回集合登记
-    state.currentRecalled = included.map(m => m.id);
+    state.currentRecalled = included.map((m) => m.id);
 
     // touch（召回计数）：仅新消息的首次召回执行一次（避免轮次级 IO；不阻塞）
     if (isNewQuery) {
-      void this.touchMemories(cwd, included.map(m => m.id));
+      void this.touchMemories(
+        cwd,
+        included.map((m) => m.id),
+      );
     }
 
     const template = loadPromptFileOrNull(this.env, 'memory/inject-recall.md');
     return {
       text: template ? renderTemplate(template, { MEMORIES: parts.join('\n') }).trimEnd() : null,
       count: included.length,
-      recalledIds: included.map(m => m.id),
+      recalledIds: included.map((m) => m.id),
       queryChanged,
     };
   }
@@ -189,10 +189,17 @@ export class MemoryEngineServiceImpl {
     if (!llm) return;
 
     // 水位检查：无新增可蒸馏消息直接跳过（不进入异步任务）
-    const state = session.memoryState ?? { excludeFromRecall: [], currentRecalled: [], lastDistilledIndex: 0 };
-    const region = session.messages.slice(state.lastDistilledIndex).filter(
-      m => !m.deletedAt && !m.compacted && !m.name && (m.role === 'user' || m.role === 'assistant'),
-    );
+    const state = session.memoryState ?? {
+      excludeFromRecall: [],
+      currentRecalled: [],
+      lastDistilledIndex: 0,
+    };
+    const region = session.messages
+      .slice(state.lastDistilledIndex)
+      .filter(
+        (m) =>
+          !m.deletedAt && !m.compacted && !m.name && (m.role === 'user' || m.role === 'assistant'),
+      );
     if (region.length < cfg.distillMinMessages) return;
 
     this.distilling.add(session.id);
@@ -202,7 +209,7 @@ export class MemoryEngineServiceImpl {
         const { requestModel } = resolveSummaryModel(
           cfg.distillModel,
           mainModel,
-          flattenModels(this.config.getApiConfig()).map(m => ({ id: m.id, model: m.model })),
+          flattenModels(this.config.getApiConfig()).map((m) => ({ id: m.id, model: m.model })),
         );
         const result = await distillSession(session, cwd, {
           logger: this.logger,
@@ -232,7 +239,10 @@ export class MemoryEngineServiceImpl {
   }
 
   /** 手动蒸馏（REST 路由：POST /api/memory/distill；等待完成返回结果） */
-  async distillNow(session: ContextSessionLike, cwd: string): Promise<{ created: number; merged: number; skipped: boolean; reason?: string }> {
+  async distillNow(
+    session: ContextSessionLike,
+    cwd: string,
+  ): Promise<{ created: number; merged: number; skipped: boolean; reason?: string }> {
     const cfg = this.getConfig();
     const llm = this.services.tryResolve<LLMRouter>(ServiceNames.LLM_ROUTER);
     if (!llm) return { created: 0, merged: 0, skipped: true, reason: 'llm router unavailable' };
@@ -241,7 +251,7 @@ export class MemoryEngineServiceImpl {
     const { requestModel } = resolveSummaryModel(
       cfg.distillModel,
       mainModel,
-      flattenModels(this.config.getApiConfig()).map(m => ({ id: m.id, model: m.model })),
+      flattenModels(this.config.getApiConfig()).map((m) => ({ id: m.id, model: m.model })),
     );
     try {
       const result = await distillSession(session, cwd, {
@@ -270,12 +280,7 @@ export class MemoryEngineServiceImpl {
   // ========================================================================
 
   /** 检索（memory 工具 action=search） */
-  search(
-    cwd: string,
-    query: string,
-    filter?: RecallFilter,
-    topK?: number,
-  ): ScopedMemoryRecord[] {
+  search(cwd: string, query: string, filter?: RecallFilter, topK?: number): ScopedMemoryRecord[] {
     return this.retriever.recall(cwd, query, {
       filter,
       topK: topK ?? 10,
@@ -320,7 +325,7 @@ export class MemoryEngineServiceImpl {
     ];
     return all
       .filter(
-        m =>
+        (m) =>
           (!filter?.wing || m.wing === filter.wing) &&
           (!filter?.room || m.room === filter.room) &&
           (!filter?.hall || m.hall === filter.hall) &&
@@ -350,7 +355,7 @@ export class MemoryEngineServiceImpl {
       ...listAllMemories(globalRoot, 'global'),
       ...(project ? listAllMemories(project, 'project') : []),
     ].filter(
-      m =>
+      (m) =>
         (!filter?.wing || m.wing === filter.wing) &&
         (!filter?.room || m.room === filter.room) &&
         (!filter?.hall || m.hall === filter.hall) &&
@@ -358,7 +363,7 @@ export class MemoryEngineServiceImpl {
         (!filter?.scope || m.scope === filter.scope) &&
         (m.insight.toLowerCase().includes(needle) ||
           m.verbatim.toLowerCase().includes(needle) ||
-          m.tags.some(t => t.toLowerCase().includes(needle))),
+          m.tags.some((t) => t.toLowerCase().includes(needle))),
     );
   }
 

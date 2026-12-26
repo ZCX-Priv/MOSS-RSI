@@ -1,4 +1,4 @@
-// tools/web/search/orchestrator.ts
+// src/modules/tools/web/search/orchestrator.ts
 // 搜索编排：default 并行三引擎、直连单引擎、按需翻页、结果池分页、正文增强。
 //
 // 关键约束：
@@ -7,6 +7,23 @@
 // - 单引擎失败不影响 default；所有引擎失败才报错。
 // - 只有 default 抓正文；直连 provider 只返回清洗后的 SERP 结果。
 
+import { canonicalizeUrl, cleanResults } from './clean';
+import { buildBaiduUrl, resolveBaiduRedirects, searchBaiduPage } from './engines/baidu';
+import { buildBingUrl, searchBingPage } from './engines/bing';
+import { buildSogouUrl, searchSogouPage } from './engines/sogou';
+import { enrichItems } from './enrich';
+import { getEngineCooldown } from './http-client';
+import {
+  createPool,
+  getPoolByKey,
+  getPoolBySearchId,
+  MAX_POOL_RESULTS,
+  type PoolEngineState,
+  poolKey,
+  runPoolBuild,
+  type SearchPool,
+  updatePool,
+} from './store';
 import type {
   EngineFailure,
   EngineName,
@@ -17,24 +34,7 @@ import type {
   SearchPage,
   SearchParams,
 } from './types';
-import { SearchError, EngineRequestError } from './types';
-import { searchBingPage, buildBingUrl } from './engines/bing';
-import { searchBaiduPage, buildBaiduUrl, resolveBaiduRedirects } from './engines/baidu';
-import { searchSogouPage, buildSogouUrl } from './engines/sogou';
-import { cleanResults, canonicalizeUrl } from './clean';
-import { getEngineCooldown } from './http-client';
-import { enrichItems } from './enrich';
-import {
-  MAX_POOL_RESULTS,
-  createPool,
-  getPoolByKey,
-  getPoolBySearchId,
-  runPoolBuild,
-  updatePool,
-  poolKey,
-  type PoolEngineState,
-  type SearchPool,
-} from './store';
+import { EngineRequestError, SearchError } from './types';
 
 const ALL_ENGINES: readonly EngineName[] = ['bing', 'baidu', 'sogou'];
 const MAX_PAGES_PER_ENGINE = 10;
@@ -107,13 +107,14 @@ async function runEnginePage(
     timeoutMs,
     signal: params.signal,
     proxyUrl: params.proxyUrl,
-    referer: page > 0
-      ? engine === 'bing'
-        ? buildBingUrl(query, page - 1, params.freshness)
-        : engine === 'baidu'
-          ? buildBaiduUrl(query, page - 1, params.freshness)
-          : buildSogouUrl(query, page - 1, params.freshness)
-      : undefined,
+    referer:
+      page > 0
+        ? engine === 'bing'
+          ? buildBingUrl(query, page - 1, params.freshness)
+          : engine === 'baidu'
+            ? buildBaiduUrl(query, page - 1, params.freshness)
+            : buildSogouUrl(query, page - 1, params.freshness)
+        : undefined,
   };
 
   switch (engine) {
@@ -252,12 +253,18 @@ function buildEmptyPool(params: SearchParams): SearchPool {
   });
 }
 
-async function buildPool(params: SearchParams, deadlineAt: number, targetCount: number): Promise<SearchPool> {
+async function buildPool(
+  params: SearchParams,
+  deadlineAt: number,
+  targetCount: number,
+): Promise<SearchPool> {
   const pool = buildEmptyPool(params);
   await ensurePool(pool, params, targetCount, deadlineAt);
 
   const active = enginesFor(params.provider);
-  const failedActive = active.filter((engine) => pool.failures.some((failure) => failure.engine === engine));
+  const failedActive = active.filter((engine) =>
+    pool.failures.some((failure) => failure.engine === engine),
+  );
   if (pool.rawItems.length === 0 && failedActive.length === active.length) {
     if (params.provider === 'default') {
       throw new SearchError('all-failed', '所有搜索引擎均失败', pool.failures);
@@ -391,9 +398,9 @@ export async function runSearch(params: SearchParams): Promise<SearchPage> {
   if (remainingMs(deadlineAt) <= 0 && hasMore) partial = true;
 
   const activeEngines = enginesFor(effectiveProvider);
-  const succeeded = Array.from(
-    new Set(currentPool.items.flatMap((item) => item.engines)),
-  ).filter((engine) => activeEngines.includes(engine)) as EngineName[];
+  const succeeded = Array.from(new Set(currentPool.items.flatMap((item) => item.engines))).filter(
+    (engine) => activeEngines.includes(engine),
+  ) as EngineName[];
   const failures = failureSummary(currentPool, effectiveProvider);
   if (failures.length > 0) partial = true;
   if (offset >= currentPool.items.length && !hasMore) {

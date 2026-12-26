@@ -1,4 +1,4 @@
-// tools/read/index.ts
+// src/modules/tools/read/index.ts
 // read 工具核心调度层：参数校验 → 路径安全（filesys roots）→ 大文件策略 → 类型分派 → 结果聚合。
 // 元数据（name/description/icon/annotations/inputSchema/config）见同目录 tool.json。
 // handlers/ 子目录按文件类型分派，shared/ 子目录提供检测/minified/流式读取等公共能力。
@@ -20,20 +20,21 @@
 //   ./shared/detector         — detectFileType
 //   ./handlers/*              — readText/readImage/readPdf/readOffice/readNotebook/readEbook
 
-import { existsSync, statSync, type Stats } from 'node:fs';
-import { ServiceNames } from '../../../core/types';
+import { existsSync, type Stats, statSync } from 'node:fs';
+
 import { t } from '../../../core/i18n';
-import { detectFileType, type FileType } from './shared/detector';
-import { readText, type TextParams, type CachedFileEntity } from './handlers/text';
-import { readImage } from './handlers/image';
-import { readPdf } from './handlers/pdf';
-import { readOffice } from './handlers/office';
-import { readNotebook } from './handlers/notebook';
-import { readEbook } from './handlers/ebook';
-import { readVideo } from './handlers/video';
-import { ensureArtifactDir, resolveAnalysisBase, type ArtifactDir } from './shared/analysis-dir';
+import { ServiceNames } from '../../../core/types';
 import type { FileHistoryService, FilesysService } from '../../contracts';
 import type { ToolContext, ToolResult, ToolResultContent } from '../types';
+import { readEbook } from './handlers/ebook';
+import { readImage } from './handlers/image';
+import { readNotebook } from './handlers/notebook';
+import { readOffice } from './handlers/office';
+import { readPdf } from './handlers/pdf';
+import { type CachedFileEntity, readText, type TextParams } from './handlers/text';
+import { readVideo } from './handlers/video';
+import { type ArtifactDir, ensureArtifactDir, resolveAnalysisBase } from './shared/analysis-dir';
+import { detectFileType, type FileType } from './shared/detector';
 
 /** read 工具参数结构 */
 interface ReadParams {
@@ -130,10 +131,12 @@ async function processSingleFile(
   // 路径越权检测（roots 机制；默认配置等价旧版 cwd 限制）
   const path = filesys.resolve(rawPath, ctx.cwd);
   if (!path) {
-    return errorResult(t('fs.pathOutsideRoots', {
-      path: rawPath,
-      roots: filesys.listRoots().length > 0 ? ` + ${filesys.listRoots().join(', ')}` : '',
-    }));
+    return errorResult(
+      t('fs.pathOutsideRoots', {
+        path: rawPath,
+        roots: filesys.listRoots().length > 0 ? ` + ${filesys.listRoots().join(', ')}` : '',
+      }),
+    );
   }
 
   // 存在性检测
@@ -249,12 +252,17 @@ async function dispatchByType(
       return readEbook(absPath);
     case 'text':
     default:
-      return readText(absPath, {
-        mode: params.mode,
-        offset: params.offset,
-        limit: params.limit ?? limits?.defaultLimitLines,
-        maxLineLength: limits?.maxLineLength,
-      } satisfies TextParams, stat, cached);
+      return readText(
+        absPath,
+        {
+          mode: params.mode,
+          offset: params.offset,
+          limit: params.limit ?? limits?.defaultLimitLines,
+          maxLineLength: limits?.maxLineLength,
+        } satisfies TextParams,
+        stat,
+        cached,
+      );
   }
 }
 
@@ -263,10 +271,12 @@ function largeFileResult(path: string, size: number, maxSize: number): ToolResul
   const sizeMB = (size / 1024 / 1024).toFixed(2);
   const maxMB = (maxSize / 1024 / 1024).toFixed(0);
   return {
-    content: [{
-      type: 'text',
-      text: `Error: ${t('tools.readTooLarge', { bytes: size, sizeMB, path, maxMB })}\n\n${t('tools.readTooLargeHint')}`,
-    }],
+    content: [
+      {
+        type: 'text',
+        text: `Error: ${t('tools.readTooLarge', { bytes: size, sizeMB, path, maxMB })}\n\n${t('tools.readTooLargeHint')}`,
+      },
+    ],
     isError: true,
     metadata: { path, sizeBytes: size, tooLarge: true },
   };

@@ -48,7 +48,7 @@ export interface InteractiveInterpreter {
 }
 
 /** 解释器可用性选项（对外暴露给前端类型菜单） */
-export interface InterpreterOption {
+interface InterpreterOption {
   kind: InterpreterKind;
   label: string;
   /** 本机实测是否可用 */
@@ -162,8 +162,7 @@ function bashInterpreter(bin: string, label: string): InteractiveInterpreter {
 
 /** zsh 配置（ZDOTDIR 指向临时目录：source 真 rc 后 add-zsh-hook precmd） */
 function zshInterpreter(bin: string, label: string): InteractiveInterpreter {
-  const zshenv =
-    `__z="\${MOSS_ORIG_ZDOTDIR:-$HOME}"; [ -f "$__z/.zshenv" ] && . "$__z/.zshenv"\n`;
+  const zshenv = `__z="\${MOSS_ORIG_ZDOTDIR:-$HOME}"; [ -f "$__z/.zshenv" ] && . "$__z/.zshenv"\n`;
   const zshrc =
     `__z="\${MOSS_ORIG_ZDOTDIR:-$HOME}"; [ -f "$__z/.zshrc" ] && . "$__z/.zshrc"\n` +
     `autoload -Uz add-zsh-hook\n` +
@@ -197,7 +196,10 @@ function zshInterpreter(bin: string, label: string): InteractiveInterpreter {
  * Windows：默认 PowerShell（实测可用时）否则 CMD；bash → Git Bash（实测存在时）。
  * POSIX：默认 SHELL 声明的 bash/zsh。
  */
-export function resolveInterpreter(isWindows: boolean, pref?: InterpreterKind): InteractiveInterpreter {
+export function resolveInterpreter(
+  isWindows: boolean,
+  pref?: InterpreterKind,
+): InteractiveInterpreter {
   const probe = probeTerminals(isWindows);
   const available = new Set(probe.available);
 
@@ -205,7 +207,9 @@ export function resolveInterpreter(isWindows: boolean, pref?: InterpreterKind): 
     const defaultCfg: InteractiveInterpreter =
       probe.defaultId === 'powershell' ? powershellInterpreter() : cmdInterpreter();
     if (pref === 'powershell') {
-      return available.has('powershell') || available.has('pwsh') ? powershellInterpreter() : defaultCfg;
+      return available.has('powershell') || available.has('pwsh')
+        ? powershellInterpreter()
+        : defaultCfg;
     }
     if (pref === 'cmd') {
       return available.has('cmd') ? cmdInterpreter() : defaultCfg;
@@ -241,7 +245,12 @@ export function listInterpreters(isWindows: boolean): InterpreterOption[] {
         available: available.has('powershell') || available.has('pwsh'),
         isDefault: probe.defaultId === 'powershell',
       },
-      { kind: 'cmd', label: 'CMD', available: available.has('cmd'), isDefault: probe.defaultId === 'cmd' },
+      {
+        kind: 'cmd',
+        label: 'CMD',
+        available: available.has('cmd'),
+        isDefault: probe.defaultId === 'cmd',
+      },
       { kind: 'bash', label: 'Git Bash', available: available.has('git-bash'), isDefault: false },
     ];
   }

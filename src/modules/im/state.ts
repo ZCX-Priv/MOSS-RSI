@@ -5,6 +5,7 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+
 import type { Logger } from '../../core/types';
 import type { ImBinding, ImConversation, ImReplyTarget } from './types';
 
@@ -32,7 +33,8 @@ const SEEN_LIMIT = 2000;
 function normalizeTarget(value: unknown): ImReplyTarget | null {
   if (!value || typeof value !== 'object') return null;
   const source = value as Record<string, unknown>;
-  if (typeof source.channel !== 'string' || source.kind !== 'direct' && source.kind !== 'group') return null;
+  if (typeof source.channel !== 'string' || (source.kind !== 'direct' && source.kind !== 'group'))
+    return null;
   return { ...source, channel: source.channel as ImReplyTarget['channel'], kind: source.kind };
 }
 
@@ -67,28 +69,36 @@ export class ImStateStore {
         for (const [botId, list] of Object.entries(source.bindings as Record<string, unknown>)) {
           if (!Array.isArray(list)) continue;
           document.bindings[botId] = list
-            .filter((item): item is ImBinding => (
-              Boolean(item) && typeof item === 'object'
-              && typeof (item as ImBinding).id === 'string'
-              && typeof (item as ImBinding).boundAt === 'string'
-            ))
-            .map(item => ({ id: item.id, name: String(item.name ?? ''), boundAt: item.boundAt }));
+            .filter(
+              (item): item is ImBinding =>
+                Boolean(item) &&
+                typeof item === 'object' &&
+                typeof (item as ImBinding).id === 'string' &&
+                typeof (item as ImBinding).boundAt === 'string',
+            )
+            .map((item) => ({ id: item.id, name: String(item.name ?? ''), boundAt: item.boundAt }));
         }
       }
       if (source.conversations && typeof source.conversations === 'object') {
-        for (const [key, value] of Object.entries(source.conversations as Record<string, unknown>)) {
+        for (const [key, value] of Object.entries(
+          source.conversations as Record<string, unknown>,
+        )) {
           const item = value as ImConversation | undefined;
-          if (!item || typeof item.taskId !== 'string' || typeof item.sessionId !== 'string') continue;
+          if (!item || typeof item.taskId !== 'string' || typeof item.sessionId !== 'string')
+            continue;
           document.conversations[key] = {
             taskId: item.taskId,
             sessionId: item.sessionId,
             title: String(item.title ?? ''),
-            updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : new Date().toISOString(),
+            updatedAt:
+              typeof item.updatedAt === 'string' ? item.updatedAt : new Date().toISOString(),
           };
         }
       }
       if (source.lastTargets && typeof source.lastTargets === 'object') {
-        for (const [botId, value] of Object.entries(source.lastTargets as Record<string, unknown>)) {
+        for (const [botId, value] of Object.entries(
+          source.lastTargets as Record<string, unknown>,
+        )) {
           const target = normalizeTarget(value);
           if (target) document.lastTargets[botId] = target;
         }
@@ -96,7 +106,9 @@ export class ImStateStore {
       if (source.seen && typeof source.seen === 'object') {
         for (const [botId, value] of Object.entries(source.seen as Record<string, unknown>)) {
           if (Array.isArray(value)) {
-            document.seen[botId] = value.filter((id): id is string => typeof id === 'string').slice(-SEEN_LIMIT);
+            document.seen[botId] = value
+              .filter((id): id is string => typeof id === 'string')
+              .slice(-SEEN_LIMIT);
           }
         }
       }
@@ -134,19 +146,19 @@ export class ImStateStore {
   }
 
   isBound(botId: string, userId: string): boolean {
-    return (this.document.bindings[botId] ?? []).some(item => item.id === userId);
+    return (this.document.bindings[botId] ?? []).some((item) => item.id === userId);
   }
 
   bind(botId: string, binding: ImBinding): void {
     const list = this.document.bindings[botId] ?? [];
-    if (list.some(item => item.id === binding.id)) return;
+    if (list.some((item) => item.id === binding.id)) return;
     this.document.bindings[botId] = [...list, binding];
     this.persist();
   }
 
   unbind(botId: string, userId: string): void {
     const list = this.document.bindings[botId] ?? [];
-    this.document.bindings[botId] = list.filter(item => item.id !== userId);
+    this.document.bindings[botId] = list.filter((item) => item.id !== userId);
     this.persist();
   }
 
@@ -207,11 +219,19 @@ export class ImStateStore {
     const operation = this.writeQueue.then(async () => {
       await mkdir(dirname(this.path), { recursive: true, mode: 0o700 });
       const temporary = `${this.path}.tmp`;
-      await writeFile(temporary, `${JSON.stringify(snapshot, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+      await writeFile(temporary, `${JSON.stringify(snapshot, null, 2)}\n`, {
+        encoding: 'utf8',
+        mode: 0o600,
+      });
       await rename(temporary, this.path);
     });
-    this.writeQueue = operation.then(() => undefined, error => {
-      this.logger.warn('im: 写入运行状态失败', { error: error instanceof Error ? error.message : String(error) });
-    });
+    this.writeQueue = operation.then(
+      () => undefined,
+      (error) => {
+        this.logger.warn('im: 写入运行状态失败', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      },
+    );
   }
 }

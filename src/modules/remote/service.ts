@@ -8,10 +8,11 @@
 
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+
 import type { ConfigService, Logger } from '../../core/types';
-import { RemoteAuth } from './auth';
-import { LanIpExplorer, isValidIpv4 } from './lan-ip';
-import { startQuickTunnel, type QuickTunnel } from './tunnel';
+import { type RemoteAuth } from './auth';
+import { isValidIpv4, LanIpExplorer } from './lan-ip';
+import { type QuickTunnel, startQuickTunnel } from './tunnel';
 import type { RemoteStatusSnapshot, TunnelState } from './types';
 
 interface TunnelPhaseInfo {
@@ -26,7 +27,7 @@ const PHASE_DETAILS: Record<string, TunnelPhaseInfo> = {
   ready: { zh: '隧道就绪' },
 };
 
-export interface RemoteServiceOptions {
+interface RemoteServiceOptions {
   config: ConfigService;
   logger: Logger;
   auth: RemoteAuth;
@@ -94,7 +95,7 @@ export class RemoteService {
         this.tunnelState.phase = 'ready';
         this.tunnelState.detail = PHASE_DETAILS.ready.zh;
         // 隧道进程运行中死亡（崩溃/被杀）→ 状态打回 error
-        result.onExit(code => {
+        result.onExit((code) => {
           if (controller.signal.aborted) return; // 主动停止（stopTunnel）不算故障
           this.tunnel = null;
           this.tunnelState.phase = 'error';
@@ -161,7 +162,9 @@ export class RemoteService {
       this.logger.info('remote: 已自动恢复公网隧道');
     } catch (err) {
       // 恢复失败保留标记（下次启动再试）
-      this.logger.warn(`remote: 自动恢复隧道失败: ${err instanceof Error ? err.message : String(err)}`);
+      this.logger.warn(
+        `remote: 自动恢复隧道失败: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   }
 

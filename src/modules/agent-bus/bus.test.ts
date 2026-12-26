@@ -1,12 +1,14 @@
 // src/modules/agent-bus/bus.test.ts
 // AgentBus 核心行为：成员树 / 直发 / 频道广播 / 未运行错误 / 收件箱 / 审计快照。
 
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+
+import type { Environment, EventBus, Logger } from '../../core/types';
 import { AgentBusImpl } from './bus';
-import type { EventBus, Environment, Logger } from '../../core/types';
 
 let dataDir = '';
 

@@ -12,13 +12,14 @@
 
 import { existsSync, readdirSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { readJsonStore, safeSessionId, writeJsonStore } from '../filesys/store-io';
+
 import type { Environment, Logger } from '../../core/types';
+import { readJsonStore, safeSessionId, writeJsonStore } from '../filesys/store-io';
 
 /** 流式中的工具调用状态（与前端 ToolCall.status 对齐） */
-export type LiveDraftToolStatus = 'generating' | 'executing' | 'done';
+type LiveDraftToolStatus = 'generating' | 'executing' | 'done';
 
-export interface LiveDraftToolCall {
+interface LiveDraftToolCall {
   id: string;
   name: string;
   arguments: string;
@@ -225,7 +226,11 @@ export class LiveDraftStore {
   }
 
   private loadFromDisk(sessionId: string): LiveDraft | null {
-    const parsed = readJsonStore<Partial<LiveDraft> | null>(this.filePath(sessionId), null, this.logger);
+    const parsed = readJsonStore<Partial<LiveDraft> | null>(
+      this.filePath(sessionId),
+      null,
+      this.logger,
+    );
     if (!parsed || typeof parsed.messageId !== 'string') return null;
     return {
       sessionId,
@@ -244,9 +249,17 @@ export class LiveDraftStore {
               status: tc.status === 'executing' || tc.status === 'done' ? tc.status : 'generating',
             }))
         : [],
-      contentLength: typeof parsed.contentLength === 'number' ? parsed.contentLength : (parsed.thinking?.length ?? 0),
-      thinkingLength: typeof parsed.thinkingLength === 'number' ? parsed.thinkingLength : (parsed.thinking?.length ?? 0),
-      ...(typeof parsed.thinkingStartedAt === 'string' ? { thinkingStartedAt: parsed.thinkingStartedAt } : {}),
+      contentLength:
+        typeof parsed.contentLength === 'number'
+          ? parsed.contentLength
+          : (parsed.thinking?.length ?? 0),
+      thinkingLength:
+        typeof parsed.thinkingLength === 'number'
+          ? parsed.thinkingLength
+          : (parsed.thinking?.length ?? 0),
+      ...(typeof parsed.thinkingStartedAt === 'string'
+        ? { thinkingStartedAt: parsed.thinkingStartedAt }
+        : {}),
       startedAt: typeof parsed.startedAt === 'string' ? parsed.startedAt : new Date().toISOString(),
       updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
     };
@@ -273,22 +286,29 @@ export class LiveDraftStore {
       if (this.lastWriteSig.get(sessionId) === sig) return;
     }
     try {
-      writeJsonStore(this.filePath(sessionId), {
-        sessionId: d.sessionId,
-        ...(d.runId ? { runId: d.runId } : {}),
-        messageId: d.messageId,
-        turnIndex: d.turnIndex,
-        content: d.content,
-        thinking: d.thinking,
-        toolCalls: d.toolCalls,
-        contentLength: d.contentLength,
-        thinkingLength: d.thinkingLength,
-        ...(d.thinkingStartedAt ? { thinkingStartedAt: d.thinkingStartedAt } : {}),
-        startedAt: d.startedAt,
-        updatedAt: d.updatedAt,
-      }, { fsync: false });
+      writeJsonStore(
+        this.filePath(sessionId),
+        {
+          sessionId: d.sessionId,
+          ...(d.runId ? { runId: d.runId } : {}),
+          messageId: d.messageId,
+          turnIndex: d.turnIndex,
+          content: d.content,
+          thinking: d.thinking,
+          toolCalls: d.toolCalls,
+          contentLength: d.contentLength,
+          thinkingLength: d.thinkingLength,
+          ...(d.thinkingStartedAt ? { thinkingStartedAt: d.thinkingStartedAt } : {}),
+          startedAt: d.startedAt,
+          updatedAt: d.updatedAt,
+        },
+        { fsync: false },
+      );
       this.lastWriteAt.set(sessionId, Date.now());
-      this.lastWriteSig.set(sessionId, `${d.contentLength}|${d.thinkingLength}|${d.toolCalls.length}`);
+      this.lastWriteSig.set(
+        sessionId,
+        `${d.contentLength}|${d.thinkingLength}|${d.toolCalls.length}`,
+      );
     } catch (err) {
       this.logger.warn('agent: live draft persist failed', {
         sessionId,

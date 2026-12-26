@@ -1,8 +1,10 @@
 // src/modules/tools/run_code/runtime/host.test.ts
 // run_code 子进程运行时最小闭环测试：转译、注入、工具调用、日志、返回值、UISpec。
 
-import { describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
+
+import { describe, expect, test } from 'bun:test';
+
 import type { ToolResult } from '../../types';
 import { validateUISpec } from '../ui/validate';
 import { runCodeProgram } from './host';
@@ -74,7 +76,9 @@ describe('run_code runtime host', () => {
   test('pushes a validated UI snapshot at ui.render before the program ends', async () => {
     const snapshots: unknown[] = [];
     const result = await runCodeProgram({
-      program: ["ui.render(ui.text({}, 'streamed'));", 'await sleep(300);', "return 'ok';"].join('\n'),
+      program: ["ui.render(ui.text({}, 'streamed'));", 'await sleep(300);', "return 'ok';"].join(
+        '\n',
+      ),
       bindings: [],
       cwd: process.cwd(),
       limits: LIMITS,
@@ -166,7 +170,12 @@ describe('run_code runtime host', () => {
 
   test('语法错误返回 syntax 且带程序行号与代码片段', async () => {
     const result = await runCodeProgram({
-      program: ['const a = ui.box({ gap: 1 }, [', "  ui.text({}, 'x'),", '] }));', "return 'ok';"].join('\n'),
+      program: [
+        'const a = ui.box({ gap: 1 }, [',
+        "  ui.text({}, 'x'),",
+        '] }));',
+        "return 'ok';",
+      ].join('\n'),
       bindings: [],
       cwd: process.cwd(),
       limits: LIMITS,
@@ -213,12 +222,19 @@ describe('run_code runtime host', () => {
   test('metadata.value 与 metadata.structured 都能进入程序', async () => {
     const valueTool = async (name: string): Promise<ToolResult> => {
       if (name === 'withValue') {
-        return { content: [{ type: 'text', text: 'display text' }], metadata: { value: { items: [1, 2] } } };
+        return {
+          content: [{ type: 'text', text: 'display text' }],
+          metadata: { value: { items: [1, 2] } },
+        };
       }
-      return { content: [{ type: 'text', text: 'display text' }], metadata: { structured: { ok: true } } };
+      return {
+        content: [{ type: 'text', text: 'display text' }],
+        metadata: { structured: { ok: true } },
+      };
     };
     const result = await runCodeProgram({
-      program: 'const a = await tools.withValue();\nconst b = await tools.withStructured();\nreturn { a, b };',
+      program:
+        'const a = await tools.withValue();\nconst b = await tools.withStructured();\nreturn { a, b };',
       bindings: ['withValue', 'withStructured'],
       cwd: process.cwd(),
       limits: LIMITS,
@@ -233,7 +249,9 @@ describe('run_code runtime host', () => {
   test('两次大调用都保留完整富数据（不再有整次总量配额）', async () => {
     const bigTool = async (): Promise<ToolResult> => ({
       content: [{ type: 'text', text: 'x'.repeat(256 * 1024) }],
-      metadata: { value: { items: Array.from({ length: 1000 }, (_unused, index) => `item-${index}`) } },
+      metadata: {
+        value: { items: Array.from({ length: 1000 }, (_unused, index) => `item-${index}`) },
+      },
     });
     const result = await runCodeProgram({
       program: 'await tools.big();\nawait tools.big();\nreturn { ok: true };',
@@ -255,7 +273,12 @@ describe('run_code runtime host', () => {
 
   test('大入参完整保留（不再按 16KB 截断）', async () => {
     const echo = async (name: string, args: unknown): Promise<ToolResult> => ({
-      content: [{ type: 'text', text: JSON.stringify({ name, size: (args as { payload?: string }).payload?.length ?? 0 }) }],
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({ name, size: (args as { payload?: string }).payload?.length ?? 0 }),
+        },
+      ],
     });
     const result = await runCodeProgram({
       program: "const r = await tools.echo({ payload: 'y'.repeat(64 * 1024) });\nreturn r;",

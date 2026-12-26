@@ -1,12 +1,14 @@
 // src/modules/safety/reviewer.test.ts
 // 自动审查执行器：JSON 解析、只降级不升级、失败关闭、缓存与推理挡位映射。
 
-import { describe, it, expect } from 'bun:test';
 import { tmpdir } from 'node:os';
-import { SafetyReviewer } from './reviewer';
+
+import { describe, expect, it } from 'bun:test';
+
 import type { ConfigService, Environment, Logger } from '../../core/types';
 import type { LLMRouter } from '../contracts';
 import type { UnifiedRequest, UnifiedResponse } from '../llm/types';
+import { SafetyReviewer } from './reviewer';
 
 const logger = {
   debug: () => {},
@@ -58,7 +60,9 @@ describe('SafetyReviewer', () => {
       env,
       config: configWith({}),
       logger,
-      llm: routerWith(['{"outcome":"allow","risk_level":"low","user_authorization":"high","rationale":"安装依赖符合请求"}']),
+      llm: routerWith([
+        '{"outcome":"allow","risk_level":"low","user_authorization":"high","rationale":"安装依赖符合请求"}',
+      ]),
     });
     const result = await reviewer.review(BASE_INPUT);
     expect(result.decision).toBe('allow');
@@ -107,7 +111,9 @@ describe('SafetyReviewer', () => {
       env,
       config: configWith({}),
       logger,
-      llm: routerWith(['{"outcome":"allow","risk_level":"critical","user_authorization":"high","rationale":"读密钥"}']),
+      llm: routerWith([
+        '{"outcome":"allow","risk_level":"critical","user_authorization":"high","rationale":"读密钥"}',
+      ]),
     });
     const result = await reviewer.review(BASE_INPUT);
     expect(result.decision).toBe('deny');
@@ -118,7 +124,9 @@ describe('SafetyReviewer', () => {
       env,
       config: configWith({}),
       logger,
-      llm: routerWith(['{"outcome":"allow","risk_level":"high","user_authorization":"low","rationale":"顺手清理"}']),
+      llm: routerWith([
+        '{"outcome":"allow","risk_level":"high","user_authorization":"low","rationale":"顺手清理"}',
+      ]),
     });
     const result = await reviewer.review(BASE_INPUT);
     expect(result.decision).toBe('deny');
@@ -130,7 +138,10 @@ describe('SafetyReviewer', () => {
       env,
       config: configWith({ cacheTtlMs: 60000 }),
       logger,
-      llm: routerWith(['{"outcome":"allow","risk_level":"low","user_authorization":"high","rationale":"ok"}'], captured),
+      llm: routerWith(
+        ['{"outcome":"allow","risk_level":"low","user_authorization":"high","rationale":"ok"}'],
+        captured,
+      ),
     });
     const first = await reviewer.review(BASE_INPUT);
     const second = await reviewer.review(BASE_INPUT);
@@ -145,10 +156,13 @@ describe('SafetyReviewer', () => {
       env,
       config: configWith({ cacheTtlMs: 0 }),
       logger,
-      llm: routerWith([
-        '{"outcome":"allow","risk_level":"low","user_authorization":"high","rationale":"ok"}',
-        '{"outcome":"allow","risk_level":"low","user_authorization":"high","rationale":"ok"}',
-      ], captured),
+      llm: routerWith(
+        [
+          '{"outcome":"allow","risk_level":"low","user_authorization":"high","rationale":"ok"}',
+          '{"outcome":"allow","risk_level":"low","user_authorization":"high","rationale":"ok"}',
+        ],
+        captured,
+      ),
     });
     await reviewer.review(BASE_INPUT);
     await reviewer.review(BASE_INPUT);

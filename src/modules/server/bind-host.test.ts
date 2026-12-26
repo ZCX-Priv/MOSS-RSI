@@ -3,7 +3,8 @@
 //
 // 判定优先级：dev && !remote → 127.0.0.1 → remote.enabled → 0.0.0.0 → bindLocalhostOnly → server.host。
 
-import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+
 import { computeBindHost } from './index';
 
 type Cfg = Parameters<typeof computeBindHost>[0];
@@ -42,7 +43,9 @@ describe('computeBindHost', () => {
 
   test('dev + 未开远程 + bindLocalhostOnly → 回环（localhost / 127.0.0.1 均可用）', () => {
     process.env.MOSS_DEV = '1';
-    expect(computeBindHost(cfg({ remoteEnabled: false, bindLocalhostOnly: true }))).toBe('127.0.0.1');
+    expect(computeBindHost(cfg({ remoteEnabled: false, bindLocalhostOnly: true }))).toBe(
+      '127.0.0.1',
+    );
   });
 
   test('非 dev + remote.enabled：绑定 0.0.0.0', () => {
@@ -52,7 +55,9 @@ describe('computeBindHost', () => {
 
   test('非 dev + bindLocalhostOnly：绑定回环', () => {
     delete process.env.MOSS_DEV;
-    expect(computeBindHost(cfg({ remoteEnabled: false, bindLocalhostOnly: true }))).toBe('127.0.0.1');
+    expect(computeBindHost(cfg({ remoteEnabled: false, bindLocalhostOnly: true }))).toBe(
+      '127.0.0.1',
+    );
   });
 
   test('非 dev + 自定义 host：沿用 server.host', () => {

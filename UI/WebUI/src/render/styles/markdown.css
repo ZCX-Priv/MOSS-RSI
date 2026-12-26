@@ -1,0 +1,266 @@
+/* UI/WebUI/src/render/styles/markdown.css
+   Markdown 排版（prose）：CSS 变量对齐 shadcn 亮暗主题。
+   Shiki 双主题（--shiki-light/--shiki-dark）由 .dark class 切换，零重渲。 */
+
+/* ============ 基础排版 ============ */
+.md-render {
+  line-height: 1.7;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.md-render > :first-child {
+  margin-top: 0;
+}
+.md-render > :last-child {
+  margin-bottom: 0;
+}
+
+/* 流式 cursor（spinner）跟随末行文字：仅当 cursor 前面的块是段落时把它行内化，
+   使 cursor 与末行文字处于同一行流；末块为代码块/列表等则不匹配（cursor 独占一行，后备）。
+   :has 后向相邻选择器，旧浏览器不支持时优雅降级为掉行，不破坏布局。 */
+.md-render > p:has(+ .md-cursor) {
+  display: inline;
+}
+
+.md-p {
+  margin: 0.5em 0;
+}
+
+.md-heading {
+  margin: 1.1em 0 0.5em;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--foreground);
+}
+.md-heading-h1 {
+  font-size: 1.35em;
+}
+.md-heading-h2 {
+  font-size: 1.22em;
+}
+.md-heading-h3 {
+  font-size: 1.1em;
+}
+.md-heading-h4 {
+  font-size: 1em;
+}
+.md-heading-h5 {
+  font-size: 0.95em;
+}
+.md-heading-h6 {
+  font-size: 0.9em;
+  color: var(--muted-foreground);
+}
+
+.md-ul,
+.md-ol {
+  margin: 0.4em 0;
+  padding-left: 1.5em;
+}
+.md-ul {
+  list-style: disc;
+}
+.md-ol {
+  list-style: decimal;
+}
+.md-li {
+  margin: 0.2em 0;
+}
+.md-li > .md-ul,
+.md-li > .md-ol {
+  margin: 0.15em 0;
+}
+
+.md-render a {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.md-render a:hover {
+  opacity: 0.8;
+}
+
+.md-blockquote {
+  margin: 0.6em 0;
+  padding: 0.3em 0.9em;
+  border-left: 3px solid var(--primary);
+  background: var(--muted);
+  border-radius: 0 4px 4px 0;
+  color: var(--muted-foreground);
+}
+.md-blockquote > :first-child {
+  margin-top: 0.2em;
+}
+.md-blockquote > :last-child {
+  margin-bottom: 0.2em;
+}
+
+.md-code-inline {
+  padding: 0.15em 0.35em;
+  margin: 0 0.1em;
+  border-radius: 4px;
+  background: var(--muted);
+  font-family:
+    ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+  font-size: 0.88em;
+  color: var(--foreground);
+}
+
+.md-hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 1.2em 0;
+}
+
+.md-img {
+  max-width: 100%;
+  border-radius: 8px;
+  margin: 0.4em 0;
+}
+
+.md-html-raw {
+  margin: 0.4em 0;
+  padding: 0.5em;
+  background: var(--muted);
+  border-radius: 4px;
+}
+
+/* ============ 表格 ============ */
+.md-table-wrap {
+  margin: 0.7em 0;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.92em;
+}
+.md-table th,
+.md-table td {
+  padding: 0.45em 0.8em;
+  border-bottom: 1px solid var(--border);
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+/* 首末列去竖线，避免与外框 .md-table-wrap 形成 1px 双线 */
+.md-table th:first-child,
+.md-table td:first-child {
+  border-left: none;
+}
+.md-table th:last-child,
+.md-table td:last-child {
+  border-right: none;
+}
+.md-table th {
+  background: var(--muted);
+  font-weight: 600;
+  color: var(--foreground);
+  white-space: nowrap;
+}
+.md-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+/* ============ 代码块（Shiki 双主题：catppuccin-latte / catppuccin-mocha） ============
+   引擎侧以 defaultColor:false 输出纯 CSS 变量（--shiki-light / --shiki-dark），
+   本处按 .dark 切换取值：明暗切换零重渲，且不存在「内联 color 压过主题变量」的优先级问题。
+   span 级不设 background：pre 上的 --shiki-*-bg 会被继承，若 span 读取它
+   会导致每行 inline span 染上条状块背景，行间露缝。 */
+.shiki-wrap pre,
+.shiki-wrap .shiki {
+  margin: 0;
+  padding: 0;
+  /* 底色统一交给外层 .code-block（bg-muted/40），shiki 主题底色不参与 */
+  background: transparent !important;
+  font-family:
+    ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+}
+
+.shiki,
+.shiki span {
+  color: var(--shiki-light, inherit);
+  font-style: var(--shiki-light-font-style, inherit);
+  font-weight: var(--shiki-light-font-weight, inherit);
+  text-decoration: var(--shiki-light-text-decoration, inherit);
+}
+
+.dark .shiki,
+.dark .shiki span {
+  color: var(--shiki-dark, inherit);
+  font-style: var(--shiki-dark-font-style, inherit);
+  font-weight: var(--shiki-dark-font-weight, inherit);
+  text-decoration: var(--shiki-dark-text-decoration, inherit);
+}
+
+.code-cursor {
+  background: var(--primary);
+}
+
+/* ============ 数学公式 ============ */
+.math-display {
+  margin: 0.8em 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.2em 0;
+  text-align: center;
+}
+.math-inline {
+  display: inline;
+}
+.math-raw {
+  padding: 0.1em 0.3em;
+  border-radius: 4px;
+  background: var(--muted);
+  font-family:
+    ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+  font-size: 0.88em;
+}
+.math-raw-block {
+  margin: 0.6em 0;
+  padding: 0.5em 0.8em;
+  overflow-x: auto;
+  border-radius: 6px;
+  background: var(--muted);
+  font-family:
+    ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+  font-size: 0.88em;
+}
+.math-failed {
+  /* 兼容旧类名：失败态不再染红（红色会让用户误判为错误），统一弱色 */
+  color: var(--muted-foreground);
+}
+/* 带框兜底：`\box` / `\boxed` 两个引擎都失败时，内部公式 + CSS 边框仍呈现「框起来」 */
+.math-boxed {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1em 0.45em;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--muted);
+  line-height: 1.2;
+}
+
+/* KaTeX 尺寸微调（气泡内） */
+.md-render .katex {
+  font-size: 1.05em;
+}
+.md-render .katex-display {
+  margin: 0;
+}
+
+/* ============ Mermaid ============ */
+.mermaid-diagram svg {
+  max-width: 100%;
+  height: auto;
+}
+
+/* ============ SMILES 分子结构 ============ */
+.smiles-diagram svg {
+  max-width: 100%;
+  height: auto;
+}

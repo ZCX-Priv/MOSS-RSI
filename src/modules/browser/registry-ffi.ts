@@ -264,13 +264,7 @@ export function isUserInAdminGroupNative(): boolean {
 export function isHkcuPoliciesWritableNative(): boolean {
   if (!advapi) return false;
   const phk = Buffer.alloc(8);
-  const rc = advapi.RegOpenKeyExW(
-    HKEY_CURRENT_USER,
-    wide('Software\\Policies'),
-    0,
-    KEY_WRITE,
-    phk,
-  );
+  const rc = advapi.RegOpenKeyExW(HKEY_CURRENT_USER, wide('Software\\Policies'), 0, KEY_WRITE, phk);
   if (rc !== ERROR_SUCCESS) return false;
   advapi.RegCloseKey(readHandle(phk));
   return true;
@@ -296,16 +290,7 @@ export function readPolicyValuesNative(
     for (let index = 0; ; index += 1) {
       nameLen.writeUInt32LE(256, 0);
       dataLen.writeUInt32LE(dataBuf.length, 0);
-      const r = advapi.RegEnumValueW(
-        hKey,
-        index,
-        nameBuf,
-        nameLen,
-        0,
-        typeBuf,
-        dataBuf,
-        dataLen,
-      );
+      const r = advapi.RegEnumValueW(hKey, index, nameBuf, nameLen, 0, typeBuf, dataBuf, dataLen);
       if (r === ERROR_NO_MORE_ITEMS || r === ERROR_MORE_DATA) break;
       if (r !== ERROR_SUCCESS) break;
       if (typeBuf.readUInt32LE(0) !== REG_SZ) continue;
@@ -418,9 +403,7 @@ export function shellExecuteRunAs(
 }
 
 /** 解析 HKCU\\... / HKLM\\... 路径 */
-export function splitRegistryPath(
-  path: string,
-): { root: RegistryRoot; subKey: string } | null {
+export function splitRegistryPath(path: string): { root: RegistryRoot; subKey: string } | null {
   const upper = path.toUpperCase();
   if (upper.startsWith('HKCU\\')) return { root: 'HKCU', subKey: path.slice(5) };
   if (upper.startsWith('HKLM\\')) return { root: 'HKLM', subKey: path.slice(5) };

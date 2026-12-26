@@ -1,4 +1,4 @@
-// read/handlers/office-markdown.ts
+// src/modules/tools/read/handlers/office-markdown.ts
 // 现代 Office 容器（OOXML / ODF / RTF）→ Markdown 转换 + 内嵌媒体抽取。
 //
 // 技术路线：officeparser v8 的 parseOffice(buf, { fileType, extractAttachments:true }) 得到 AST。
@@ -16,6 +16,7 @@
 
 import { existsSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
+
 import type { ArtifactDir } from '../shared/analysis-dir';
 
 /** officeparser 支持的文件类型（本模块用到的子集） */
@@ -25,7 +26,7 @@ export type OfficeParserFileType = 'docx' | 'pptx' | 'xlsx' | 'odt' | 'odp' | 'o
 export type OfficeContainerKind = 'word' | 'ppt' | 'excel' | 'odf';
 
 /** 现代容器转换入参 */
-export interface ModernConvertInput {
+interface ModernConvertInput {
   buffer: Buffer;
   /** officeparser fileType 提示（绕过魔数检测，兼容被改名/宏启用的同族文件） */
   fileTypeHint: OfficeParserFileType;
@@ -35,7 +36,7 @@ export interface ModernConvertInput {
 }
 
 /** 现代容器转换结果 */
-export interface ModernConvertResult {
+interface ModernConvertResult {
   /** 生成的 Markdown（含内嵌图片路径 + 末尾视频段） */
   markdown: string;
   /** 抽取的图片数量 */
@@ -54,8 +55,22 @@ const MEDIA_PREFIX: Record<OfficeContainerKind, string> = {
 
 /** 视为视频的扩展名（不含 ts：属 TypeScript 文本；不含 m3u8：播放列表） */
 const VIDEO_EXTS = new Set([
-  'mp4', 'm4v', 'mov', 'qt', 'avi', 'wmv', 'asf', 'mkv', 'webm', 'flv',
-  '3gp', '3g2', 'mpeg', 'mpg', 'ogv', 'rmvb',
+  'mp4',
+  'm4v',
+  'mov',
+  'qt',
+  'avi',
+  'wmv',
+  'asf',
+  'mkv',
+  'webm',
+  'flv',
+  '3gp',
+  '3g2',
+  'mpeg',
+  'mpg',
+  'ogv',
+  'rmvb',
 ]);
 
 /** MIME → 扩展名兜底（附件 extension 缺失时使用） */
@@ -116,14 +131,22 @@ function toMdPath(absPath: string): string {
 
 /** Markdown 图片 alt 文本净化（去换行与方括号，避免破坏 `![...]`） */
 function escapeAlt(raw: string): string {
-  return (raw || 'image').replace(/[[\]]/g, '').replace(/[\r\n]+/g, ' ').trim() || 'image';
+  return (
+    (raw || 'image')
+      .replace(/[[\]]/g, '')
+      .replace(/[\r\n]+/g, ' ')
+      .trim() || 'image'
+  );
 }
 
 /** 从文件名取净化后的主干（去扩展名与路径分隔符/非法字符，限长） */
 function safeStem(raw: string): string {
   const base = basename(raw.replace(/\\/g, '/'));
   const stem = base.replace(/\.[^.]*$/, '');
-  const cleaned = stem.replace(/[<>:"|?*\u0000-\u001F\\/]/g, '').trim().slice(0, 60);
+  const cleaned = stem
+    .replace(/[<>:"|?*\u0000-\u001F\\/]/g, '')
+    .trim()
+    .slice(0, 60);
   return cleaned || 'media';
 }
 
@@ -191,13 +214,19 @@ export async function convertModernOffice(input: ModernConvertInput): Promise<Mo
     const meta = node.metadata ?? {};
     // 外链图片（url）保持原 URL
     if (meta.url) return `![${escapeAlt(meta.altText ?? 'image')}](${meta.url})`;
-    const att = meta.attachmentName ? attachments.find((a) => a.name === meta.attachmentName) : undefined;
+    const att = meta.attachmentName
+      ? attachments.find((a) => a.name === meta.attachmentName)
+      : undefined;
     if (!att) return '';
     const ref = writeImage(att);
     return ref ? `![${escapeAlt(att.altText ?? meta.altText ?? 'image')}](${ref})` : '';
   };
 
-  const { value } = await ast.to('md', { includeImages: 'image-only', includeFormatting: false, onNode });
+  const { value } = await ast.to('md', {
+    includeImages: 'image-only',
+    includeFormatting: false,
+    onNode,
+  });
   let markdown = typeof value === 'string' ? value : String(value ?? '');
 
   // 视频本体抽取（ZIP 容器）
@@ -241,7 +270,8 @@ async function extractZipVideos(
   const zip = await JSZip.loadAsync(buffer);
 
   const mediaPrefix = MEDIA_PREFIX[containerKind];
-  const slideMap = containerKind === 'ppt' ? await buildPptSlideMap(zip) : new Map<string, number[]>();
+  const slideMap =
+    containerKind === 'ppt' ? await buildPptSlideMap(zip) : new Map<string, number[]>();
 
   const refs: VideoRef[] = [];
   for (const [entryPath, entry] of Object.entries(zip.files)) {

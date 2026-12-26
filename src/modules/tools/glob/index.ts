@@ -1,24 +1,26 @@
-// tools/glob/index.ts
+// src/modules/tools/glob/index.ts
 // glob 工具 execute 逻辑：按 glob 模式匹配文件/目录，返回匹配路径列表。
 // 引擎：Bun.Glob 原生匹配（支持 {a,b} 展开、! 否定、**、字符类）+ shared 异步 walker
 // （gitignore 剪枝 / 隐藏文件开关 / 上限保护 / AbortSignal 取消）。
 // 元数据见同目录 tool.json。
 
-import { stat } from 'node:fs/promises';
 import { statSync } from 'node:fs';
+import { stat } from 'node:fs/promises';
+
 import { Glob } from 'bun';
+
 import { t } from '../../../core/i18n';
 import { ServiceNames } from '../../../core/types';
 import type { FilesysService } from '../../contracts';
 import { SYSTEM_SCOPE, systemRoot } from '../../filesys/roots';
-import {
-  walkFiles,
-  typeToGlobs,
-  toDisplayPath,
-  SUPPORTED_TYPES,
-  type WalkEntry,
-} from '../shared/search-core';
 import { ScanCache } from '../shared/scan-cache';
+import {
+  SUPPORTED_TYPES,
+  toDisplayPath,
+  typeToGlobs,
+  type WalkEntry,
+  walkFiles,
+} from '../shared/search-core';
 import type { ToolContext, ToolResult } from '../types';
 
 /** glob 专属文件列表缓存（独立实例；grep 不共享） */
@@ -49,27 +51,32 @@ export default {
         : [];
     const patterns = rawPatterns.filter((x): x is string => typeof x === 'string' && x.length > 0);
     if (patterns.length === 0) {
-      return { content: [{ type: 'text', text: `Error: ${t('tools.globPatternRequired')}` }], isError: true };
+      return {
+        content: [{ type: 'text', text: `Error: ${t('tools.globPatternRequired')}` }],
+        isError: true,
+      };
     }
 
     // ---- 模式归一化与正/负分组（! 前缀为排除过滤）----
-    const normalized = patterns.map(pat => pat.split('\\').join('/'));
-    const positivePats = normalized.filter(pat => !pat.startsWith('!'));
-    const negativePats = normalized.filter(pat => pat.startsWith('!')).map(pat => pat.slice(1));
+    const normalized = patterns.map((pat) => pat.split('\\').join('/'));
+    const positivePats = normalized.filter((pat) => !pat.startsWith('!'));
+    const negativePats = normalized.filter((pat) => pat.startsWith('!')).map((pat) => pat.slice(1));
     // 全为负模式时：匹配所有文件再排除（如 pattern: "!**/*.test.ts"）
     if (positivePats.length === 0) positivePats.push('**');
 
     let positiveGlobs: Glob[];
     let negativeGlobs: Glob[];
     try {
-      positiveGlobs = positivePats.map(pat => new Glob(pat));
-      negativeGlobs = negativePats.map(pat => new Glob(pat));
+      positiveGlobs = positivePats.map((pat) => new Glob(pat));
+      negativeGlobs = negativePats.map((pat) => new Glob(pat));
     } catch (err) {
       return {
-        content: [{
-          type: 'text',
-          text: `Error: ${t('tools.searchInvalidGlob', { pattern: Array.isArray(p.pattern) ? p.pattern.join(', ') : (p.pattern ?? ''), reason: err instanceof Error ? err.message : String(err) })}`,
-        }],
+        content: [
+          {
+            type: 'text',
+            text: `Error: ${t('tools.searchInvalidGlob', { pattern: Array.isArray(p.pattern) ? p.pattern.join(', ') : (p.pattern ?? ''), reason: err instanceof Error ? err.message : String(err) })}`,
+          },
+        ],
         isError: true,
       };
     }
@@ -80,14 +87,16 @@ export default {
       const globs = typeToGlobs(p.type);
       if (!globs) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error: ${t('tools.searchInvalidType', { type: p.type, types: SUPPORTED_TYPES_INLINE })}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error: ${t('tools.searchInvalidType', { type: p.type, types: SUPPORTED_TYPES_INLINE })}`,
+            },
+          ],
           isError: true,
         };
       }
-      typeGlobs = globs.map(g => new Glob(g));
+      typeGlobs = globs.map((g) => new Glob(g));
     }
 
     // ---- 路径解析与隔离（filesys roots 机制）----
@@ -103,7 +112,12 @@ export default {
       const confined = filesys.resolve(p.path, ctx.cwd);
       if (!confined) {
         return {
-          content: [{ type: 'text', text: `Error: ${t('fs.pathOutsideRoots', { path: p.path, roots: '' })}` }],
+          content: [
+            {
+              type: 'text',
+              text: `Error: ${t('fs.pathOutsideRoots', { path: p.path, roots: '' })}`,
+            },
+          ],
           isError: true,
         };
       }
@@ -140,10 +154,10 @@ export default {
     let cancelled = false;
 
     const matchesEntry = (entry: WalkEntry): boolean => {
-      const hitPositive = positiveGlobs.some(g => g.match(entry.rel));
+      const hitPositive = positiveGlobs.some((g) => g.match(entry.rel));
       if (!hitPositive) return false;
-      if (negativeGlobs.length > 0 && negativeGlobs.some(g => g.match(entry.rel))) return false;
-      if (typeGlobs && !entry.isDir && !typeGlobs.some(g => g.match(entry.rel))) return false;
+      if (negativeGlobs.length > 0 && negativeGlobs.some((g) => g.match(entry.rel))) return false;
+      if (typeGlobs && !entry.isDir && !typeGlobs.some((g) => g.match(entry.rel))) return false;
       return true;
     };
 
@@ -183,10 +197,12 @@ export default {
       }
     } catch (err) {
       return {
-        content: [{
-          type: 'text',
-          text: `Error: ${err instanceof Error ? err.message : String(err)}`,
-        }],
+        content: [
+          {
+            type: 'text',
+            text: `Error: ${err instanceof Error ? err.message : String(err)}`,
+          },
+        ],
         isError: true,
       };
     }
@@ -194,12 +210,12 @@ export default {
 
     // ---- 去重 + 排序 + 分页 ----
     const seen = new Set<string>();
-    const unique = matched.filter(e => (seen.has(e.rel) ? false : (seen.add(e.rel), true)));
+    const unique = matched.filter((e) => (seen.has(e.rel) ? false : (seen.add(e.rel), true)));
 
     if (sortBy === 'mtime') {
       const mtimeCache = new Map<string, number>();
       await Promise.all(
-        unique.map(async e => {
+        unique.map(async (e) => {
           try {
             const s = await stat(e.abs);
             mtimeCache.set(e.rel, s.mtimeMs);
@@ -217,7 +233,7 @@ export default {
     const truncated = total > offset + maxResults;
     const page = unique.slice(offset, offset + maxResults);
     const displayBase = !ctx.cwd || ctx.cwd === SYSTEM_SCOPE ? systemRoot() : ctx.cwd;
-    const lines = page.map(e => toDisplayPath(e.abs, displayBase));
+    const lines = page.map((e) => toDisplayPath(e.abs, displayBase));
 
     // ---- 输出 ----
     const patternDesc = Array.isArray(p.pattern) ? p.pattern.join('", "') : p.pattern;
@@ -229,7 +245,9 @@ export default {
         typeSuffix: p.type ? t('tools.globTypeSuffix', { type: p.type }) : '',
         path: toDisplayPath(base, displayBase),
       }) +
-      (truncated ? t('tools.globShowingRange', { from: offset + 1, to: offset + page.length }) : '') +
+      (truncated
+        ? t('tools.globShowingRange', { from: offset + 1, to: offset + page.length })
+        : '') +
       '\n';
     const hint = truncated ? `\n${t('tools.searchTruncatedHint')}` : '';
     const cancelledNote = cancelled ? `\n${t('tools.searchCancelled')}` : '';

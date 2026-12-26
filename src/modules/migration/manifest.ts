@@ -10,26 +10,16 @@
 //     automations-history.json（执行历史）
 //   - 单列为「不支持的插件」一并剔除。
 
-import type { AppConfig, ApiConfig } from '../../core/types';
+import type { ApiConfig, AppConfig } from '../../core/types';
 
 /** 目录型条目（相对 dataDir）：整目录递归收集 */
-export const BACKUP_DIRS = [
-  'tasks',
-  'todo',
-  'commands',
-  'skills',
-  'mcps',
-  'memory',
-] as const;
+export const BACKUP_DIRS = ['tasks', 'todo', 'commands', 'skills', 'mcps', 'memory'] as const;
 
 /** 文件型条目（相对 dataDir）：单文件收集 */
 export const BACKUP_FILES = ['task.json', 'automations.json'] as const;
 
 /** 额外窄目录（相对 dataDir）：只收这些子目录，避免把 agent/attachments 带进包 */
-export const BACKUP_SUBDIRS = [
-  'agent/prompt',
-  'agent/documents',
-] as const;
+export const BACKUP_SUBDIRS = ['agent/prompt', 'agent/documents'] as const;
 
 /** 配置文件（经清洗后写入，不直接拷贝原文件） */
 export const BACKUP_CONFIG_FILE = 'config/config.json';
@@ -93,7 +83,10 @@ export function sanitizeAppConfig(cfg: AppConfig): Record<string, unknown> {
  * 服务商配置清洗：includeSecrets=false 时抹掉 apiKey。
  * 默认（用户已确认）包含密钥——备份包整体加密，泄露风险由加密容器兜住。
  */
-export function sanitizeApiConfig(cfg: ApiConfig, includeSecrets: boolean): Record<string, unknown> {
+export function sanitizeApiConfig(
+  cfg: ApiConfig,
+  includeSecrets: boolean,
+): Record<string, unknown> {
   const out = { ...(cfg as unknown as Record<string, unknown>) };
   if (!includeSecrets) {
     out.providers = cfg.providers.map((p) => ({ ...p, apiKey: '' }));
@@ -130,8 +123,6 @@ export function parseManifest(raw: unknown): BackupManifest | null {
     createdAt: typeof obj.createdAt === 'string' ? obj.createdAt : '',
     platform: typeof obj.platform === 'string' ? obj.platform : '',
     counts:
-      obj.counts && typeof obj.counts === 'object'
-        ? (obj.counts as Record<string, number>)
-        : {},
+      obj.counts && typeof obj.counts === 'object' ? (obj.counts as Record<string, number>) : {},
   };
 }

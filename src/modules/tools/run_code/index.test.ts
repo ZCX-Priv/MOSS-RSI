@@ -2,6 +2,7 @@
 // 命名空间预检：只识别真实代码访问，不被字符串/注释/成员访问误触发。
 
 import { describe, expect, test } from 'bun:test';
+
 import { exceedsNestedDepth, referencesNamespace } from './index';
 
 describe('referencesNamespace', () => {

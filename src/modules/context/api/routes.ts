@@ -6,8 +6,8 @@
 //   POST /api/context/:sessionId/compact          手动压缩（运行中 409；body: { focus? }）
 //   GET  /api/context/summary-models              可选摘要模型列表
 
-import type { HttpRequest, HttpResponse, RouteHandler } from '../../server/types';
 import { ServiceNames } from '../../../core/types';
+import type { HttpRequest, HttpResponse, RouteHandler } from '../../server/types';
 import type { ContextEngineServiceImpl } from './service';
 
 type ServicesLike = { tryResolve: <T>(name: string) => T | null };
@@ -103,7 +103,8 @@ export function createDecompressBlockHandler(services: ServicesLike): RouteHandl
   return async (req: HttpRequest, params?: Record<string, string>): Promise<HttpResponse> => {
     const sessionId = params?.sessionId;
     const blockId = params?.blockId;
-    if (!sessionId || !blockId) return { status: 400, body: { error: 'sessionId and blockId required' } };
+    if (!sessionId || !blockId)
+      return { status: 400, body: { error: 'sessionId and blockId required' } };
     const engine = resolveEngine(services);
     if (!engine) return { status: 503, body: { error: 'context engine unavailable' } };
     const body = (req.body ?? {}) as { inline?: unknown };

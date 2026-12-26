@@ -4,11 +4,7 @@
 
 /** 连接状态 */
 export type ComputerConnectionState =
-  | 'disconnected'
-  | 'connecting'
-  | 'connected'
-  | 'error'
-  | 'installing';
+  'disconnected' | 'connecting' | 'connected' | 'error' | 'installing';
 
 /** 主显示器信息（cua get_screen_size 的结果；scale 可能缺失） */
 export interface ComputerScreenInfo {
@@ -34,7 +30,7 @@ export interface ComputerHealth {
 }
 
 /** 安装阶段 */
-export type ComputerInstallPhase =
+type ComputerInstallPhase =
   | 'idle'
   | 'preparing'
   | 'downloading'

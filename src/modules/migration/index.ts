@@ -8,16 +8,20 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
-import type { Module, ModuleContext, AppConfig, ApiConfig } from '../../core/types';
+
+import { ErrorCode } from '../../core/error-codes';
+import type { ApiConfig, AppConfig, Module, ModuleContext } from '../../core/types';
 import { ServiceNames } from '../../core/types';
 import type { Session } from '../agent/session';
-import { ErrorCode } from '../../core/error-codes';
-import { MIN_PASSWORD_LENGTH, encryptBackup, isEncryptedBackup, unwrapBackup } from './crypto';
-import { MigrationError } from './errors';
-import { MERGEABLE_CONFIG_KEYS, type BackupManifest } from './manifest';
+import { ClaudeCodeAdapter } from './adapters/claude-code';
+import { CodexAdapter } from './adapters/codex';
+import { convertTranscript } from './adapters/convert';
+import type { ExternalSessionMeta, ExternalSourceId, SessionAdapter } from './adapters/types';
 import {
+  type BackupSessionItem,
   buildManifest,
   collectBackupEntries,
+  CONFIG_ENTRY_PATHS,
   countBackupEntries,
   mergeResourceEntries,
   parseBackupSessions,
@@ -25,16 +29,13 @@ import {
   readManifestFromEntries,
   unzipEntries,
   zipEntries,
-  CONFIG_ENTRY_PATHS,
-  type BackupSessionItem,
 } from './backup';
-import { ClaudeCodeAdapter } from './adapters/claude-code';
-import { CodexAdapter } from './adapters/codex';
-import { convertTranscript } from './adapters/convert';
-import type { ExternalSessionMeta, ExternalSourceId, SessionAdapter } from './adapters/types';
+import { encryptBackup, isEncryptedBackup, MIN_PASSWORD_LENGTH, unwrapBackup } from './crypto';
+import { MigrationError } from './errors';
+import { type BackupManifest, MERGEABLE_CONFIG_KEYS } from './manifest';
 
 /** 导入结果（外部 Agent 与备份恢复共用） */
-export interface ImportResult {
+interface ImportResult {
   imported: number;
   sessions: Array<{ title: string; groupName: string; messageCount: number }>;
   skipped: Array<{ name: string; reason: 'exists' | 'imported-before' | 'empty' | 'invalid' }>;
@@ -42,7 +43,7 @@ export interface ImportResult {
 }
 
 /** 数据源探测结果 */
-export interface MigrationSourceInfo {
+interface MigrationSourceInfo {
   id: ExternalSourceId;
   label: string;
   rootDir: string;
@@ -51,7 +52,7 @@ export interface MigrationSourceInfo {
 }
 
 /** 备份包检查结果 */
-export interface BackupInspection {
+interface BackupInspection {
   manifest: BackupManifest;
   counts: Record<string, number>;
   encrypted: boolean;
@@ -85,7 +86,12 @@ export class MigrationService {
   constructor(
     private readonly deps: {
       dataDir: string;
-      config: { getAppConfig(): AppConfig; getApiConfig(): ApiConfig; updateAppConfig(patch: Partial<AppConfig>): Promise<void>; updateApiConfig(patch: Partial<ApiConfig>): Promise<void> };
+      config: {
+        getAppConfig(): AppConfig;
+        getApiConfig(): ApiConfig;
+        updateAppConfig(patch: Partial<AppConfig>): Promise<void>;
+        updateApiConfig(patch: Partial<ApiConfig>): Promise<void>;
+      };
       tryResolveEngine: () => AgentEngineImportExt | null;
     },
   ) {
@@ -181,7 +187,9 @@ export class MigrationService {
         result.skipped.push({ name: skippedId, reason: 'exists' });
       }
       // 仅记录真正落盘的会话，避免失败项被标记为「已导入」
-      const writtenIds = new Set(items.map((i) => i.id).filter((id) => !written.skipped.includes(id)));
+      const writtenIds = new Set(
+        items.map((i) => i.id).filter((id) => !written.skipped.includes(id)),
+      );
       for (const pending of pendingKeys) {
         if (writtenIds.has(pending.sessionId)) dedupe.entries[pending.key] = pending.sessionId;
       }
@@ -204,7 +212,11 @@ export class MigrationService {
     return join(this.deps.dataDir, BACKUP_DIR_NAME, `moss-backup-${stamp}.mossbak`);
   }
 
-  async exportBackup(opts: { targetPath: string; password: string; includeSecrets: boolean }): Promise<{
+  async exportBackup(opts: {
+    targetPath: string;
+    password: string;
+    includeSecrets: boolean;
+  }): Promise<{
     path: string;
     bytes: number;
     counts: Record<string, number>;
@@ -254,7 +266,11 @@ export class MigrationService {
     };
   }
 
-  async importBackup(opts: { path: string; password?: string; dryRun?: boolean }): Promise<ImportResult> {
+  async importBackup(opts: {
+    path: string;
+    password?: string;
+    dryRun?: boolean;
+  }): Promise<ImportResult> {
     const filePath = this.assertAbsolutePath(opts.path, ErrorCode.MIGRATION_PATH_REQUIRED);
     const raw = this.readArchive(filePath);
     const entries = await unzipEntries(unwrapBackup(raw, opts.password));
@@ -284,7 +300,9 @@ export class MigrationService {
             ? { id: item.sessionId, title: item.title, groupId, session: item.session }
             : null;
         })
-        .filter((v): v is { id: string; title: string; groupId: string; session: Session } => v !== null);
+        .filter(
+          (v): v is { id: string; title: string; groupId: string; session: Session } => v !== null,
+        );
       const written = engine.importSessions(items);
       result.imported = written.imported;
       for (const skippedId of written.skipped) {
@@ -360,7 +378,8 @@ export class MigrationService {
       const parsed = JSON.parse(readFileSync(path, 'utf8')) as Partial<ImportedMap>;
       return {
         version: 1,
-        entries: parsed && typeof parsed.entries === 'object' && parsed.entries ? parsed.entries : {},
+        entries:
+          parsed && typeof parsed.entries === 'object' && parsed.entries ? parsed.entries : {},
       };
     } catch {
       return { version: 1, entries: {} };
@@ -418,7 +437,8 @@ class MigrationModule implements Module {
     this.service = new MigrationService({
       dataDir: ctx.env.dataDir,
       config: ctx.config,
-      tryResolveEngine: () => ctx.services.tryResolve<AgentEngineImportExt>(ServiceNames.AGENT_ENGINE),
+      tryResolveEngine: () =>
+        ctx.services.tryResolve<AgentEngineImportExt>(ServiceNames.AGENT_ENGINE),
     });
     ctx.services.register(ServiceNames.MIGRATION, this.service, { scope: 'migration' });
   }

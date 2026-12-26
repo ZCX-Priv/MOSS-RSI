@@ -36,7 +36,9 @@ class ServiceRegistryImpl implements ServiceRegistry {
             `Use { override: true } to force override.`,
         );
       }
-      this.logger.warn(t('serviceRegistry.serviceOverridden', { name, scope, oldScope: existing.scope }));
+      this.logger.warn(
+        t('serviceRegistry.serviceOverridden', { name, scope, oldScope: existing.scope }),
+      );
     }
     this.services.set(name, { service, scope, name });
   }
@@ -79,8 +81,8 @@ class ServiceRegistryImpl implements ServiceRegistry {
   }
 }
 
-export function createServiceRegistry(
-  logger: { warn: (m: string, ctx?: Record<string, unknown>) => void },
-): ServiceRegistry {
+export function createServiceRegistry(logger: {
+  warn: (m: string, ctx?: Record<string, unknown>) => void;
+}): ServiceRegistry {
   return new ServiceRegistryImpl(logger);
 }

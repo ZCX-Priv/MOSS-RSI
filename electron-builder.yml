@@ -1,0 +1,82 @@
+appId: com.solo-thinker.moss
+productName: MOSS
+copyright: Copyright © 2026 MOSS
+
+directories:
+  app: build/gui/app
+  buildResources: build
+  output: release
+
+# 使用本地已解压的 Electron 运行时，避免打包阶段再次联网下载。
+electronDist: node_modules/electron/dist
+
+files:
+  - electron-dist/**/*
+  - assets/**/*
+  - package.json
+  - '!node_modules/**/*'
+  - '!**/node_modules/**/*'
+
+extraResources:
+  - from: build/gui/resources/moss
+    to: moss
+  - from: build/gui/resources/runtime
+    to: runtime
+  - from: build/gui/resources/assets
+    to: assets
+
+asar: true
+compression: normal
+npmRebuild: false
+nodeGypRebuild: false
+buildDependenciesFromSource: false
+
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+  icon: build/icon.png
+  # 当前构建机无法访问 GitHub 下载 winCodeSign；跳过 rcedit/签名，
+  # 应用窗口与托盘图标仍由 Electron 自身加载。
+  signAndEditExecutable: false
+
+nsis:
+  artifactName: ${productName}-${version}-win-${arch}-setup.${ext}
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: MOSS
+  deleteAppDataOnUninstall: false
+
+portable:
+  artifactName: ${productName}-${version}-win-${arch}-portable.${ext}
+
+mac:
+  # 按 runner 自身架构构建（macos-13 = x64，macos-latest = arm64），
+  # 避免在 arm64 机器上打包 x64 时混入错误架构的原生依赖。
+  target:
+    - target: dmg
+    - target: zip
+  category: public.app-category.productivity
+  icon: build/icon.png
+  identity: null
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  artifactName: ${productName}-${version}-mac-${arch}.${ext}
+
+linux:
+  target:
+    - target: AppImage
+      arch: [x64]
+    - target: deb
+      arch: [x64]
+  category: Utility
+  executableName: moss
+  icon: build/icon.png
+  artifactName: ${productName}-${version}-linux-${arch}.${ext}
+
+publish: null

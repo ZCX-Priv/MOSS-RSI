@@ -4,10 +4,8 @@
 
 import type { Logger } from '../../core/types';
 
-/** 支持的 IM 渠道（与前端 webui/src/types/api.ts 保持一致） */
-export type ImChannelId =
-  | 'wechat-ilink'
-  | 'qq-official';
+/** 支持的 IM 渠道（与前端 UI/WebUI/src/types/api.ts 保持一致） */
+export type ImChannelId = 'wechat-ilink' | 'qq-official';
 
 /** 通用表单字段（设置页按此渲染，避免每个渠道写一套表单组件） */
 export interface ImFormField {
@@ -42,7 +40,7 @@ export interface ImChannelDescriptor {
   verify(credentials: Record<string, string>): Promise<ImVerifiedIdentity>;
 }
 
-export interface ImVerifiedIdentity {
+interface ImVerifiedIdentity {
   /** 平台侧稳定身份（用于派生 botId 与去重） */
   platformId: string;
   /** 展示名（优先平台返回的机器人名） */

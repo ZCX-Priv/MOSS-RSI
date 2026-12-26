@@ -86,7 +86,8 @@ export class VoiceSessionHost {
 
   /** 连接建立时预置启动前缓冲（由 ws-handler.registerConnection 调用） */
   prepare(connId: string): void {
-    if (this.entries.has(connId) || this.starting.has(connId) || this.preBuffers.has(connId)) return;
+    if (this.entries.has(connId) || this.starting.has(connId) || this.preBuffers.has(connId))
+      return;
     this.preBuffers.set(connId, {
       stopRequested: false,
       disposed: false,
@@ -327,7 +328,10 @@ export class VoiceSessionHost {
     // 避免已经识别并上屏、只是尾段为空时误报「没有识别出文字」。
     if (!final && !entry.hasText) {
       if (entry.peak < 0.01) {
-        entry.send({ type: 'voice.error', payload: { error: 'VOICE_SILENT_INPUT', gen: entry.gen } });
+        entry.send({
+          type: 'voice.error',
+          payload: { error: 'VOICE_SILENT_INPUT', gen: entry.gen },
+        });
       } else {
         entry.send({ type: 'voice.error', payload: { error: 'VOICE_NO_SPEECH', gen: entry.gen } });
       }

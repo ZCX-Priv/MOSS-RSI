@@ -1,5 +1,5 @@
 // src/modules/llm/providers/anthropic.ts
-// Anthropic Messages API provider。
+// Anthropic Messages API 提供方。
 // 端点：/v1/messages
 // 鉴权：x-api-key + anthropic-version
 // 思考：thinking: {type: "enabled", budget_tokens} 或 {type: "adaptive"} + output_config.effort
@@ -9,13 +9,13 @@ import type {
   ModelConfig,
   ProviderFormat,
   StreamDelta,
+  ThinkingConfig,
   UnifiedImage,
   UnifiedMessage,
   UnifiedRequest,
   UnifiedResponse,
   UnifiedToolCall,
   UnifiedUsage,
-  ThinkingConfig,
 } from '../types';
 
 const ANTHROPIC_VERSION = '2023-06-01';
@@ -52,7 +52,7 @@ export class AnthropicProvider implements LLMProvider {
 
     // 工具
     if (req.tools && req.tools.length > 0) {
-      body.tools = req.tools.map(t => ({
+      body.tools = req.tools.map((t) => ({
         name: t.function.name,
         description: t.function.description,
         input_schema: t.function.parameters,
@@ -89,7 +89,8 @@ export class AnthropicProvider implements LLMProvider {
           type: 'function',
           function: {
             name: block.name ?? '',
-            arguments: typeof block.input === 'string' ? block.input : JSON.stringify(block.input ?? {}),
+            arguments:
+              typeof block.input === 'string' ? block.input : JSON.stringify(block.input ?? {}),
           },
         });
       }
@@ -215,7 +216,7 @@ export class AnthropicProvider implements LLMProvider {
 // 思考参数转换
 // ============================================================================
 
-export function toAnthropicThinking(t: ThinkingConfig): Record<string, unknown> {
+function toAnthropicThinking(t: ThinkingConfig): Record<string, unknown> {
   if (!t.enabled) return {}; // Anthropic 不需要显式 disabled，省略即可
   if (t.budgetTokens) {
     return {
@@ -322,10 +323,7 @@ function mapStopReason(r: string | undefined): 'stop' | 'tool_use' | 'length' | 
   return 'stop';
 }
 
-function mergeThinking(
-  cfgThinking: ThinkingConfig,
-  reqThinking?: ThinkingConfig,
-): ThinkingConfig {
+function mergeThinking(cfgThinking: ThinkingConfig, reqThinking?: ThinkingConfig): ThinkingConfig {
   if (!reqThinking) return cfgThinking;
   return {
     enabled: reqThinking.enabled,

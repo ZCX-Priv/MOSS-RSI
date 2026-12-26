@@ -6,6 +6,7 @@
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+
 import type { Environment } from '../../../core/types';
 import type { LocationConfig, LocationResult } from '../types';
 
@@ -25,7 +26,7 @@ export function utcOffsetText(date: Date): string {
 }
 
 /** 时区回退文本（无 IP 位置时使用） */
-export function timezoneLocationText(date = new Date()): string {
+function timezoneLocationText(date = new Date()): string {
   let tz = 'UTC';
   try {
     tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -48,11 +49,6 @@ export function getLocationResult(cfg?: LocationConfig): LocationResult | null {
   return memory;
 }
 
-/** 当前位置文本（仅用于展示；未探测返回 null） */
-export function getLocationText(): string | null {
-  return memory?.text ?? null;
-}
-
 /** 位置展示后缀：`位置: 中国·上海（IP 定位）` / `位置: 时区 ...（IP 定位不可用）` */
 export function locationSuffix(cfg?: LocationConfig): string {
   const result = getLocationResult(cfg);
@@ -67,10 +63,7 @@ export function locationSuffix(cfg?: LocationConfig): string {
  * - 否则按 endpoints 顺序请求；全部失败 → 缓存时区回退结果（同样 24h，避免频繁重试）；
  * - 同一进程内并发调用共享同一个 Promise。
  */
-export async function ensureLocationProbed(
-  env: Environment,
-  cfg: LocationConfig,
-): Promise<void> {
+export async function ensureLocationProbed(env: Environment, cfg: LocationConfig): Promise<void> {
   if (!cfg.enabled) return;
   if (memory && isFresh(memory, cfg)) return;
   if (probing) return probing;

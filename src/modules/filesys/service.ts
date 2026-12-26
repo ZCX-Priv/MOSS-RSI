@@ -5,27 +5,28 @@
 
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
+
+import type { Logger, ServiceRegistry } from '../../core/types';
 import { hasUtf8Bom } from '../../utils/encoding';
 import { ensureDirectory, explainFsWriteError } from '../../utils/fs';
-import { readHeadBytes, atomicWriteFile } from '../../utils/fs-atomic';
 import { classifyBufferHead } from '../../utils/fs';
+import { atomicWriteFile, readHeadBytes } from '../../utils/fs-atomic';
 import { FileCache } from './cache';
 import { FilesysEventBus } from './events';
 import { hashBuffer } from './hash';
 import { normalizeRoots, resolveInRoots } from './roots';
 import { TerminalWatcher } from './terminal-watch';
-import { FileWatchService } from './watcher';
 import type {
   FileChangeEvent,
   FilesysConfig,
   FilesysService,
   ReadFileResult,
-  TerminalSnapshot,
   TerminalChangeReport,
+  TerminalSnapshot,
   WriteFileOptions,
   WriteFileResult,
 } from './types';
-import type { Logger, ServiceRegistry } from '../../core/types';
+import { FileWatchService } from './watcher';
 
 const KIND_SAMPLE_BYTES = 8192;
 
@@ -39,13 +40,7 @@ export class FilesysServiceImpl implements FilesysService {
   private readonly getConfig: () => FilesysConfig;
   private readonly logger: Logger;
 
-  constructor(
-    deps: {
-      logger: Logger;
-      services: ServiceRegistry;
-      getConfig: () => FilesysConfig;
-    },
-  ) {
+  constructor(deps: { logger: Logger; services: ServiceRegistry; getConfig: () => FilesysConfig }) {
     this.logger = deps.logger;
     this.getConfig = deps.getConfig;
     this.cache = new FileCache({
@@ -95,7 +90,15 @@ export class FilesysServiceImpl implements FilesysService {
     const sha256 = hashBuffer(rawBuffer);
     const kind = classifyBufferHead(rawBuffer.subarray(0, KIND_SAMPLE_BYTES));
     this.cache.set(absPath, { rawBuffer, sha256, kind, mtimeMs: stat.mtimeMs, size: stat.size });
-    return { absPath, rawBuffer, sha256, kind, size: stat.size, mtimeMs: stat.mtimeMs, fromCache: false };
+    return {
+      absPath,
+      rawBuffer,
+      sha256,
+      kind,
+      size: stat.size,
+      mtimeMs: stat.mtimeMs,
+      fromCache: false,
+    };
   }
 
   writeFile(absPath: string, data: string | Buffer, opts: WriteFileOptions): WriteFileResult {
@@ -124,9 +127,8 @@ export class FilesysServiceImpl implements FilesysService {
         hadBom = false;
       }
       const dataHasBom = data.charCodeAt(0) === 0xfeff;
-      finalBuffer = hadBom && !dataHasBom
-        ? Buffer.from('\uFEFF' + data, 'utf8')
-        : Buffer.from(data, 'utf8');
+      finalBuffer =
+        hadBom && !dataHasBom ? Buffer.from('\uFEFF' + data, 'utf8') : Buffer.from(data, 'utf8');
     } else if (typeof data === 'string') {
       finalBuffer = Buffer.from(data, 'utf8');
     } else {
@@ -229,8 +231,12 @@ export class FilesysServiceImpl implements FilesysService {
     // 'watch' / 'terminal' 是监控来源，不算内部写入（否则会把自己的变更也抑制掉）。
     const source = event.source;
     if (
-      source === 'write' || source === 'edit' || source === 'delete'
-      || source === 'move' || source === 'copy' || source === 'internal'
+      source === 'write' ||
+      source === 'edit' ||
+      source === 'delete' ||
+      source === 'move' ||
+      source === 'copy' ||
+      source === 'internal'
     ) {
       const now = Date.now();
       this.recentInternalWrites.set(event.absPath, now);

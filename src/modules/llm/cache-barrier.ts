@@ -7,6 +7,7 @@
 // 不同前缀（不同模板/工具集/模型）互不阻塞。
 
 import { createHash } from 'node:crypto';
+
 import type { UnifiedRequest } from './types';
 import { LLMError } from './types';
 
@@ -53,11 +54,7 @@ export class CacheBarrier {
    * - 返回 release 函数；首个请求必须在其首个 delta 后调用 release。
    * - 同 key 后续请求会等待 release（或超时/abort），返回 no-op release。
    */
-  async acquire(
-    key: string,
-    cfg: CacheBarrierConfig,
-    signal?: AbortSignal,
-  ): Promise<() => void> {
+  async acquire(key: string, cfg: CacheBarrierConfig, signal?: AbortSignal): Promise<() => void> {
     if (!cfg.enabled) return () => {};
 
     this.prune(cfg);
@@ -88,11 +85,14 @@ export class CacheBarrier {
           resolve();
         },
         reject,
-        timer: setTimeout(() => {
-          // 超时：不阻塞业务，继续发送；记录在调用方
-          this.removeWaiter(key, waiter);
-          resolve();
-        }, Math.max(1, cfg.timeoutMs)),
+        timer: setTimeout(
+          () => {
+            // 超时：不阻塞业务，继续发送；记录在调用方
+            this.removeWaiter(key, waiter);
+            resolve();
+          },
+          Math.max(1, cfg.timeoutMs),
+        ),
         onAbort: undefined,
       };
       waiter.onAbort = () => {
@@ -112,15 +112,18 @@ export class CacheBarrier {
     const entry = this.entries.get(key);
     if (!entry || entry.state === 'warmed' || entry.settleTimer) return;
 
-    entry.settleTimer = setTimeout(() => {
-      const current = this.entries.get(key);
-      if (!current) return;
-      current.settleTimer = undefined;
-      current.state = 'warmed';
-      current.startedAt = Date.now();
-      const waiters = current.waiters.splice(0);
-      for (const waiter of waiters) waiter.resolve();
-    }, Math.max(0, cfg.settleMs));
+    entry.settleTimer = setTimeout(
+      () => {
+        const current = this.entries.get(key);
+        if (!current) return;
+        current.settleTimer = undefined;
+        current.state = 'warmed';
+        current.startedAt = Date.now();
+        const waiters = current.waiters.splice(0);
+        for (const waiter of waiters) waiter.resolve();
+      },
+      Math.max(0, cfg.settleMs),
+    );
   }
 
   /** 清理过期条目（惰性，每次 acquire 调用） */

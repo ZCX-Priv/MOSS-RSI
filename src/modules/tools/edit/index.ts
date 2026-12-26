@@ -1,4 +1,4 @@
-// tools/edit/index.ts
+// src/modules/tools/edit/index.ts
 // edit 工具 execute 逻辑：精确字符串匹配替换，支持三种模式：
 //   A. 单次替换（path+oldString+newString，向后兼容）
 //   B. 单文件批量（path+edits，顺序应用，预校验全通过才原子写入）
@@ -11,14 +11,15 @@
 // filesys 统一化：读取/哈希走 filesys.readFile（sha256 对磁盘原始字节，修复 BOM 乐观锁断裂）；
 // 写入走 filesys.writeFile（BOM 单次保留，替代旧双写；缓存更新 + 变更事件）。
 
+import { existsSync, statSync } from 'node:fs';
+
 import { t } from '../../../core/i18n';
 import { ServiceNames } from '../../../core/types';
-import { existsSync, statSync } from 'node:fs';
 import { stripBom } from '../../../utils/encoding';
-import { computeLineDiff } from '../../file-history/diff';
-import { hashText } from '../../filesys/hash';
 import type { FileHistoryService, FilesysService } from '../../contracts';
+import { computeLineDiff } from '../../file-history/diff';
 import type { ChangeTracker } from '../../file-history/types';
+import { hashText } from '../../filesys/hash';
 import type { ToolContext, ToolResult } from '../types';
 
 // ============================================================================
@@ -136,7 +137,7 @@ function fuzzyLocate(
   fuzzyEnabled: boolean,
   replaceAll: boolean,
 ): FuzzyLocateResult | null {
-  // Level 0: exact
+  // 级别 0：精确
   const exactCount = countOccurrences(content, oldString);
   if (exactCount > 0 && (replaceAll || exactCount === 1)) {
     const idx = content.indexOf(oldString);
@@ -163,7 +164,13 @@ function fuzzyLocate(
     const c = countOccurrences(content, eolAligned);
     if (c > 0 && (replaceAll || c === 1)) {
       const idx = content.indexOf(eolAligned);
-      return { start: idx, end: idx + eolAligned.length, alignedOld: eolAligned, level: 'eol', count: c };
+      return {
+        start: idx,
+        end: idx + eolAligned.length,
+        alignedOld: eolAligned,
+        level: 'eol',
+        count: c,
+      };
     }
   }
 
@@ -176,7 +183,13 @@ function fuzzyLocate(
     const c = countOccurrences(content, aligned);
     if (c > 0 && (replaceAll || c === 1)) {
       const idx = content.indexOf(aligned);
-      return { start: idx, end: idx + aligned.length, alignedOld: aligned, level: 'indent', count: c };
+      return {
+        start: idx,
+        end: idx + aligned.length,
+        alignedOld: aligned,
+        level: 'indent',
+        count: c,
+      };
     }
   }
 
@@ -224,10 +237,18 @@ function applyEditsOnContent(
   for (let i = 0; i < edits.length; i++) {
     const e = edits[i];
     if (typeof e.oldString !== 'string' || typeof e.newString !== 'string') {
-      return { ok: false, failedEditIndex: i, error: t('tools.editEntryStringsInvalid', { index: i }) };
+      return {
+        ok: false,
+        failedEditIndex: i,
+        error: t('tools.editEntryStringsInvalid', { index: i }),
+      };
     }
     if (e.oldString === e.newString) {
-      return { ok: false, failedEditIndex: i, error: t('tools.editIdenticalStrings', { index: i }) };
+      return {
+        ok: false,
+        failedEditIndex: i,
+        error: t('tools.editIdenticalStrings', { index: i }),
+      };
     }
     if (e.oldString === '') {
       return { ok: false, failedEditIndex: i, error: t('tools.editEmptyOldString', { index: i }) };
@@ -236,9 +257,10 @@ function applyEditsOnContent(
     const loc = fuzzyLocate(current, e.oldString, fuzzyEnabled, replaceAll);
     if (!loc) {
       const occ = countOccurrences(current, e.oldString);
-      const error = occ === 0
-        ? t('tools.editOldStringNotFound', { index: i })
-        : t('tools.editOldStringNotUnique', { index: i, count: occ });
+      const error =
+        occ === 0
+          ? t('tools.editOldStringNotFound', { index: i })
+          : t('tools.editOldStringNotUnique', { index: i, count: occ });
       return { ok: false, failedEditIndex: i, error };
     }
     if (replaceAll) {
@@ -305,7 +327,7 @@ async function editOneFile(
     // stat 失败不阻断，后续读取会抛错
   }
 
-  // 4. read-before-overwrite
+  // 4. 覆盖前读取
   const fileHistory = getFileHistory(ctx);
   if (toolConfig.requireReadBeforeOverwrite && fileHistory) {
     if (!fileHistory.isRead(ctx.sessionId, absPath)) {
@@ -327,7 +349,9 @@ async function editOneFile(
     diskHashBefore = entity.sha256;
     content = stripBom(entity.rawBuffer.toString('utf8'));
   } catch (err) {
-    result.error = t('tools.editReadError', { reason: err instanceof Error ? err.message : String(err) });
+    result.error = t('tools.editReadError', {
+      reason: err instanceof Error ? err.message : String(err),
+    });
     return result;
   }
 
@@ -402,7 +426,9 @@ async function editOneFile(
       createDirs: false,
     });
   } catch (err) {
-    result.error = t('tools.editWriteError', { reason: err instanceof Error ? err.message : String(err) });
+    result.error = t('tools.editWriteError', {
+      reason: err instanceof Error ? err.message : String(err),
+    });
     return result;
   }
   if (!writeResult.ok) {
@@ -475,7 +501,12 @@ export default {
       // 模式 C：多文件批量
       if (p.files.length > toolConfig.maxFiles) {
         return {
-          content: [{ type: 'text', text: `Error: ${t('tools.editFilesExceedMax', { max: toolConfig.maxFiles })}` }],
+          content: [
+            {
+              type: 'text',
+              text: `Error: ${t('tools.editFilesExceedMax', { max: toolConfig.maxFiles })}`,
+            },
+          ],
           isError: true,
         };
       }
@@ -485,7 +516,12 @@ export default {
       // 模式 B：单文件批量
       if (p.edits.length > toolConfig.maxEditsPerFile) {
         return {
-          content: [{ type: 'text', text: `Error: ${t('tools.editEditsExceedMax', { max: toolConfig.maxEditsPerFile })}` }],
+          content: [
+            {
+              type: 'text',
+              text: `Error: ${t('tools.editEditsExceedMax', { max: toolConfig.maxEditsPerFile })}`,
+            },
+          ],
           isError: true,
         };
       }
@@ -493,10 +529,12 @@ export default {
       expectHash = p.expectHash;
     } else if (p.path && typeof p.oldString === 'string' && typeof p.newString === 'string') {
       // 模式 A：单次替换（向后兼容）
-      fileEdits = [{
-        path: p.path,
-        edits: [{ oldString: p.oldString, newString: p.newString, replaceAll: p.replaceAll }],
-      }];
+      fileEdits = [
+        {
+          path: p.path,
+          edits: [{ oldString: p.oldString, newString: p.newString, replaceAll: p.replaceAll }],
+        },
+      ];
       expectHash = p.expectHash;
     } else {
       return {
@@ -508,11 +546,17 @@ export default {
     // 基础校验
     for (const fe of fileEdits) {
       if (!fe.path) {
-        return { content: [{ type: 'text', text: `Error: ${t('tools.editPathRequired')}` }], isError: true };
+        return {
+          content: [{ type: 'text', text: `Error: ${t('tools.editPathRequired')}` }],
+          isError: true,
+        };
       }
       for (const e of fe.edits) {
         if (typeof e.oldString !== 'string' || typeof e.newString !== 'string') {
-          return { content: [{ type: 'text', text: `Error: ${t('tools.editStringsMustBeStrings')}` }], isError: true };
+          return {
+            content: [{ type: 'text', text: `Error: ${t('tools.editStringsMustBeStrings')}` }],
+            isError: true,
+          };
         }
       }
     }
@@ -526,9 +570,10 @@ export default {
         return { content: [{ type: 'text', text: `Error: ${r.error}` }], isError: true };
       }
       const nonExactLevels = r.fuzzyLevels.filter((l) => l !== 'exact');
-      const fuzzyNote = nonExactLevels.length > 0
-        ? `\n[${t('tools.fuzzyMatchUsed', { level: nonExactLevels.join(',') })}]`
-        : '';
+      const fuzzyNote =
+        nonExactLevels.length > 0
+          ? `\n[${t('tools.fuzzyMatchUsed', { level: nonExactLevels.join(',') })}]`
+          : '';
       const replacementsDesc = t(
         r.replacements > 1 ? 'tools.editReplacementsMany' : 'tools.editReplacementsOne',
         { count: r.replacements },
@@ -537,9 +582,10 @@ export default {
         ? `${t('tools.dryRunPreview')}: ${r.path} (${replacementsDesc})`
         : t('tools.editSuccess', { path: r.path, replacements: replacementsDesc });
       const diffSection = r.diff ? `\n\n--- unified diff ---\n${r.diff}` : '';
-      const backupNote = r.backedUp && r.entryId
-        ? `\n[${t('tools.editBackupCreated', { entryId: r.entryId })}]`
-        : '';
+      const backupNote =
+        r.backedUp && r.entryId
+          ? `\n[${t('tools.editBackupCreated', { entryId: r.entryId })}]`
+          : '';
 
       return {
         content: [{ type: 'text', text: summary + fuzzyNote + diffSection + backupNote }],
@@ -580,7 +626,9 @@ export default {
 
     const lines: string[] = [];
     if (failed.length > 0) {
-      lines.push(t('tools.multiEditPartialFailure', { failed: failed.length, success: succeeded.length }));
+      lines.push(
+        t('tools.multiEditPartialFailure', { failed: failed.length, success: succeeded.length }),
+      );
     } else {
       lines.push(t('tools.editMultiSuccess', { count: succeeded.length }));
     }
@@ -588,7 +636,8 @@ export default {
     lines.push(t('tools.editSucceededLabel'));
     for (const r of succeeded) {
       const nonExact = r.fuzzyLevels.filter((l) => l !== 'exact');
-      const fuzzy = nonExact.length > 0 ? ` [${t('tools.editFuzzyTag', { levels: nonExact.join(',') })}]` : '';
+      const fuzzy =
+        nonExact.length > 0 ? ` [${t('tools.editFuzzyTag', { levels: nonExact.join(',') })}]` : '';
       const dryTag = r.dryRun ? ` [${t('tools.editDryRunTag')}]` : '';
       const replDesc = t(
         r.replacements > 1 ? 'tools.editReplacementsMany' : 'tools.editReplacementsOne',
@@ -597,7 +646,12 @@ export default {
       lines.push(`  - ${r.path} (${replDesc})${fuzzy}${dryTag}`);
       if (r.diff) {
         lines.push('    --- diff ---');
-        lines.push(r.diff.split('\n').map((l) => '    ' + l).join('\n'));
+        lines.push(
+          r.diff
+            .split('\n')
+            .map((l) => '    ' + l)
+            .join('\n'),
+        );
       }
     }
     if (failed.length > 0) {

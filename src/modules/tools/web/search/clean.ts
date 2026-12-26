@@ -1,4 +1,4 @@
-// tools/web/search/clean.ts
+// src/modules/tools/web/search/clean.ts
 // 搜索结果清洗、去重、相关性排序。
 //
 // 目标（对应用户三条反馈）：
@@ -6,17 +6,36 @@
 // 2. 大量无关内容：查询 token 覆盖度过滤（池充足时才丢弃，避免空结果）；
 // 3. 信源不可靠：多引擎一致加权（RRF）+ 来源等级 + 同域名最多 2 条。
 
-import type { CleanStats, EngineName, RawResult, SearchItem } from './types';
 import { normalizeSpace } from './engines/common';
+import type { CleanStats, EngineName, RawResult, SearchItem } from './types';
 
 // ============================================================================
 // 常量
 // ============================================================================
 
 const TRACKING_PARAMS = new Set([
-  'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_id',
-  'gclid', 'fbclid', 'yclid', 'msclkid', 'spm', 'scm', 'from', 'source', 'ref',
-  'share', 'share_token', 'share_id', 'sm', 'entry', 'cq', 'spm_id_from',
+  'utm_source',
+  'utm_medium',
+  'utm_campaign',
+  'utm_term',
+  'utm_content',
+  'utm_id',
+  'gclid',
+  'fbclid',
+  'yclid',
+  'msclkid',
+  'spm',
+  'scm',
+  'from',
+  'source',
+  'ref',
+  'share',
+  'share_token',
+  'share_id',
+  'sm',
+  'entry',
+  'cq',
+  'spm_id_from',
 ]);
 
 const TITLE_SIMILARITY_THRESHOLD = 0.82;
@@ -26,26 +45,94 @@ const DOMAIN_LIMIT = 2;
 const RELEVANCE_THRESHOLD = 0.15;
 
 const HIGH_TIER_HOSTS = [
-  '.gov.cn', '.edu.cn', '.gov', '.edu',
-  'wikipedia.org', 'github.com', 'stackoverflow.com', 'developer.mozilla.org',
-  'nodejs.org', 'python.org', 'rust-lang.org', 'go.dev', 'npmjs.com',
-  'microsoft.com', 'openai.com', 'anthropic.com', 'deepseek.com', 'cloudflare.com',
+  '.gov.cn',
+  '.edu.cn',
+  '.gov',
+  '.edu',
+  'wikipedia.org',
+  'github.com',
+  'stackoverflow.com',
+  'developer.mozilla.org',
+  'nodejs.org',
+  'python.org',
+  'rust-lang.org',
+  'go.dev',
+  'npmjs.com',
+  'microsoft.com',
+  'openai.com',
+  'anthropic.com',
+  'deepseek.com',
+  'cloudflare.com',
 ];
 
 const LOW_TIER_HOSTS = [
-  'baijiahao.baidu.com', 'zhidao.baidu.com', 'wenku.baidu.com',
-  'docin.com', 'renrendoc.com', '360doc.com', 'doc88.com',
-  'book118.com', 'taodocs.com',
+  'baijiahao.baidu.com',
+  'zhidao.baidu.com',
+  'wenku.baidu.com',
+  'docin.com',
+  'renrendoc.com',
+  '360doc.com',
+  'doc88.com',
+  'book118.com',
+  'taodocs.com',
 ];
 
-const SITE_SUFFIX_PATTERN = /(?:\s*[-_|—–]\s*)(百度知道|百度百科|知乎|知乎专栏|CSDN博客|博客园|简书|搜狐|网易|新浪|腾讯|今日头条|百家号|微信公众号|官方网站|官网|百科)$/i;
+const SITE_SUFFIX_PATTERN =
+  /(?:\s*[-_|—–]\s*)(百度知道|百度百科|知乎|知乎专栏|CSDN博客|博客园|简书|搜狐|网易|新浪|腾讯|今日头条|百家号|微信公众号|官方网站|官网|百科)$/i;
 
 const STOPWORDS = new Set([
-  '的', '了', '是', '在', '和', '与', '或', '及', '就', '都', '而', '也', '这', '那',
-  '有', '我', '你', '他', '它', '们', '一个', '什么', '如何', '怎么', '为什么',
-  '哪些', '哪个', '可以', '是否', '最新', '今天', '现在',
-  'the', 'a', 'an', 'of', 'to', 'in', 'on', 'for', 'and', 'or', 'is', 'are',
-  'was', 'were', 'what', 'how', 'why', 'which', 'latest', 'today',
+  '的',
+  '了',
+  '是',
+  '在',
+  '和',
+  '与',
+  '或',
+  '及',
+  '就',
+  '都',
+  '而',
+  '也',
+  '这',
+  '那',
+  '有',
+  '我',
+  '你',
+  '他',
+  '它',
+  '们',
+  '一个',
+  '什么',
+  '如何',
+  '怎么',
+  '为什么',
+  '哪些',
+  '哪个',
+  '可以',
+  '是否',
+  '最新',
+  '今天',
+  '现在',
+  'the',
+  'a',
+  'an',
+  'of',
+  'to',
+  'in',
+  'on',
+  'for',
+  'and',
+  'or',
+  'is',
+  'are',
+  'was',
+  'were',
+  'what',
+  'how',
+  'why',
+  'which',
+  'latest',
+  'today',
 ]);
 
 // ============================================================================
@@ -53,7 +140,7 @@ const STOPWORDS = new Set([
 // ============================================================================
 
 /** NFKC + 去零宽/控制字符 + 折叠空白 */
-export function normalizeText(value: string): string {
+function normalizeText(value: string): string {
   return normalizeSpace(
     value
       .normalize('NFKC')
@@ -76,7 +163,7 @@ export function cleanTitle(value: string): string {
 }
 
 /** 摘要清洗：去模板词与「查看更多/百度快照」噪声 */
-export function cleanSnippet(value: string, title: string): string {
+function cleanSnippet(value: string, title: string): string {
   let snippet = normalizeText(value)
     .replace(/^[\[【(（]?\s*广告\s*[\]】)）]?\s*/i, '')
     .replace(/^(最佳答案|回答时间|发布时间|更新时间|摘要)[:：]?\s*/i, '')
@@ -106,7 +193,10 @@ export function canonicalizeUrl(rawUrl: string): string {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
   url.hash = '';
   url.hostname = url.hostname.toLowerCase();
-  if ((url.protocol === 'http:' && url.port === '80') || (url.protocol === 'https:' && url.port === '443')) {
+  if (
+    (url.protocol === 'http:' && url.port === '80') ||
+    (url.protocol === 'https:' && url.port === '443')
+  ) {
     url.port = '';
   }
 
@@ -125,7 +215,7 @@ export function canonicalizeUrl(rawUrl: string): string {
   return url.toString();
 }
 
-export function hostnameOf(url: string): string {
+function hostnameOf(url: string): string {
   try {
     return new URL(url).hostname.toLowerCase();
   } catch {
@@ -141,7 +231,9 @@ export function hostnameOf(url: string): string {
 export function queryTokens(query: string): string[] {
   const normalized = normalizeText(query).toLowerCase();
   const tokens = new Set<string>();
-  const parts = normalized.split(/[\s,，。.!！?？、;；:：/\\|()（）\[\]【】'"“”‘’<>《》]+/).filter(Boolean);
+  const parts = normalized
+    .split(/[\s,，。.!！?？、;；:：/\\|()（）\[\]【】'"“”‘’<>《》]+/)
+    .filter(Boolean);
 
   for (const part of parts) {
     if (part.length < 1) continue;
@@ -271,10 +363,12 @@ export function hammingDistance(a: bigint, b: bigint): number {
 
 function isEngineSelfLink(host: string, path: string): boolean {
   if (host.endsWith('bing.com')) {
-    return path.startsWith('/search') || path.startsWith('/ck/a') || path.startsWith('/newtabredir');
+    return (
+      path.startsWith('/search') || path.startsWith('/ck/a') || path.startsWith('/newtabredir')
+    );
   }
   if (host.endsWith('baidu.com')) {
-    return path.startsWith('/s') || path.startsWith('/link') === false && path === '/';
+    return path.startsWith('/s') || (path.startsWith('/link') === false && path === '/');
   }
   if (host.endsWith('sogou.com')) {
     return path.startsWith('/web') || path.startsWith('/link');
@@ -283,12 +377,20 @@ function isEngineSelfLink(host: string, path: string): boolean {
 }
 
 /** 软件下载站/破解站特征（仅对非权威域名生效） */
-function isDownloadSpam(_host: string, path: string, title: string, tier: 'high' | 'neutral' | 'low'): boolean {
+function isDownloadSpam(
+  _host: string,
+  path: string,
+  title: string,
+  tier: 'high' | 'neutral' | 'low',
+): boolean {
   if (tier === 'high') return false;
   const piracy = /(破解版|绿色版|激活版|汉化版|免激活|无敌版)/.test(title);
   if (piracy) return true;
   const downloadPath = /(down|download|soft|downinfo|app)\//i.test(path);
-  const downloadTitle = /(官方正版下载|正版下载|正式版下载|免费下载|下载地址|安装包|安卓|电脑版|最新版|正式版|满血版)/.test(title);
+  const downloadTitle =
+    /(官方正版下载|正版下载|正式版下载|免费下载|下载地址|安装包|安卓|电脑版|最新版|正式版|满血版)/.test(
+      title,
+    );
   return downloadPath && downloadTitle;
 }
 
@@ -321,7 +423,11 @@ function hardFilter(item: RawResult): boolean {
 }
 
 function sourceTier(host: string): 'high' | 'neutral' | 'low' {
-  if (HIGH_TIER_HOSTS.some((suffix) => host === suffix || host.endsWith(suffix) || host.startsWith(`${suffix}/`))) {
+  if (
+    HIGH_TIER_HOSTS.some(
+      (suffix) => host === suffix || host.endsWith(suffix) || host.startsWith(`${suffix}/`),
+    )
+  ) {
     return 'high';
   }
   if (LOW_TIER_HOSTS.some((suffix) => host === suffix || host.endsWith(`.${suffix}`))) {
@@ -447,10 +553,12 @@ function cloneCandidate(candidate: Candidate): Candidate {
 function candidateQuality(candidate: Candidate): number {
   const tier = sourceTier(hostnameOf(candidate.url));
   const tierScore = tier === 'high' ? 30 : tier === 'neutral' ? 20 : 0;
-  return tierScore
-    + candidate.engines.size * 3
-    + (candidate.redirectUrl ? 0 : 2)
-    + Math.min(candidate.snippet.length, 600) / 100;
+  return (
+    tierScore +
+    candidate.engines.size * 3 +
+    (candidate.redirectUrl ? 0 : 2) +
+    Math.min(candidate.snippet.length, 600) / 100
+  );
 }
 
 /** 聚类完成后重选代表并合并全部成员（避免镜像站因多引擎命中抢占官方 URL） */
@@ -496,18 +604,22 @@ function shouldMerge(cluster: Cluster, candidate: Candidate): boolean {
 // 主入口
 // ============================================================================
 
-export interface CleanOptions {
+interface CleanOptions {
   /** 至少保留多少条（用于决定是否执行低相关过滤） */
   minKeep: number;
 }
 
-export interface CleanResult {
+interface CleanResult {
   items: SearchItem[];
   stats: CleanStats;
 }
 
 /** 清洗、去重、排序；返回稳定的池顺序 */
-export function cleanResults(rawItems: readonly RawResult[], query: string, options: CleanOptions): CleanResult {
+export function cleanResults(
+  rawItems: readonly RawResult[],
+  query: string,
+  options: CleanOptions,
+): CleanResult {
   const tokens = queryTokens(query);
   const candidates: Candidate[] = [];
   let dropped = 0;
@@ -556,11 +668,12 @@ export function cleanResults(rawItems: readonly RawResult[], query: string, opti
       rrf += 1 / (60 + rank);
     }
     const agreement = rep.engines.size;
-    const score = rrf * (1 + 0.5 * Math.max(0, agreement - 1))
-      + coverage * 0.01
-      + (sourceTier(host) === 'high' ? 0.004 : sourceTier(host) === 'low' ? -0.004 : 0)
-      + freshnessBoost(rep.publishedAt)
-      - junkPenalty(host, new URL(rep.url).pathname, rep.snippet);
+    const score =
+      rrf * (1 + 0.5 * Math.max(0, agreement - 1)) +
+      coverage * 0.01 +
+      (sourceTier(host) === 'high' ? 0.004 : sourceTier(host) === 'low' ? -0.004 : 0) +
+      freshnessBoost(rep.publishedAt) -
+      junkPenalty(host, new URL(rep.url).pathname, rep.snippet);
 
     return {
       title: rep.title,
@@ -603,7 +716,9 @@ export function cleanResults(rawItems: readonly RawResult[], query: string, opti
     }
   }
 
-  const items: SearchItem[] = [...primary, ...overflow].map(({ queryCoverage: _coverage, ...item }) => item);
+  const items: SearchItem[] = [...primary, ...overflow].map(
+    ({ queryCoverage: _coverage, ...item }) => item,
+  );
 
   return {
     items,

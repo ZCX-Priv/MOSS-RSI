@@ -11,10 +11,12 @@
 // 热重载：递归监听用户目录，目录级增量重载。
 
 import { createHash } from 'node:crypto';
-import { t } from '../../../core/i18n';
+import * as nodeFs from 'node:fs';
+import { type FSWatcher, watch } from 'node:fs';
 import { stat } from 'node:fs/promises';
-import { watch, type FSWatcher } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
+
+import { t } from '../../../core/i18n';
 import type { ConfigService, Environment, EventBus, Logger } from '../../../core/types';
 import { splitFrontMatter } from './frontmatter';
 
@@ -43,7 +45,7 @@ export interface Skill {
  *   unchanged —— 语义内容未变（touch/附件变更/幽灵事件），无需重复通知
  *   conflict  —— 同名的另一个来源已占用，保留先注册者
  */
-export type SkillReloadResult = 'reloaded' | 'unchanged' | 'conflict';
+type SkillReloadResult = 'reloaded' | 'unchanged' | 'conflict';
 
 export interface SkillRegistry {
   register(skill: Skill): void;
@@ -374,7 +376,7 @@ function seedBuiltinSkills(builtinDir: string, userDir: string, logger: Logger):
         const targetFiles = hashDir(targetDir);
         const same =
           Object.keys(builtinFiles).length > 0 &&
-          Object.keys(builtinFiles).every(rel => targetFiles[rel] === builtinFiles[rel]);
+          Object.keys(builtinFiles).every((rel) => targetFiles[rel] === builtinFiles[rel]);
         if (same) {
           manifest.skills[entry] = { files: builtinFiles };
           skipped++;
@@ -459,8 +461,8 @@ export function createSkillRegistry(
   config?: ConfigService,
 ): SkillRegistry {
   const reg = new SkillRegistryImpl();
-  const builtinDir = join(env.packageRoot, 'skills');  // 仅作种子源
-  const userDir = join(env.dataDir, 'skills');         // 唯一加载源
+  const builtinDir = join(env.packageRoot, 'skills'); // 仅作种子源
+  const userDir = join(env.dataDir, 'skills'); // 唯一加载源
 
   // 启用状态读取器（config.skills[name].enabled，缺省 true）
   if (config) {
@@ -493,7 +495,7 @@ export function createSkillRegistry(
     loadSkillsFromDirSync(reg, userDir, logger);
     // watcher 延迟 1s，避免与首条消息抢 CPU
     setTimeout(() => {
-      startWatch(reg, userDir, logger, eventBus).catch(err => {
+      startWatch(reg, userDir, logger, eventBus).catch((err) => {
         logger.debug(t('tools.skillWatchFailed'), {
           error: err instanceof Error ? err.message : String(err),
         });
@@ -567,12 +569,13 @@ function parseSkillFile(filePath: string, dir: string | undefined): Skill | null
     return null;
   }
   const description = typeof frontMatter.description === 'string' ? frontMatter.description : '';
-  const icon = typeof frontMatter.icon === 'string' && frontMatter.icon ? frontMatter.icon : undefined;
+  const icon =
+    typeof frontMatter.icon === 'string' && frontMatter.icon ? frontMatter.icon : undefined;
   const allowedTools =
     typeof frontMatter['allowed-tools'] === 'string' && frontMatter['allowed-tools']
       ? (frontMatter['allowed-tools'] as string)
           .split(',')
-          .map(s => s.trim())
+          .map((s) => s.trim())
           .filter(Boolean)
       : undefined;
   const iconUrl = dir ? readMarketIconUrl(dir) : undefined;
@@ -645,9 +648,9 @@ const SKILL_WATCH_DEBOUNCE_MS = 300;
 
 /** 事件路径是否属于应忽略的噪音（隐藏项 / node_modules / __pycache__） */
 function isIgnoredRelPath(relPath: string): boolean {
-  return relPath.split('/').some(
-    seg => !seg || seg.startsWith('.') || seg === 'node_modules' || seg === '__pycache__',
-  );
+  return relPath
+    .split('/')
+    .some((seg) => !seg || seg.startsWith('.') || seg === 'node_modules' || seg === '__pycache__');
 }
 
 /** 启动 fs.watch 递归监听用户 skills 目录，实现热重载（防抖批量 + 语义指纹去重） */
@@ -764,9 +767,6 @@ async function startWatch(
 // ============================================================================
 // Bun 与 Node 均提供同步 API；这里通过 require 拿到 node:fs 的同步版本。
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const nodeFs = require('node:fs') as any;
-
 function readdirSync(dir: string): string[] {
   return nodeFs.readdirSync(dir) as string[];
 }
@@ -775,6 +775,6 @@ function statSync(path: string): { isDirectory(): boolean; isFile(): boolean } {
   return nodeFs.statSync(path) as { isDirectory(): boolean; isFile(): boolean };
 }
 
-function readFileSync(path: string, encoding: string): string {
-  return nodeFs.readFileSync(path, encoding) as string;
+function readFileSync(path: string, encoding: BufferEncoding): string {
+  return nodeFs.readFileSync(path, encoding);
 }

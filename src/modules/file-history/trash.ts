@@ -4,16 +4,16 @@
 // 撤回/undo 恢复不走本模块（从 file-history 备份恢复到原路径），此处仅负责"删得进、存得住、到期清"。
 
 import {
+  cpSync,
   existsSync,
   mkdirSync,
-  renameSync,
-  cpSync,
-  writeFileSync,
-  unlinkSync,
   readdirSync,
   readFileSync,
-  statSync,
+  renameSync,
   rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
 } from 'node:fs';
 import { basename, extname, join } from 'node:path';
 
@@ -84,7 +84,11 @@ function moveEntry(src: string, dest: string): void {
       cpSync(src, dest, { recursive: true, force: true });
     } catch (copyErr) {
       // 复制失败（如中途磁盘满）：清理不完整副本后抛出原始错误
-      try { rmSync(dest, { recursive: true, force: true }); } catch { /* 静默 */ }
+      try {
+        rmSync(dest, { recursive: true, force: true });
+      } catch {
+        /* 静默 */
+      }
       throw copyErr;
     }
     rmSync(src, { recursive: true, force: true });

@@ -1,11 +1,12 @@
 // src/modules/context/compressor/planner.test.ts
 // 压缩规划：保护区（最后用户消息/锚定）、消费型工具结果可压缩、候选段。
 
-import { describe, it, expect } from 'bun:test';
-import { planCompaction, shouldCompact } from './planner';
-import type { ContextMessage } from '../types';
+import { describe, expect, it } from 'bun:test';
+
 import { ENV_CONTEXT_MSG_NAME } from '../compiler/env-context';
 import { ensureMessageRefs } from '../context-refs';
+import type { ContextMessage } from '../types';
+import { planCompaction, shouldCompact } from './planner';
 
 function msg(role: ContextMessage['role'], content: string, name?: string): ContextMessage {
   return { role, content, ...(name ? { name } : {}) };
@@ -21,7 +22,9 @@ describe('planCompaction', () => {
   it('最后一条用户消息及其之后恒保留', () => {
     const messages: ContextMessage[] = [
       msg('user', 'env', ENV_CONTEXT_MSG_NAME),
-      ...Array.from({ length: 10 }, (_, i) => msg(i % 2 === 0 ? 'user' : 'assistant', `m${i} ${'x'.repeat(500)}`)),
+      ...Array.from({ length: 10 }, (_, i) =>
+        msg(i % 2 === 0 ? 'user' : 'assistant', `m${i} ${'x'.repeat(500)}`),
+      ),
       msg('user', '最后一条指令', undefined),
       msg('assistant', '回答', undefined),
     ];
@@ -82,7 +85,7 @@ describe('planCompaction', () => {
     });
     // 大工具结果不应单独撑爆保护区：最后 user 仍在保留区，但工具消息可落入候选区
     expect(plan.ok).toBe(true);
-    const candidateIndexes = plan.candidates.flatMap(c =>
+    const candidateIndexes = plan.candidates.flatMap((c) =>
       Array.from({ length: c.endIdx - c.startIdx + 1 }, (_, i) => c.startIdx + i),
     );
     expect(candidateIndexes).toContain(3);

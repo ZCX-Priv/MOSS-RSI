@@ -1,5 +1,5 @@
 // src/modules/llm/providers/openai-chat.ts
-// OpenAI Chat Completions provider。
+// OpenAI Chat Completions 提供方。
 // 兼容 DeepSeek、通义千问、智谱 GLM、Kimi 等。
 
 import { t } from '../../../core/i18n';
@@ -8,13 +8,13 @@ import type {
   ModelConfig,
   ProviderFormat,
   StreamDelta,
+  ThinkingConfig,
   UnifiedImage,
   UnifiedMessage,
   UnifiedRequest,
   UnifiedResponse,
   UnifiedToolCall,
   UnifiedUsage,
-  ThinkingConfig,
 } from '../types';
 
 export class OpenAIChatProvider implements LLMProvider {
@@ -46,7 +46,7 @@ export class OpenAIChatProvider implements LLMProvider {
     const topP = req.top_p ?? cfg.topP;
     if (topP !== undefined) body.top_p = topP;
     if (req.tools && req.tools.length > 0) {
-      body.tools = req.tools.map(t => ({
+      body.tools = req.tools.map((t) => ({
         type: 'function',
         function: {
           name: t.function.name,
@@ -74,7 +74,7 @@ export class OpenAIChatProvider implements LLMProvider {
     }
     const msg = choice.message;
     const content = msg?.content ?? '';
-    const toolCalls: UnifiedToolCall[] | undefined = msg?.tool_calls?.map(tc => ({
+    const toolCalls: UnifiedToolCall[] | undefined = msg?.tool_calls?.map((tc) => ({
       id: tc.id,
       type: 'function',
       function: {
@@ -161,7 +161,7 @@ export class OpenAIChatProvider implements LLMProvider {
 // 思考参数转换
 // ============================================================================
 
-export function toOpenAIChatThinking(t: ThinkingConfig, deepseek = false): Record<string, unknown> {
+function toOpenAIChatThinking(t: ThinkingConfig, deepseek = false): Record<string, unknown> {
   // effort 归一化：'off'（UI 档位哨兵）/ 'none'（API 语义）都视为关闭思考
   const off = !t.enabled || t.effort === 'off' || t.effort === 'none';
   if (off) {
@@ -259,7 +259,7 @@ function toOpenAIMessage(
     }
   }
   if (msg.toolCalls) {
-    out.tool_calls = msg.toolCalls.map(tc => ({
+    out.tool_calls = msg.toolCalls.map((tc) => ({
       id: tc.id,
       type: 'function',
       function: {
@@ -293,10 +293,7 @@ function mapFinishReason(r: string | undefined): 'stop' | 'tool_use' | 'length' 
 }
 
 /** 合并配置级与请求级 thinking：请求级覆盖配置级 */
-function mergeThinking(
-  cfgThinking: ThinkingConfig,
-  reqThinking?: ThinkingConfig,
-): ThinkingConfig {
+function mergeThinking(cfgThinking: ThinkingConfig, reqThinking?: ThinkingConfig): ThinkingConfig {
   if (!reqThinking) return cfgThinking;
   return {
     enabled: reqThinking.enabled,

@@ -7,18 +7,20 @@
 //
 // 本测试全部为只读：不写真实 ~/.moss、不杀任何进程。
 
-import { describe, test, expect, afterAll } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+import { afterAll, describe, expect, test } from 'bun:test';
+
 import {
   classifyPid,
-  parseTasklistCsv,
-  inspectPid,
-  writePidFile,
-  readPidFile,
   currentProcessIdentity,
+  inspectPid,
+  parseTasklistCsv,
   type PidInfo,
+  readPidFile,
+  writePidFile,
 } from './pid';
 
 const NOW = Date.parse('2026-10-18T08:00:00.000Z');
@@ -127,7 +129,9 @@ describe('parseTasklistCsv：严格按前两列解析', () => {
   });
 
   test('无匹配的提示行（英文 / 中文）解析为空', () => {
-    expect(parseTasklistCsv('INFO: No tasks are running which match the specified criteria.\r\n').size).toBe(0);
+    expect(
+      parseTasklistCsv('INFO: No tasks are running which match the specified criteria.\r\n').size,
+    ).toBe(0);
     expect(parseTasklistCsv('信息: 没有运行的任务匹配指定标准。\r\n').size).toBe(0);
   });
 

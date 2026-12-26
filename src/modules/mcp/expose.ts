@@ -24,21 +24,25 @@
 // 采用 SDK 低层 Server API（setRequestHandler），inputSchema 直接使用 MOSS 的 JSON Schema
 // （McpServer.registerTool 需要 zod，低层 API 无此限制）。
 
+import { APP_VERSION } from '../../core/app-version';
 import type { ConfigService, Logger, ServiceRegistry } from '../../core/types';
 import { ServiceNames } from '../../core/types';
 import type { ToolRegistry } from '../contracts';
 import type { Tool, ToolContext, ToolResult } from '../tools/types';
-import { createAgentTools, type AgentTool } from './agent-tools';
+import { type AgentTool, createAgentTools } from './agent-tools';
 import type { McpTaskRegistry } from './task-registry';
 
 /** 最小化 SDK 类型契约（动态 import，避免版本差异） */
 export interface SdkServer {
-  setRequestHandler(schema: unknown, handler: (req: unknown, extra?: unknown) => Promise<unknown>): void;
+  setRequestHandler(
+    schema: unknown,
+    handler: (req: unknown, extra?: unknown) => Promise<unknown>,
+  ): void;
   connect(transport: unknown): Promise<void>;
   close(): Promise<void>;
 }
 
-export interface SdkTransport {
+interface SdkTransport {
   onclose?: () => void;
   onerror?: (err: unknown) => void;
   handleRequest(req: Request): Promise<Response>;
@@ -54,7 +58,7 @@ export interface ExposureDeps {
 }
 
 /** 已过滤 + 元数据规范化的对外工具描述（严格对齐 MCP spec 的 Tool） */
-export interface ExposedTool {
+interface ExposedTool {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
@@ -115,7 +119,10 @@ function toMcpAnnotations(annotations: Tool['annotations']): Record<string, unkn
 }
 
 /** 是否危险/需交互（外部无确认通道 → 一律不暴露） */
-function isNonExposable(tool: Tool, toolsCfg: Record<string, { requireConfirmation?: boolean }> | undefined): boolean {
+function isNonExposable(
+  tool: Tool,
+  toolsCfg: Record<string, { requireConfirmation?: boolean }> | undefined,
+): boolean {
   if (INTERACTIVE_ONLY_TOOLS.has(tool.name)) return true;
   if (tool.annotations?.requireConfirmation === true) return true;
   if (tool.annotations?.destructiveHint === true) return true;
@@ -192,7 +199,7 @@ function resolveAgentTools(deps: ExposureDeps): AgentTool[] {
 }
 
 /** ToolResult → MCP CallToolResult（text/image + 可选 structuredContent） */
-export function toCallToolResult(result: ToolResult): Record<string, unknown> {
+function toCallToolResult(result: ToolResult): Record<string, unknown> {
   const content = result.content.map((c): Record<string, unknown> => {
     if (c.type === 'text') return { type: 'text', text: c.text };
     return { type: 'image', data: c.source.data, mimeType: c.source.mimeType };
@@ -206,7 +213,7 @@ export function toCallToolResult(result: ToolResult): Record<string, unknown> {
 }
 
 /** 构造外部调用的 ToolContext：无用户交互通道，不触发本地确认链路 */
-export function buildExternalToolContext(deps: ExposureDeps, signal?: AbortSignal): ToolContext {
+function buildExternalToolContext(deps: ExposureDeps, signal?: AbortSignal): ToolContext {
   return {
     sessionId: deps.sessionId,
     cwd: process.cwd(),
@@ -232,7 +239,7 @@ export function registerToolHandlers(
   schemas: { ListToolsRequestSchema: unknown; CallToolRequestSchema: unknown },
 ): void {
   server.setRequestHandler(schemas.ListToolsRequestSchema, async () => ({
-    tools: collectExposedTools(deps).map(tool => ({
+    tools: collectExposedTools(deps).map((tool) => ({
       name: tool.name,
       description: tool.description,
       inputSchema: tool.inputSchema,
@@ -241,7 +248,8 @@ export function registerToolHandlers(
   }));
 
   server.setRequestHandler(schemas.CallToolRequestSchema, async (req, extra) => {
-    const params = (req as { params?: { name?: string; arguments?: Record<string, unknown> } }).params;
+    const params = (req as { params?: { name?: string; arguments?: Record<string, unknown> } })
+      .params;
     const name = params?.name;
     const args = params?.arguments ?? {};
     if (typeof name !== 'string' || name.length === 0) {
@@ -249,7 +257,7 @@ export function registerToolHandlers(
     }
 
     // 1. agent 级工具优先（始终可用）
-    const agentTool = resolveAgentTools(deps).find(t => t.name === name);
+    const agentTool = resolveAgentTools(deps).find((t) => t.name === name);
     if (agentTool) {
       try {
         const result = await agentTool.execute(args, deps);
@@ -261,9 +269,11 @@ export function registerToolHandlers(
 
     // 2. 内部工具：仅逃生舱开启时可用，且必须仍在暴露集合内
     if (!internalToolsEnabled(deps)) {
-      return toolError(`Error: unknown tool "${name}" (this MCP server exposes MOSS agent tools only)`);
+      return toolError(
+        `Error: unknown tool "${name}" (this MCP server exposes MOSS agent tools only)`,
+      );
     }
-    if (!collectExposedTools(deps).some(t => t.name === name)) {
+    if (!collectExposedTools(deps).some((t) => t.name === name)) {
       return toolError(`Error: tool "${name}" is not exposed`);
     }
     const registry = deps.services.tryResolve<ToolRegistry>(ServiceNames.TOOL_REGISTRY);
@@ -293,11 +303,7 @@ export class McpExpose {
   private readonly services: ServiceRegistry;
   private readonly logger: Logger;
 
-  constructor(deps: {
-    config: ConfigService;
-    services: ServiceRegistry;
-    logger: Logger;
-  }) {
+  constructor(deps: { config: ConfigService; services: ServiceRegistry; logger: Logger }) {
     this.config = deps.config;
     this.services = deps.services;
     this.logger = deps.logger;
@@ -422,13 +428,17 @@ export class McpExpose {
     if (header && supported.includes(header)) return header;
     try {
       const data = (await req.clone().json()) as unknown;
-      const msg = (Array.isArray(data) ? data[0] : data) as { params?: { protocolVersion?: unknown } };
+      const msg = (Array.isArray(data) ? data[0] : data) as {
+        params?: { protocolVersion?: unknown };
+      };
       const version = msg?.params?.protocolVersion;
       if (typeof version === 'string' && supported.includes(version)) return version;
     } catch {
       // 非 JSON 请求体（transport 会自行返回解析错误）
     }
-    return supported.includes(FALLBACK_PROTOCOL_VERSION) ? FALLBACK_PROTOCOL_VERSION : supported[0] ?? FALLBACK_PROTOCOL_VERSION;
+    return supported.includes(FALLBACK_PROTOCOL_VERSION)
+      ? FALLBACK_PROTOCOL_VERSION
+      : (supported[0] ?? FALLBACK_PROTOCOL_VERSION);
   }
 
   // ------------------------------------------------------------ 入口
@@ -490,22 +500,22 @@ export class McpExpose {
     const { Server } = (await import('@modelcontextprotocol/sdk/server/index.js')) as {
       Server: new (info: unknown, opts: unknown) => SdkServer;
     };
-    const { WebStandardStreamableHTTPServerTransport } = (await import(
-      '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
-    )) as {
-      WebStandardStreamableHTTPServerTransport: new (opts: unknown) => SdkTransport;
-    };
-    const { ListToolsRequestSchema, CallToolRequestSchema, SUPPORTED_PROTOCOL_VERSIONS } = (await import(
-      '@modelcontextprotocol/sdk/types.js'
-    )) as {
-      ListToolsRequestSchema: unknown;
-      CallToolRequestSchema: unknown;
-      SUPPORTED_PROTOCOL_VERSIONS: string[];
-    };
+    const { WebStandardStreamableHTTPServerTransport } =
+      (await import('@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js')) as {
+        WebStandardStreamableHTTPServerTransport: new (opts: unknown) => SdkTransport;
+      };
+    const { ListToolsRequestSchema, CallToolRequestSchema, SUPPORTED_PROTOCOL_VERSIONS } =
+      (await import('@modelcontextprotocol/sdk/types.js')) as {
+        ListToolsRequestSchema: unknown;
+        CallToolRequestSchema: unknown;
+        SUPPORTED_PROTOCOL_VERSIONS: string[];
+      };
 
     if (!this.services.tryResolve<McpTaskRegistry>(ServiceNames.MCP_TASK_REGISTRY)) {
       // 注册表未就绪只影响任务类工具（它们会返回可读错误），不阻断整个端点
-      this.logger.warn('mcp expose: task registry unavailable (agent tools will report an error until ready)');
+      this.logger.warn(
+        'mcp expose: task registry unavailable (agent tools will report an error until ready)',
+      );
     }
 
     const protocolVersion = await this.resolveProtocolVersion(req, SUPPORTED_PROTOCOL_VERSIONS);
@@ -520,7 +530,7 @@ export class McpExpose {
       enableJsonResponse,
     });
     const server = new Server(
-      { name: 'moss', version: '1.1.0' },
+      { name: 'moss', version: APP_VERSION },
       { capabilities: { tools: {} } },
     );
 

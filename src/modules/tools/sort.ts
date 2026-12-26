@@ -5,10 +5,10 @@
 
 /** 单字符排序权重：A-Z=0..25, a-z=26..51, 0-9=52..61, 其他=62 */
 function charRank(code: number): number {
-  if (code >= 65 && code <= 90) return code - 65;        // A-Z
-  if (code >= 97 && code <= 122) return code - 97 + 26;  // a-z
-  if (code >= 48 && code <= 57) return code - 48 + 52;   // 0-9
-  return 62;                                             // 其他（_ - 等）
+  if (code >= 65 && code <= 90) return code - 65; // A-Z
+  if (code >= 97 && code <= 122) return code - 97 + 26; // a-z
+  if (code >= 48 && code <= 57) return code - 48 + 52; // 0-9
+  return 62; // 其他（_ - 等）
 }
 
 /** 工具名比较器（可直接传给 Array.prototype.sort） */

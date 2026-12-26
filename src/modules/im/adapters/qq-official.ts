@@ -2,6 +2,7 @@
 // QQ 官方机器人：@tencent-connect/qqbot-nodejs 的 WebSocket 网关，接收 C2C / 群 @ 消息。
 // 前置条件（QQ 开放平台）：创建机器人 → 事件订阅选择 WebSocket → 申请群聊/C2C 消息权限。
 
+import { segmentsToText } from '../segments';
 import type {
   ImAdapterContext,
   ImChannelAdapter,
@@ -9,7 +10,6 @@ import type {
   ImInboundMessage,
   ImReplyTarget,
 } from '../types';
-import { segmentsToText } from '../segments';
 import type { ImMediaRef, ImSegment } from '../types';
 import { asRecord, errorText, fetchBuffer, fetchJson, str } from './util';
 
@@ -22,22 +22,26 @@ const QQ_AUTH_EXPIRED_MESSAGE = 'QQ 授权已失效，请重新扫码绑定';
 /** QQ 授权（AppID/AppSecret）失效：旧 secret 已无法换取 access token */
 export function isQqAuthorizationError(error: unknown): boolean {
   const text = errorText(error).toLowerCase();
-  return text.includes('100016')
-    || text.includes('invalid appid or secret')
-    || text.includes('invalid appid')
-    || text.includes('invalid secret')
-    || text.includes('token expired');
+  return (
+    text.includes('100016') ||
+    text.includes('invalid appid or secret') ||
+    text.includes('invalid appid') ||
+    text.includes('invalid secret') ||
+    text.includes('token expired')
+  );
 }
 
 /** 网络/超时类发送失败才值得重建连接；业务限流等错误不重建 */
 function isQqTransportError(error: unknown): boolean {
   const text = errorText(error).toLowerCase();
-  return text.includes('network error')
-    || text.includes('timeout')
-    || text.includes('econn')
-    || text.includes('socket')
-    || text.includes('连接失败')
-    || text.includes('连接超时');
+  return (
+    text.includes('network error') ||
+    text.includes('timeout') ||
+    text.includes('econn') ||
+    text.includes('socket') ||
+    text.includes('连接失败') ||
+    text.includes('连接超时')
+  );
 }
 
 interface QQTarget {
@@ -83,7 +87,10 @@ interface QQBotLike {
   on(event: 'resumed', handler: (data: unknown) => void): QQBotLike;
   on(event: 'disconnected', handler: (event: QQDisconnect) => void): QQBotLike;
   on(event: 'error', handler: (error: Error) => void): QQBotLike;
-  on(event: 'message', handler: (ctx: unknown, message: QQInbound) => void | Promise<void>): QQBotLike;
+  on(
+    event: 'message',
+    handler: (ctx: unknown, message: QQInbound) => void | Promise<void>,
+  ): QQBotLike;
   start(signal?: AbortSignal): Promise<void>;
   stop(): void;
   sendText(target: QQTarget, content: string): Promise<unknown>;
@@ -97,7 +104,7 @@ interface QQModule {
 function isAddressed(message: QQInbound): boolean {
   if (message.kind !== 'group') return true;
   if (message.rawEventType === 'GROUP_AT_MESSAGE_CREATE') return true;
-  return Array.isArray(message.mentions) && message.mentions.some(item => item?.is_you === true);
+  return Array.isArray(message.mentions) && message.mentions.some((item) => item?.is_you === true);
 }
 
 export const descriptor: ImChannelDescriptor = {
@@ -128,7 +135,9 @@ export const descriptor: ImChannelDescriptor = {
     }
     const accessToken = str(response?.access_token);
     if (!accessToken) {
-      throw new Error(`QQ 鉴权失败：${str(response?.message) || str(response?.msg) || '未返回 access_token'}`);
+      throw new Error(
+        `QQ 鉴权失败：${str(response?.message) || str(response?.msg) || '未返回 access_token'}`,
+      );
     }
     return { platformId: appId, name: `QQ机器人 ${appId.slice(-4)}` };
   },
@@ -164,7 +173,11 @@ export function createAdapter(ctx: ImAdapterContext): ImChannelAdapter {
     const groupId = str(message.groupOpenid);
     const target: QQTarget = message.replyTarget
       ? { ...message.replyTarget }
-      : { scope: isGroup ? 'group' : 'c2c', targetId: isGroup ? groupId : senderId, msgId: messageId };
+      : {
+          scope: isGroup ? 'group' : 'c2c',
+          targetId: isGroup ? groupId : senderId,
+          msgId: messageId,
+        };
     if (!target.targetId) return;
 
     const segments: ImSegment[] = [];
@@ -188,7 +201,7 @@ export function createAdapter(ctx: ImAdapterContext): ImChannelAdapter {
         name,
         ...(typeof item.size === 'number' ? { size: item.size } : {}),
         ...(contentType ? { mimeType: contentType } : {}),
-        load: signal => fetchBuffer(url, { signal }),
+        load: (signal) => fetchBuffer(url, { signal }),
       };
       if (kind === 'image') segments.push({ type: 'image', media });
       else if (kind === 'video') segments.push({ type: 'video', media });
@@ -315,7 +328,9 @@ export function createAdapter(ctx: ImAdapterContext): ImChannelAdapter {
 
   const launchInstance = async (): Promise<void> => {
     if (stopped) return;
-    const sdk = sdkModule ?? (sdkModule = (await import('@tencent-connect/qqbot-nodejs')) as unknown as QQModule);
+    const sdk =
+      sdkModule ??
+      (sdkModule = (await import('@tencent-connect/qqbot-nodejs')) as unknown as QQModule);
     if (stopped) return;
     const current = ++generation;
     const instance = new sdk.QQBot({
@@ -361,7 +376,7 @@ export function createAdapter(ctx: ImAdapterContext): ImChannelAdapter {
       markConnected();
       settle?.();
     });
-    instance.on('disconnected', event => {
+    instance.on('disconnected', (event) => {
       if (!valid()) return;
       linked = false;
       onStatus({
@@ -385,20 +400,23 @@ export function createAdapter(ctx: ImAdapterContext): ImChannelAdapter {
     });
     instance.on('message', handleMessage);
     // start 会挂到连接关闭，不能 await；失败通过 ready/error 暴露
-    void instance.start(signal).then(() => {
-      if (valid()) scheduleRestart();
-    }).catch((error: unknown) => {
-      if (!valid()) return;
-      if (isQqAuthorizationError(error)) {
-        markAuthExpired();
-        settle?.(new Error(QQ_AUTH_EXPIRED_MESSAGE));
-        return;
-      }
-      onStatus({ connected: false, lastError: errorText(error) });
-      settle?.(new Error(`QQ 机器人连接失败：${errorText(error)}`));
-      // start() 已结算，SDK 不会自行重连，直接安排新实例
-      scheduleRestart();
-    });
+    void instance
+      .start(signal)
+      .then(() => {
+        if (valid()) scheduleRestart();
+      })
+      .catch((error: unknown) => {
+        if (!valid()) return;
+        if (isQqAuthorizationError(error)) {
+          markAuthExpired();
+          settle?.(new Error(QQ_AUTH_EXPIRED_MESSAGE));
+          return;
+        }
+        onStatus({ connected: false, lastError: errorText(error) });
+        settle?.(new Error(`QQ 机器人连接失败：${errorText(error)}`));
+        // start() 已结算，SDK 不会自行重连，直接安排新实例
+        scheduleRestart();
+      });
     await ready;
     logger.info('im: QQ 机器人网关已连接', { botId: bot.botId });
   };

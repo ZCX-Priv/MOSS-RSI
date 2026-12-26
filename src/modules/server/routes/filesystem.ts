@@ -10,18 +10,32 @@
 //
 // 目录选择已改为前端选择器（读 drives + list，跨平台、默认磁盘页），不再调用系统原生文件夹对话框。
 
-import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
+import {
+  closeSync,
+  type Dirent,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  statfsSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, extname, isAbsolute, join, normalize, relative, sep } from 'node:path';
+
+import { ErrorCode } from '../../../core/error-codes';
 import type { ConfigService, Environment, ServiceRegistry } from '../../../core/types';
 import { ServiceNames } from '../../../core/types';
-import { readdirSync, existsSync, statSync, statfsSync, openSync, readSync, closeSync, mkdirSync, writeFileSync, readFileSync, lstatSync, type Dirent } from 'node:fs';
-import { isAbsolute, join, normalize, extname, dirname, relative, sep } from 'node:path';
-import { ErrorCode } from '../../../core/error-codes';
-import { SYSTEM_SCOPE } from '../../filesys/roots';
 import { decodeTerminalOutput } from '../../../utils/encoding';
-import { parseRangeHeader, clampChunk } from './range';
-import { RAW_MIME_MAP, MEDIA_EXTS, isTextualExt, extOfFile } from './preview-mime';
 import { hashBuffer } from '../../filesys/hash';
+import { SYSTEM_SCOPE } from '../../filesys/roots';
 import type { FilesysService } from '../../filesys/types';
+import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
+import { extOfFile, isTextualExt, MEDIA_EXTS, RAW_MIME_MAP } from './preview-mime';
+import { clampChunk, parseRangeHeader } from './range';
 
 /** 跳过这些巨型/系统目录，避免遍历爆炸 */
 const SKIP_NAMES = new Set([
@@ -55,15 +69,8 @@ function isDirectorySafe(p: string): boolean {
 }
 
 /** 常用位置类型（前端据此选图标 + i18n 文案） */
-export type SuggestPathKind =
-  | 'home'
-  | 'desktop'
-  | 'documents'
-  | 'downloads'
-  | 'pictures'
-  | 'music'
-  | 'videos'
-  | 'cwd';
+type SuggestPathKind =
+  'home' | 'desktop' | 'documents' | 'downloads' | 'pictures' | 'music' | 'videos' | 'cwd';
 
 /**
  * POST /api/filesystem/watch —— 注册任务工作目录的实时文件监控。
@@ -188,7 +195,12 @@ function searchRecursive(dir: string, q: string, isWin: boolean): SearchedFile[]
   const timedOut = () => Date.now() - start > SF_TIMEOUT_MS;
   let visited = 0;
 
-  while (queue.length > 0 && files.length < SF_MAX_RESULTS && visited < SF_MAX_VISIT && !timedOut()) {
+  while (
+    queue.length > 0 &&
+    files.length < SF_MAX_RESULTS &&
+    visited < SF_MAX_VISIT &&
+    !timedOut()
+  ) {
     const { dir: cur, depth } = queue.shift()!;
     visited++;
     let entries: Dirent[];
@@ -296,13 +308,21 @@ export function createListDirectoryHandler(services: ServiceRegistry): RouteHand
     // 解析导航根（可选）：越权/屏蔽 → 403
     const rootAbs = rootParam ? filesys.resolve(rootParam, cwd) : null;
     if (rootParam && !rootAbs) {
-      return { status: 403, body: { error: 'Access denied: root outside allowed roots or blocked' } };
+      return {
+        status: 403,
+        body: { error: 'Access denied: root outside allowed roots or blocked' },
+      };
     }
 
     // 解析目标目录：path 为空时回落到 root（若有）或 cwd 解析结果
-    const targetAbs = rawPath ? filesys.resolve(rawPath, cwd) : (rootAbs ?? filesys.resolve('', cwd));
+    const targetAbs = rawPath
+      ? filesys.resolve(rawPath, cwd)
+      : (rootAbs ?? filesys.resolve('', cwd));
     if (!targetAbs) {
-      return { status: 403, body: { error: 'Access denied: path outside allowed roots or blocked' } };
+      return {
+        status: 403,
+        body: { error: 'Access denied: path outside allowed roots or blocked' },
+      };
     }
 
     // 首次请求（无 path 无 root）→ 目标自身即根（把当前工作目录当作根）
@@ -401,10 +421,10 @@ export function createListDirectoryHandler(services: ServiceRegistry): RouteHand
 // ============================================================================
 
 /** 驱动器/卷条目类型（前端据此选择文案） */
-export type DriveKind = 'drive' | 'root' | 'volume' | 'storage' | 'home';
+type DriveKind = 'drive' | 'root' | 'volume' | 'storage' | 'home';
 
 /** 驱动器/卷信息（前端「本机」视图渲染用） */
-export interface DriveInfo {
+interface DriveInfo {
   /** 展示 token：Windows 盘符 'C'；其余平台为卷名/挂载点/主目录路径 */
   letter: string;
   /** 条目类型：drive=Windows 盘符；root=文件系统根；volume=挂载卷；storage=Android 存储；home=主目录 */
@@ -430,9 +450,29 @@ function driveCapacity(p: string): { totalBytes: number; freeBytes: number } {
 
 /** 伪文件系统类型：不作为「本机」卷展示（proc/sysfs/tmpfs/overlay 等） */
 const PSEUDO_FS_TYPES = new Set([
-  'proc', 'sysfs', 'tmpfs', 'devtmpfs', 'devpts', 'cgroup', 'cgroup2', 'overlay',
-  'squashfs', 'autofs', 'mqueue', 'hugetlbfs', 'debugfs', 'tracefs', 'securityfs',
-  'pstore', 'bpf', 'configfs', 'fusectl', 'ramfs', 'nsfs', 'rpc_pipefs', 'selinuxfs',
+  'proc',
+  'sysfs',
+  'tmpfs',
+  'devtmpfs',
+  'devpts',
+  'cgroup',
+  'cgroup2',
+  'overlay',
+  'squashfs',
+  'autofs',
+  'mqueue',
+  'hugetlbfs',
+  'debugfs',
+  'tracefs',
+  'securityfs',
+  'pstore',
+  'bpf',
+  'configfs',
+  'fusectl',
+  'ramfs',
+  'nsfs',
+  'rpc_pipefs',
+  'selinuxfs',
   'efivarfs',
 ]);
 
@@ -454,7 +494,8 @@ export function parseLinuxMounts(text: string): string[] {
     if (!mountPoint || !mountPoint.startsWith('/')) continue;
     if (mountPoint === '/') continue;
     if (PSEUDO_FS_TYPES.has(fstype)) continue;
-    if (SKIP_MOUNT_PREFIXES.some((p) => mountPoint === p || mountPoint.startsWith(`${p}/`))) continue;
+    if (SKIP_MOUNT_PREFIXES.some((p) => mountPoint === p || mountPoint.startsWith(`${p}/`)))
+      continue;
     const key = mountPoint.replace(/\/+$/, '');
     if (seen.has(key)) continue;
     seen.add(key);
@@ -546,14 +587,24 @@ export function createListDrivesHandler(env: Environment): RouteHandler {
     } else if (env.isAndroid) {
       const internal = '/storage/emulated/0';
       if (isDirectorySafe(internal)) {
-        drives.push({ letter: internal, kind: 'storage', path: internal, ...driveCapacity(internal) });
+        drives.push({
+          letter: internal,
+          kind: 'storage',
+          path: internal,
+          ...driveCapacity(internal),
+        });
       }
       for (const name of listAndroidVolumes()) {
         const p = join('/storage', name);
         drives.push({ letter: p, kind: 'storage', path: p, ...driveCapacity(p) });
       }
       if (isDirectorySafe(env.homeDir)) {
-        drives.push({ letter: env.homeDir, kind: 'home', path: env.homeDir, ...driveCapacity(env.homeDir) });
+        drives.push({
+          letter: env.homeDir,
+          kind: 'home',
+          path: env.homeDir,
+          ...driveCapacity(env.homeDir),
+        });
       }
     } else {
       if (isDirectorySafe('/')) {
@@ -639,10 +690,7 @@ async function resolvePickedPaths(
   return { files, grantedRoots };
 }
 
-export function createResolvePathsHandler(
-  env: Environment,
-  config: ConfigService,
-): RouteHandler {
+export function createResolvePathsHandler(env: Environment, config: ConfigService): RouteHandler {
   return async (req: HttpRequest): Promise<HttpResponse> => {
     const body = (req.body ?? {}) as { paths?: unknown };
     const raw = body.paths;
@@ -694,7 +742,6 @@ interface SaveAttachmentBody {
 function sanitizeAttachmentName(raw: string, fallback: string): string {
   const cleaned = raw
     .replace(/[\\/]/g, '')
-    // eslint-disable-next-line no-control-regex
     .replace(/[<>:"|?*\u0000-\u001F]/g, '')
     .trim()
     .slice(0, 60);
@@ -707,10 +754,7 @@ function safeAttachmentExt(name: string): string {
   return /^[A-Za-z0-9]{1,5}$/.test(ext) ? ext.toLowerCase() : 'bin';
 }
 
-export function createSaveAttachmentHandler(
-  env: Environment,
-  config: ConfigService,
-): RouteHandler {
+export function createSaveAttachmentHandler(env: Environment, config: ConfigService): RouteHandler {
   return async (req: HttpRequest): Promise<HttpResponse> => {
     const body = (req.body ?? {}) as SaveAttachmentBody;
     const dataBase64 = body.dataBase64?.trim();
@@ -756,7 +800,9 @@ export function createSaveAttachmentHandler(
       const known = new Set(existing.map((r) => (env.isWindows ? r.toLowerCase() : r)));
       const key = env.isWindows ? dir.toLowerCase() : dir;
       if (!known.has(key)) {
-        await config.updateAppConfig({ filesys: { roots: [...existing, normalize(dir)] } } as never);
+        await config.updateAppConfig({
+          filesys: { roots: [...existing, normalize(dir)] },
+        } as never);
         grantedRoots.push(dir);
       }
     } catch {
@@ -875,9 +921,7 @@ export function createUploadFileHandler(services: ServiceRegistry): RouteHandler
 // ============================================================================
 
 /** GET /api/filesys/roots */
-export function createGetRootsHandler(
-  services: ServiceRegistry,
-): RouteHandler {
+export function createGetRootsHandler(services: ServiceRegistry): RouteHandler {
   return async (): Promise<HttpResponse> => {
     const filesys = services.tryResolve<{ listRoots(): string[] }>(ServiceNames.FILESYS);
     return {
@@ -1019,7 +1063,10 @@ export function createReadFileHandler(services: ServiceRegistry): RouteHandler {
 
     const absPath = filesys.resolve(rawPath, cwd);
     if (!absPath) {
-      return { status: 403, body: { error: 'Access denied: path outside allowed roots or blocked' } };
+      return {
+        status: 403,
+        body: { error: 'Access denied: path outside allowed roots or blocked' },
+      };
     }
 
     const ext = extOfFile(absPath);
@@ -1033,7 +1080,10 @@ export function createReadFileHandler(services: ServiceRegistry): RouteHandler {
       return { status: 404, body: { error: 'File not found (or not a regular file)' } };
     }
     if (st.size > RAW_MAX_BYTES) {
-      return { status: 413, body: { error: `File too large for preview (limit ${RAW_MAX_BYTES} bytes)` } };
+      return {
+        status: 413,
+        body: { error: `File too large for preview (limit ${RAW_MAX_BYTES} bytes)` },
+      };
     }
 
     // HTTP Range：只读所需区间（206，有界分块）。<video>/<audio> 直链由 /api/filesystem/media 提供，
@@ -1099,7 +1149,10 @@ export function createMediaHandler(services: ServiceRegistry, config: ConfigServ
 
     const absPath = filesys.resolve(rawPath, cwd);
     if (!absPath) {
-      return { status: 403, body: { error: 'Access denied: path outside allowed roots or blocked' } };
+      return {
+        status: 403,
+        body: { error: 'Access denied: path outside allowed roots or blocked' },
+      };
     }
 
     const ext = extOfFile(absPath);
@@ -1184,13 +1237,19 @@ export function createTextExtractHandler(services: ServiceRegistry): RouteHandle
 
     const absPath = filesys.resolve(rawPath, cwd);
     if (!absPath) {
-      return { status: 403, body: { error: 'Access denied: path outside allowed roots or blocked' } };
+      return {
+        status: 403,
+        body: { error: 'Access denied: path outside allowed roots or blocked' },
+      };
     }
 
     // 仅接受已知预览类型（防止把任意文件当文本读）
     const ext = extOfFile(absPath);
     if (!(ext in RAW_MIME_MAP)) {
-      return { status: 415, body: { error: `Unsupported text extraction type: .${ext || '(none)'}` } };
+      return {
+        status: 415,
+        body: { error: `Unsupported text extraction type: .${ext || '(none)'}` },
+      };
     }
 
     // 纯文本类：bounded 头部读取 + 编码检测（UTF-8 / GBK）
@@ -1219,10 +1278,38 @@ export function createTextExtractHandler(services: ServiceRegistry): RouteHandle
       const { readEbook } = await import('../../tools/read/handlers/ebook');
       let result;
       const officeExts = new Set([
-        'docx', 'docm', 'dotx', 'doc', 'dot', 'xlsx', 'xlsm', 'xltx', 'xltm', 'xls', 'xlt', 'xlsb',
-        'pptx', 'pptm', 'potx', 'ppsx', 'ppt', 'pot', 'odt', 'ods', 'odp', 'ott', 'ots', 'otp', 'rtf',
+        'docx',
+        'docm',
+        'dotx',
+        'doc',
+        'dot',
+        'xlsx',
+        'xlsm',
+        'xltx',
+        'xltm',
+        'xls',
+        'xlt',
+        'xlsb',
+        'pptx',
+        'pptm',
+        'potx',
+        'ppsx',
+        'ppt',
+        'pot',
+        'odt',
+        'ods',
+        'odp',
+        'ott',
+        'ots',
+        'otp',
+        'rtf',
         // WPS 三族（文字/表格/演示）：与 read 工具 detector 的 office 扩展名集合对齐
-        'wps', 'wpt', 'et', 'ett', 'dps', 'dpt',
+        'wps',
+        'wpt',
+        'et',
+        'ett',
+        'dps',
+        'dpt',
       ]);
       const ebookExts = new Set(['epub', 'opf', 'mobi', 'azw3', 'azw', 'fb2']);
       if (officeExts.has(ext)) {
@@ -1236,7 +1323,10 @@ export function createTextExtractHandler(services: ServiceRegistry): RouteHandle
       const parts = (result.content ?? [])
         .filter((c) => c.type === 'text')
         .map((c) => c.text ?? '');
-      let text = parts.join('\n').replace(/^Error: /, '').trim();
+      let text = parts
+        .join('\n')
+        .replace(/^Error: /, '')
+        .trim();
       // handler 正常结果首行为「<绝对路径> (EXT)」文件头；仅在该形态下剥离，
       // 避免把「单行错误提示」的唯一一行也剥掉（如 mobi 不支持转换提示）。
       const firstLine = text.split('\n')[0] ?? '';

@@ -8,18 +8,9 @@
 //   - 旧块合并：新折叠区间若覆盖旧块，旧块作废、其 refs/摘要并入新块（一级块链，无多代分层）
 
 import { randomUUID } from 'node:crypto';
+
 import type { Environment, Logger } from '../../../core/types';
-import type {
-  CompactionConfig,
-  CompactionRecord,
-  ContextBlock,
-  ContextMessage,
-  ContextSessionLike,
-} from '../types';
 import type { LLMRouter } from '../../contracts';
-import { estimateMessageTokens, estimateMessagesTokens, estimateTextTokens } from '../budgeter/estimator';
-import { planCompaction, isProtectedMessage } from './planner';
-import { summarizeRegion, SummarizeError } from './summarizer';
 import {
   buildCarrierMessage,
   carrierBlockId,
@@ -30,10 +21,20 @@ import {
   foldMessages,
   removeCoveredBlocks,
 } from '../blocks/store';
-import { ensureMessageRefs, isRef, parseRef, resolveRefRange, sortRefs } from '../context-refs';
+import { estimateMessagesTokens, estimateTextTokens } from '../budgeter/estimator';
+import { ensureMessageRefs, isRef, resolveRefRange, sortRefs } from '../context-refs';
 import { sanitizeMessages } from '../healer/pair-sanitize';
+import type {
+  CompactionConfig,
+  CompactionRecord,
+  ContextBlock,
+  ContextMessage,
+  ContextSessionLike,
+} from '../types';
+import { isProtectedMessage, planCompaction } from './planner';
+import { SummarizeError, summarizeRegion } from './summarizer';
 
-export interface CompactSessionInput {
+interface CompactSessionInput {
   env: Environment;
   config: CompactionConfig;
   llm: LLMRouter;
@@ -56,7 +57,7 @@ export interface CompactSessionInput {
   summary?: string;
 }
 
-export interface CompactOutcome {
+interface CompactOutcome {
   /** null = 压缩未执行（区太小/摘要失败）；reason 说明原因 */
   record: CompactionRecord | null;
   /** 新创建的上下文块 */
@@ -81,14 +82,14 @@ export function resolveSummaryModel(
   if (configured === 'inherit' || configured === '' || configured === mainModel) {
     return { requestModel: mainModel, resolved: true };
   }
-  const found = apiModels.find(m => m.id === configured || m.model === configured);
+  const found = apiModels.find((m) => m.id === configured || m.model === configured);
   if (found) return { requestModel: found.model, resolved: true };
   return { requestModel: mainModel, resolved: false };
 }
 
 /** 活跃消息（未删、未折叠、未压缩） */
 function activeMessages(session: ContextSessionLike): ContextMessage[] {
-  return session.messages.filter(m => !m.deletedAt && !m.foldedAt && !m.compacted);
+  return session.messages.filter((m) => !m.deletedAt && !m.foldedAt && !m.compacted);
 }
 
 /** 模型指定范围裁剪：返回待折叠消息（含旧 carrier） */
@@ -128,20 +129,23 @@ export async function compactSession(
     if (!resolved || resolved.messages.length === 0) {
       return { record: null, reason: 'range not found or already folded' };
     }
-    region = resolved.messages.filter(m => !isProtectedMessage(m));
+    region = resolved.messages.filter((m) => !isProtectedMessage(m));
     if (region.length === 0) {
       return { record: null, reason: 'no compactable messages (all protected)' };
     }
     // 最后一条真实用户消息及其之后不能折叠（用户意图必须保留）
     const lastRealUser = [...session.messages]
       .reverse()
-      .find(m => m.role === 'user' && !m.name && !m.deletedAt && !m.foldedAt);
-    if (lastRealUser && region.some(m => m === lastRealUser)) {
+      .find((m) => m.role === 'user' && !m.name && !m.deletedAt && !m.foldedAt);
+    if (lastRealUser && region.some((m) => m === lastRealUser)) {
       return { record: null, reason: 'range includes the last user message (protected)' };
     }
     regionTokens = estimateMessagesTokens(region);
     if (regionTokens < config.minFoldTokens) {
-      return { record: null, reason: `fold economics: region ${regionTokens} < min ${config.minFoldTokens}` };
+      return {
+        record: null,
+        reason: `fold economics: region ${regionTokens} < min ${config.minFoldTokens}`,
+      };
     }
     if (region.length < Math.max(2, config.minCompactMessages)) {
       return { record: null, reason: `compactable region too small (${region.length} messages)` };
@@ -159,7 +163,7 @@ export async function compactSession(
     if (!plan.ok) {
       return { record: null, reason: plan.reason };
     }
-    region = active.slice(plan.startIdx, plan.endIdx + 1).filter(m => !isProtectedMessage(m));
+    region = active.slice(plan.startIdx, plan.endIdx + 1).filter((m) => !isProtectedMessage(m));
     if (region.length === 0) {
       return { record: null, reason: 'no compactable messages (all protected)' };
     }
@@ -203,8 +207,15 @@ export async function compactSession(
       });
     } catch (err) {
       const msg =
-        err instanceof SummarizeError ? err.message : err instanceof Error ? err.message : String(err);
-      logger.warn('context: compaction summarization failed', { sessionId: session.id, error: msg });
+        err instanceof SummarizeError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : String(err);
+      logger.warn('context: compaction summarization failed', {
+        sessionId: session.id,
+        error: msg,
+      });
       return { record: null, reason: `summarization failed: ${msg}` };
     }
   }
@@ -241,7 +252,11 @@ export async function compactSession(
   // messagesSnapshot 必须浅拷贝数组：splice/fold 都作用在同一数组上，
   // 直接保存引用无法回滚（旧实现用 filter 生成新数组才“看起来”有效）。
   const messagesSnapshot = [...session.messages];
-  const foldedStateSnapshot = region.map(m => ({ m, foldedAt: m.foldedAt, foldedBy: m.foldedBy }));
+  const foldedStateSnapshot = region.map((m) => ({
+    m,
+    foldedAt: m.foldedAt,
+    foldedBy: m.foldedBy,
+  }));
   const compactionsBefore = session.compactions?.length ?? 0;
   const blocksSnapshot = [...(session.contextBlocks ?? [])];
   let foldedCount = 0;
@@ -278,12 +293,15 @@ export async function compactSession(
     session.contextBlocks = blocksSnapshot;
     if (session.compactions) session.compactions.length = compactionsBefore;
     const msg = err instanceof Error ? err.message : String(err);
-    logger.error('context: compaction fold failed; session restored', { sessionId: session.id, error: msg });
+    logger.error('context: compaction fold failed; session restored', {
+      sessionId: session.id,
+      error: msg,
+    });
     return { record: null, reason: `fold failed: ${msg}` };
   }
 
   // 压缩后估算（未折叠消息 + carrier）
-  const afterActive = session.messages.filter(m => !m.deletedAt && !m.foldedAt && !m.compacted);
+  const afterActive = session.messages.filter((m) => !m.deletedAt && !m.foldedAt && !m.compacted);
   const afterTokens = estimateMessagesTokens(afterActive);
 
   // 配对自检：折叠不得切断 tool_use/tool_result
@@ -301,7 +319,7 @@ export async function compactSession(
 
   // 记录
   const lastRef = refs[refs.length - 1];
-  const lastIndex = session.messages.findIndex(m => m.ref === lastRef);
+  const lastIndex = session.messages.findIndex((m) => m.ref === lastRef);
   const boundaryTimestamp = lastIndex >= 0 ? session.messages[lastIndex].timestamp : undefined;
   const record: CompactionRecord = {
     id: randomUUID(),
@@ -333,31 +351,4 @@ export async function compactSession(
   });
 
   return { record, block, foldedCount };
-}
-
-/** 估算折叠后 token（工具/预览用；不修改会话） */
-export function estimateAfterFold(
-  session: ContextSessionLike,
-  refs: readonly string[],
-  summary: string,
-): number {
-  const refSet = new Set(refs);
-  let tokens = 0;
-  for (const m of session.messages) {
-    if (m.deletedAt || m.foldedAt || m.compacted) continue;
-    if (isRef(m.ref) && refSet.has(m.ref)) continue;
-    tokens += estimateMessageTokens(m);
-  }
-  return tokens + estimateTextTokens(summary) + 8;
-}
-
-/** ref 区间是否连续且都存在 */
-export function isContiguousRefRange(session: ContextSessionLike, refs: readonly string[]): boolean {
-  if (refs.length < 2) return true;
-  const nums = refs.map(r => parseRef(r)).filter((n): n is number => n !== null).sort((a, b) => a - b);
-  if (nums.length !== refs.length) return false;
-  for (let i = 1; i < nums.length; i++) {
-    if (nums[i] !== nums[i - 1] + 1) return false;
-  }
-  return true;
 }

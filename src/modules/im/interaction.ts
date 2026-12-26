@@ -3,8 +3,8 @@
 // 并解析用户回复的数字序号（1/2/3…）。纯逻辑，便于单测。
 
 import { t } from '../../core/i18n';
-import type { AskAnswer, AskQuestion } from '../tools/types';
 import type { TodoItem, TodoStatus } from '../tools/todo/shared/store';
+import type { AskAnswer, AskQuestion } from '../tools/types';
 import type { ImInboundMessage } from './types';
 
 /** 待应答交互（按 botId:conversationKey 排队，保证同一聊天的提问串行） */
@@ -27,12 +27,13 @@ export class InteractionManager {
     const queue = this.queues.get(key) ?? [];
     if (item.kind === 'permission') {
       // 未选择权限时又发来新任务：只保留最新任务，避免堆积
-      this.queues.set(key, [...queue.filter(entry => entry.kind !== 'permission'), item]);
+      this.queues.set(key, [...queue.filter((entry) => entry.kind !== 'permission'), item]);
       return;
     }
     const toolCallId = 'toolCallId' in item ? item.toolCallId : '';
     const existing = queue.findIndex(
-      entry => (entry.kind === 'ask' || entry.kind === 'confirm') && entry.toolCallId === toolCallId,
+      (entry) =>
+        (entry.kind === 'ask' || entry.kind === 'confirm') && entry.toolCallId === toolCallId,
     );
     if (existing >= 0) queue.splice(existing, 1, item);
     else queue.push(item);
@@ -55,7 +56,8 @@ export class InteractionManager {
     const queue = this.queues.get(key);
     if (!queue) return null;
     const index = queue.findIndex(
-      entry => (entry.kind === 'ask' || entry.kind === 'confirm') && entry.toolCallId === toolCallId,
+      (entry) =>
+        (entry.kind === 'ask' || entry.kind === 'confirm') && entry.toolCallId === toolCallId,
     );
     if (index < 0) return null;
     const [removed] = queue.splice(index, 1);
@@ -117,7 +119,11 @@ export function renderPermissionMenu(): string {
 
 /** 选择题目标题 + 选项 + 回复提示 */
 export function renderAskQuestion(question: AskQuestion, index: number, total: number): string {
-  const head = t('im.interaction.askHead', { index: index + 1, total, question: question.question });
+  const head = t('im.interaction.askHead', {
+    index: index + 1,
+    total,
+    question: question.question,
+  });
   const type = question.answerType ?? 'text';
   if (type === 'text') return `${head}\n${t('im.interaction.askTextHint')}`;
   if (type === 'form') return `${head}\n${t('im.interaction.askFormHint')}`;
@@ -136,7 +142,8 @@ export function renderAskQuestion(question: AskQuestion, index: number, total: n
     const suffix = option.description ? `（${option.description}）` : '';
     return `[${i + 1}] ${option.label}${suffix}`;
   });
-  const hint = type === 'multi' ? t('im.interaction.askMultiHint') : t('im.interaction.askSingleHint');
+  const hint =
+    type === 'multi' ? t('im.interaction.askMultiHint') : t('im.interaction.askSingleHint');
   // 「其他」不占序号：用户直接发送文字即作为 otherText
   return [head, ...lines, t('im.interaction.askOtherOption'), hint].join('\n');
 }
@@ -169,5 +176,5 @@ export function renderTodoList(items: readonly TodoItem[]): string {
 
 /** Todo 去重签名（id:status 序列） */
 export function todoSignature(items: readonly TodoItem[]): string {
-  return items.map(item => `${item.id}:${item.status}`).join('|');
+  return items.map((item) => `${item.id}:${item.status}`).join('|');
 }

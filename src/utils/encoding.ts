@@ -29,30 +29,30 @@ export function isValidUtf8(buf: Buffer): boolean {
       continue;
     }
     // 0xC0-0xC1 是 overlong 2 字节序列的非法首字节；0x80-0xBF 是孤立续字节；>0xF4 超出 Unicode
-    if (b0 < 0xC2 || b0 > 0xF4) return false;
+    if (b0 < 0xc2 || b0 > 0xf4) return false;
 
-    let need: number;       // 后续续字节数量
-    let minC1 = 0x80;       // 第一个续字节的最小值（防 overlong）
-    let maxC1 = 0xBF;       // 第一个续字节的最大值（防 surrogate / 超 Unicode）
+    let need: number; // 后续续字节数量
+    let minC1 = 0x80; // 第一个续字节的最小值（防 overlong）
+    let maxC1 = 0xbf; // 第一个续字节的最大值（防 surrogate / 超 Unicode）
 
-    if (b0 < 0xE0) {
+    if (b0 < 0xe0) {
       // 2 字节序列：C2-DF + 80-BF
       need = 1;
-    } else if (b0 < 0xF0) {
+    } else if (b0 < 0xf0) {
       // 3 字节序列：E0-EF + 2 续字节
       need = 2;
-      if (b0 === 0xE0) {
-        minC1 = 0xA0; // 防 overlong（U+0000-U+07FF 已由 2 字节覆盖）
-      } else if (b0 === 0xED) {
-        maxC1 = 0x9F; // 拒绝 surrogate 半区 U+D800-U+DFFF
+      if (b0 === 0xe0) {
+        minC1 = 0xa0; // 防 overlong（U+0000-U+07FF 已由 2 字节覆盖）
+      } else if (b0 === 0xed) {
+        maxC1 = 0x9f; // 拒绝 surrogate 半区 U+D800-U+DFFF
       }
     } else {
       // 4 字节序列：F0-F4 + 3 续字节
       need = 3;
-      if (b0 === 0xF0) {
+      if (b0 === 0xf0) {
         minC1 = 0x90; // 防 overlong
-      } else if (b0 === 0xF4) {
-        maxC1 = 0x8F; // 限制上限 U+10FFFF
+      } else if (b0 === 0xf4) {
+        maxC1 = 0x8f; // 限制上限 U+10FFFF
       }
     }
 
@@ -65,7 +65,7 @@ export function isValidUtf8(buf: Buffer): boolean {
     // 剩余续字节必须在 0x80-0xBF
     for (let j = 2; j <= need; j++) {
       const c = buf[i + j];
-      if (c < 0x80 || c > 0xBF) return false;
+      if (c < 0x80 || c > 0xbf) return false;
     }
     i += 1 + need;
   }
@@ -74,12 +74,12 @@ export function isValidUtf8(buf: Buffer): boolean {
 
 /** 检测字节流首部是否为 UTF-8 BOM（EF BB BF） */
 export function hasUtf8Bom(buf: Buffer): boolean {
-  return buf.length >= 3 && buf[0] === 0xEF && buf[1] === 0xBB && buf[2] === 0xBF;
+  return buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf;
 }
 
 /** 剥离首部 BOM 字符（\uFEFF）；无 BOM 则原样返回 */
 export function stripBom(text: string): string {
-  return text.charCodeAt(0) === 0xFEFF ? text.slice(1) : text;
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 }
 
 /** UTF-8 序列特征统计，用于区分真正 UTF-8 中文与 GBK 碰撞字 */
@@ -106,39 +106,55 @@ function analyzeUtf8(buf: Buffer): Utf8Stats {
 
   while (i < len) {
     const b0 = buf[i];
-    if (b0 < 0x80) { i++; continue; }            // ASCII 单字节
-    if (b0 < 0xC2 || b0 > 0xF4) { valid = false; break; }
+    if (b0 < 0x80) {
+      i++;
+      continue;
+    } // ASCII 单字节
+    if (b0 < 0xc2 || b0 > 0xf4) {
+      valid = false;
+      break;
+    }
 
     let need: number;
     let minC1 = 0x80;
-    let maxC1 = 0xBF;
+    let maxC1 = 0xbf;
 
-    if (b0 < 0xE0) {
+    if (b0 < 0xe0) {
       need = 1;
-    } else if (b0 < 0xF0) {
+    } else if (b0 < 0xf0) {
       need = 2;
-      if (b0 === 0xE0) minC1 = 0xA0;
-      else if (b0 === 0xED) maxC1 = 0x9F;
+      if (b0 === 0xe0) minC1 = 0xa0;
+      else if (b0 === 0xed) maxC1 = 0x9f;
     } else {
       need = 3;
-      if (b0 === 0xF0) minC1 = 0x90;
-      else if (b0 === 0xF4) maxC1 = 0x8F;
+      if (b0 === 0xf0) minC1 = 0x90;
+      else if (b0 === 0xf4) maxC1 = 0x8f;
     }
 
-    if (i + need >= len) { valid = false; break; }
+    if (i + need >= len) {
+      valid = false;
+      break;
+    }
     const c1 = buf[i + 1];
-    if (c1 < minC1 || c1 > maxC1) { valid = false; break; }
+    if (c1 < minC1 || c1 > maxC1) {
+      valid = false;
+      break;
+    }
     let okTail = true;
     for (let j = 2; j <= need; j++) {
       const c = buf[i + j];
-      if (c < 0x80 || c > 0xBF) { valid = false; okTail = false; break; }
+      if (c < 0x80 || c > 0xbf) {
+        valid = false;
+        okTail = false;
+        break;
+      }
     }
     if (!okTail) break;
 
     // 统计序列类型
-    if (b0 < 0xE0) {
+    if (b0 < 0xe0) {
       twoByteSeqCount++;
-    } else if (b0 >= 0xE4 && b0 <= 0xE9) {
+    } else if (b0 >= 0xe4 && b0 <= 0xe9) {
       // CJK 统一表意符号（U+4E00-U+9FFF，常用中日韩汉字）
       cjkSeqCount++;
     }

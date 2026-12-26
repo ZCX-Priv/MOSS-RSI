@@ -5,10 +5,10 @@
 // POST /api/browser/cdp                     - {action:'connect'|'disconnect', endpoint?} 外部 CDP 直连
 // POST /api/browser/chrome-for-testing      - {action:'download'} 后台下载 Chrome for Testing
 
-import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
-import type { BrowserService } from '../../contracts';
 import type { ServiceRegistry } from '../../../core/types';
 import { ServiceNames } from '../../../core/types';
+import type { BrowserService } from '../../contracts';
+import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
 
 function resolveBrowser(services: ServiceRegistry): BrowserService | null {
   return services.tryResolve<BrowserService>(ServiceNames.BROWSER);
@@ -66,7 +66,9 @@ export function createBrowserCdpHandler(services: ServiceRegistry): RouteHandler
         ? (body as { action: string }).action
         : '';
     const endpoint =
-      body && typeof body === 'object' && typeof (body as { endpoint?: unknown }).endpoint === 'string'
+      body &&
+      typeof body === 'object' &&
+      typeof (body as { endpoint?: unknown }).endpoint === 'string'
         ? (body as { endpoint: string }).endpoint.trim()
         : '';
 

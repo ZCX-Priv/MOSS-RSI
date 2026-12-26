@@ -5,10 +5,12 @@
 // Layer 3: JSONL Transcript（append-only 持久化，支持 undo）
 
 /** 文件变更操作类型（move=移动/重命名，undo 为反向 rename；terminal-change=终端命令检测到的无备份变更；'shell-change' 为旧值兼容读取） */
-export type FileOperation = 'create' | 'overwrite' | 'edit' | 'delete' | 'move' | 'terminal-change' | 'shell-change';
+export type FileOperation =
+  'create' | 'overwrite' | 'edit' | 'delete' | 'move' | 'terminal-change' | 'shell-change';
 
 /** 触发变更的工具名（rollback = 消息撤回联动回滚的 redo 备份条目；terminal = 终端命令快照检测；watch = 实时文件监控捕获的外部变更；'shell' 为旧值兼容读取） */
-export type HistoryToolName = 'write' | 'edit' | 'delete' | 'rollback' | 'move' | 'copy' | 'terminal' | 'shell' | 'watch';
+type HistoryToolName =
+  'write' | 'edit' | 'delete' | 'rollback' | 'move' | 'copy' | 'terminal' | 'shell' | 'watch';
 
 /**
  * 文件历史条目（JSONL 中每行一个）。
@@ -130,12 +132,7 @@ export interface UndoResult {
 
 /** 净差异无法生成的原因 */
 export type NetDiffReason =
-  | 'before-unavailable'
-  | 'after-unavailable'
-  | 'binary'
-  | 'too-large'
-  | 'directory'
-  | 'moved';
+  'before-unavailable' | 'after-unavailable' | 'binary' | 'too-large' | 'directory' | 'moved';
 
 /**
  * 按文件聚合的净差异（「文件变更」面板主视图数据源）。

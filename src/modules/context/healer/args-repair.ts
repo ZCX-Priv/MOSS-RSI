@@ -3,9 +3,9 @@
 //   空/null → {}；完整 JSON → 原样；截断 JSON → 前缀扫描闭合补全；
 //   彻底损坏 → {"_raw": ...} 包裹（配合 schema-fix/错误回传兜底）。
 
-export type ArgsRepairStrategy = 'empty' | 'parsed' | 'completed' | 'wrapped';
+type ArgsRepairStrategy = 'empty' | 'parsed' | 'completed' | 'wrapped';
 
-export interface ArgsRepairResult {
+interface ArgsRepairResult {
   /** 修复后的参数对象（wrapped 时为 { _raw: 原文 }） */
   value: unknown;
   strategy: ArgsRepairStrategy;
@@ -87,7 +87,7 @@ export function repairToolCallArguments(raw: string): ArgsRepairResult {
  * 3. 按栈逆序闭合括号。
  * @returns 补全后的 JSON 字符串；结构性损坏返回 null
  */
-export function completeTruncatedJson(raw: string): string | null {
+function completeTruncatedJson(raw: string): string | null {
   const stack: string[] = [];
   let inString = false;
   let escaped = false;

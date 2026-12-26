@@ -200,7 +200,11 @@ export interface FilesysService {
   beginTerminalSnapshot(cwd: string, sessionId?: string): Promise<TerminalSnapshot | null>;
 
   /** 终端命令执行后 diff + 缓存回填备份 + 发 terminal-changed 事件 */
-  endTerminalSnapshot(snap: TerminalSnapshot, sessionId: string, toolCallId: string): Promise<TerminalChangeReport | null>;
+  endTerminalSnapshot(
+    snap: TerminalSnapshot,
+    sessionId: string,
+    toolCallId: string,
+  ): Promise<TerminalChangeReport | null>;
 
   /**
    * 注册任务工作目录的实时监控（前端打开任务 / agent run 时调用）。

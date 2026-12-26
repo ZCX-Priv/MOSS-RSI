@@ -1,0 +1,74 @@
+name: GUI
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+          - os: macos-13
+          - os: macos-latest
+          - os: ubuntu-latest
+
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install backend dependencies
+        run: npm ci
+
+      - name: Ensure Electron binary
+        run: node node_modules/electron/install.js
+
+      - name: Install WebUI dependencies
+        working-directory: UI/WebUI
+        run: npm ci
+
+      - name: Install ServerUI dependencies
+        working-directory: UI/ServerUI
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Style check
+        run: npm run format:check && npm run lint && npm run style:check
+
+      - name: Install Linux packaging tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libarchive-tools
+
+      - name: Build artifacts, portable executable and installer
+        run: npm run build
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: moss-gui-${{ matrix.os }}
+          path: release/**
+          if-no-files-found: error

@@ -125,7 +125,7 @@ export function estimateMessagesTokens(
 }
 
 /** 消息实际发送字符数（校准用：与 provider 计费的 prompt 对齐的内容口径） */
-export function messageChars(m: ContextMessage, includeThinking = false): number {
+function messageChars(m: ContextMessage, includeThinking = false): number {
   let n = m.content.length;
   if (includeThinking && m.thinking) n += m.thinking.length;
   if (m.name) n += m.name.length;
@@ -139,10 +139,7 @@ export function messageChars(m: ContextMessage, includeThinking = false): number
 }
 
 /** 消息列表总字符数（includeThinking 需与发送视图口径一致） */
-export function messagesChars(
-  msgs: readonly ContextMessage[],
-  includeThinking = false,
-): number {
+export function messagesChars(msgs: readonly ContextMessage[], includeThinking = false): number {
   let n = 0;
   for (const m of msgs) n += messageChars(m, includeThinking);
   return n;

@@ -9,20 +9,13 @@
 // - 输出经注入的 emitter 按会话路由到 WS 订阅者。
 
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { release } from 'node:os';
 import { join } from 'node:path';
-import { createRequire } from 'node:module';
-import { SYSTEM_SCOPE, systemRoot } from '../filesys/roots';
+
 import { t } from '../../core/i18n';
 import type { Logger } from '../../core/types';
-import {
-  resolveInterpreter,
-  MOSS_RCDIR_PLACEHOLDER,
-  MOSS_RCFILE_PLACEHOLDER,
-  type InteractiveInterpreter,
-  type ShellIntegration,
-} from './interpreter';
-import { TerminalPersistence, type PersistedTerminal } from './persistence';
+import { SYSTEM_SCOPE, systemRoot } from '../filesys/roots';
 import {
   cleanRunOutput,
   findEchoEnd,
@@ -32,11 +25,19 @@ import {
   MarkerLineFilter,
   stripTerminalNoise,
 } from './clean-output';
-import { OscScanner, makeNonce, type OscMarker } from './osc';
-import { saveTerminalOutput } from './output-store';
 import {
-  TERMINAL_LIMITS,
+  type InteractiveInterpreter,
+  MOSS_RCDIR_PLACEHOLDER,
+  MOSS_RCFILE_PLACEHOLDER,
+  resolveInterpreter,
+  type ShellIntegration,
+} from './interpreter';
+import { makeNonce, type OscMarker, OscScanner } from './osc';
+import { saveTerminalOutput } from './output-store';
+import { type PersistedTerminal, TerminalPersistence } from './persistence';
+import {
   type InterpreterKind,
+  TERMINAL_LIMITS,
   type TerminalCreateOptions,
   type TerminalInfo,
   type TerminalInterruptResult,
@@ -85,14 +86,24 @@ interface SerializeAddonLike {
 /** 无头镜像的 scrollback 行数（必须与前端 xterm 的 20000 对齐：容纳长命令折行后的完整历史） */
 const HEADLESS_SCROLLBACK = 20_000;
 
-let headlessLibsCache: { Terminal: new (opts: Record<string, unknown>) => HeadlessTerm; SerializeAddon: new () => SerializeAddonLike } | null | undefined;
+let headlessLibsCache:
+  | {
+      Terminal: new (opts: Record<string, unknown>) => HeadlessTerm;
+      SerializeAddon: new () => SerializeAddonLike;
+    }
+  | null
+  | undefined;
 /** 惰性加载 CJS 版 headless + serialize（createRequire：Node/Bun 均可稳定解析 CJS 入口） */
 function headlessLibs(): typeof headlessLibsCache {
   if (headlessLibsCache !== undefined) return headlessLibsCache;
   try {
     const req = createRequire(import.meta.url);
-    const { Terminal } = req('@xterm/headless') as { Terminal: new (o: Record<string, unknown>) => HeadlessTerm };
-    const { SerializeAddon } = req('@xterm/addon-serialize') as { SerializeAddon: new () => SerializeAddonLike };
+    const { Terminal } = req('@xterm/headless') as {
+      Terminal: new (o: Record<string, unknown>) => HeadlessTerm;
+    };
+    const { SerializeAddon } = req('@xterm/addon-serialize') as {
+      SerializeAddon: new () => SerializeAddonLike;
+    };
     headlessLibsCache = { Terminal, SerializeAddon };
   } catch {
     headlessLibsCache = null; // 依赖不可用 → 快照降级为原始流（不影响终端可用）
@@ -214,7 +225,7 @@ interface Runtime {
 }
 
 /** 输出投递函数（按会话路由到 WS 订阅者） */
-export type TerminalEmitter = (sessionId: string, message: Record<string, unknown>) => void;
+type TerminalEmitter = (sessionId: string, message: Record<string, unknown>) => void;
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -332,7 +343,12 @@ export class TerminalManager implements TerminalService {
   /** 落盘存储（元数据 + 序列化历史）：进程重启后 list/snapshot 仍可还原（离线只读） */
   private readonly storage: TerminalPersistence;
 
-  constructor(deps: { emitter: TerminalEmitter; logger: Logger; isWindows: boolean; dataDir: string }) {
+  constructor(deps: {
+    emitter: TerminalEmitter;
+    logger: Logger;
+    isWindows: boolean;
+    dataDir: string;
+  }) {
     this.emit = deps.emitter;
     this.logger = deps.logger;
     this.isWindows = deps.isWindows;
@@ -372,7 +388,8 @@ export class TerminalManager implements TerminalService {
     const info: TerminalInfo = {
       id,
       sessionId: opts.sessionId,
-      title: opts.title?.trim() || `${creator === 'ai' ? '[AI] ' : ''}${interpreter.label} ${index}`,
+      title:
+        opts.title?.trim() || `${creator === 'ai' ? '[AI] ' : ''}${interpreter.label} ${index}`,
       interpreterLabel: interpreter.label,
       interpreterKind: interpreter.kind,
       creator,
@@ -583,7 +600,10 @@ export class TerminalManager implements TerminalService {
   }
 
   /** 写入管道 stdin（同样分块，避免单次超大写入） */
-  private writePipe(stdin: { write(data: string | Uint8Array): number | void }, data: string): void {
+  private writePipe(
+    stdin: { write(data: string | Uint8Array): number | void },
+    data: string,
+  ): void {
     if (data.length <= 8192) {
       stdin.write(data);
       return;
@@ -633,7 +653,11 @@ export class TerminalManager implements TerminalService {
         const entries = (await this.snapshotEntries(sid)).filter((e) => e.info.id !== id);
         await this.storage.save(sid, entries);
       })();
-      this.emit(sid, { type: 'terminal.closed', sessionId: sid, payload: { terminalId: id, sessionId: sid } });
+      this.emit(sid, {
+        type: 'terminal.closed',
+        sessionId: sid,
+        payload: { terminalId: id, sessionId: sid },
+      });
       return true;
     }
     rt.closed = true;
@@ -655,7 +679,9 @@ export class TerminalManager implements TerminalService {
     this.runtimes.delete(id);
     // 异步清除落盘条目（关闭后刷新不应复活该标签）；同时并入其余在线终端的最新缓冲
     void (async () => {
-      const entries = (await this.snapshotEntries(rt.info.sessionId)).filter((e) => e.info.id !== id);
+      const entries = (await this.snapshotEntries(rt.info.sessionId)).filter(
+        (e) => e.info.id !== id,
+      );
       await this.storage.save(rt.info.sessionId, entries);
     })();
     // 若关闭的是会话默认终端，同步清掉默认登记（下次 ensureDefault 会重建）
@@ -782,7 +808,11 @@ export class TerminalManager implements TerminalService {
    * Ctrl+C 兜底：窗口内 shell 没有产生新的完成 D、也没有回到提示符 → 命令不响应 SIGINT，
    * 强杀进程树并关闭终端（下次 terminal 工具经 ensureDefault 自动重建）。
    */
-  private ensureInterruptRecovered(rt: Runtime, beforeDCount: number, beforeBufferLen: number): void {
+  private ensureInterruptRecovered(
+    rt: Runtime,
+    beforeDCount: number,
+    beforeBufferLen: number,
+  ): void {
     if (rt.closed || this.runtimes.get(rt.info.id) !== rt) return;
     if (rt.dCount > beforeDCount) return;
     // 缓冲区尾部出现提示符也算 shell 已恢复（命令已结束，只是没有 D 标记）
@@ -841,7 +871,12 @@ export class TerminalManager implements TerminalService {
    * - 非 PTY 管道回退：唯一标记（纯文本流，行过滤不会造成屏幕模型分叉）；
    * - 信号中止：立即 Ctrl+C 并返回，不再等满超时。
    */
-  async run(id: string, command: string, timeoutMs?: number, signal?: AbortSignal): Promise<TerminalRunResult> {
+  async run(
+    id: string,
+    command: string,
+    timeoutMs?: number,
+    signal?: AbortSignal,
+  ): Promise<TerminalRunResult> {
     this.commandCounts.set(id, (this.commandCounts.get(id) ?? 0) + 1);
     try {
       return await this.runCore(id, command, timeoutMs, signal);
@@ -858,7 +893,12 @@ export class TerminalManager implements TerminalService {
   }
 
   /** run 的实际实现：执行一条命令并等待完成（结算策略见上方 JSDoc） */
-  private async runCore(id: string, command: string, timeoutMs?: number, signal?: AbortSignal): Promise<TerminalRunResult> {
+  private async runCore(
+    id: string,
+    command: string,
+    timeoutMs?: number,
+    signal?: AbortSignal,
+  ): Promise<TerminalRunResult> {
     const rt = this.runtimes.get(id);
     if (!rt) throw new Error(t('terminal.notFound', { id }));
     if (!command || !command.trim()) throw new Error(t('terminal.commandRequired'));
@@ -1033,7 +1073,8 @@ export class TerminalManager implements TerminalService {
     let outputRef: string | undefined;
     if (cleaned.length > 8000 || totalLines > 120) {
       outputRef =
-        (await saveTerminalOutput(this.dataDir, rt.info.sessionId, rt.info.id, cleaned)) ?? undefined;
+        (await saveTerminalOutput(this.dataDir, rt.info.sessionId, rt.info.id, cleaned)) ??
+        undefined;
     }
 
     return {
@@ -1091,7 +1132,14 @@ export class TerminalManager implements TerminalService {
         scrollback: HEADLESS_SCROLLBACK,
         allowProposedApi: true,
         convertEol: false,
-        ...(this.isWindows ? { windowsPty: { backend: 'conpty', buildNumber: Number.isFinite(build) ? build : 19045 } } : {}),
+        ...(this.isWindows
+          ? {
+              windowsPty: {
+                backend: 'conpty',
+                buildNumber: Number.isFinite(build) ? build : 19045,
+              },
+            }
+          : {}),
       });
     } catch {
       return null;
@@ -1173,7 +1221,10 @@ export class TerminalManager implements TerminalService {
    * - bash/zsh：source（状态持久化）
    * 任何失败返回 null（回退为直接提交原命令）。
    */
-  private prepareScriptFile(rt: Runtime, command: string): { command: string; file: string } | null {
+  private prepareScriptFile(
+    rt: Runtime,
+    command: string,
+  ): { command: string; file: string } | null {
     try {
       const dir = join(this.dataDir, 'terminal', 'cmds', rt.info.id);
       mkdirSync(dir, { recursive: true });
@@ -1203,7 +1254,10 @@ export class TerminalManager implements TerminalService {
    * 落地 shell 集成注入：写 rc 文件（bash --rcfile / zsh ZDOTDIR）并把占位符替换为真实路径；
    * 任何失败都静默降级（终端仍可用，只是没有不可见完成标记）。
    */
-  private materializeIntegration(id: string, integration: ShellIntegration): {
+  private materializeIntegration(
+    id: string,
+    integration: ShellIntegration,
+  ): {
     extraArgs: string[];
     env: Record<string, string>;
     rcDir: string | null;
@@ -1281,7 +1335,10 @@ export class TerminalManager implements TerminalService {
   }
 
   private spawn(cmd: string[], opts: Record<string, unknown>): SubprocessLike {
-    const spawn = Bun.spawn as unknown as (c: string[], o: Record<string, unknown>) => SubprocessLike;
+    const spawn = Bun.spawn as unknown as (
+      c: string[],
+      o: Record<string, unknown>,
+    ) => SubprocessLike;
     return spawn(cmd, opts);
   }
 
@@ -1435,11 +1492,7 @@ export class TerminalManager implements TerminalService {
     // 小数据快速路径：键盘回显等低延迟场景立即发送（8ms 节流），
     // 大流量仍走 24ms 合批，避免帧数膨胀。
     const now = Date.now();
-    if (
-      data.length <= 256 &&
-      rt.pendingEmit.length <= 4096 &&
-      now - rt.lastEmitAt >= 8
-    ) {
+    if (data.length <= 256 && rt.pendingEmit.length <= 4096 && now - rt.lastEmitAt >= 8) {
       this.flushEmit(rt);
       return;
     }
@@ -1669,10 +1722,7 @@ export class TerminalManager implements TerminalService {
     rt.info = { ...rt.info, running: false, exitCode: code };
     // 等待输出流读尽（PTY 立即 resolve；管道最多 200ms），再 flush 解码器剩余字节。
     // 旧实现进程 exit 后立即结算，管道模式的尾部输出与最后一个被分片切开的多字节字符会丢失。
-    await Promise.race([
-      rt.streamsDone,
-      new Promise<void>((resolve) => setTimeout(resolve, 200)),
-    ]);
+    await Promise.race([rt.streamsDone, new Promise<void>((resolve) => setTimeout(resolve, 200))]);
     const tail = rt.decoder.decode();
     if (tail) this.append(rt, tail);
     this.flushEmit(rt);

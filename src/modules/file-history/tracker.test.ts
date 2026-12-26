@@ -3,11 +3,13 @@
 // 降级开关（enabled / transcriptEnabled）、copy 正规登记（UUID entryId）、
 // terminal 事后回填备份、变更失败不 commit。
 
-import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Logger, Environment } from '../../core/types';
+
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+
+import type { Environment, Logger } from '../../core/types';
 import { FileHistoryServiceImpl } from './service';
 import { DEFAULT_FILE_HISTORY_CONFIG, type FileHistoryConfig } from './types';
 
@@ -50,7 +52,12 @@ describe('track/commit 统一协议', () => {
     const file = join(dataDir, 'f.txt');
     writeFileSync(file, 'v1', 'utf8');
 
-    const tracker = await svc.track({ sessionId: SESSION, absPath: file, toolCallId: 'c1', toolName: 'write' });
+    const tracker = await svc.track({
+      sessionId: SESSION,
+      absPath: file,
+      toolCallId: 'c1',
+      toolName: 'write',
+    });
     expect(tracker.receipt.backedUp).toBe(true);
     expect(tracker.receipt.operation).toBe('overwrite');
     expect(tracker.receipt.hash).toHaveLength(64);

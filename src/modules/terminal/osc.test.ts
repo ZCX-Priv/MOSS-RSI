@@ -2,8 +2,9 @@
 // OscScanner 单测：A/D 识别、退出码、nonce 防伪、BEL/ST 两种终止符、跨分片续接。
 // 运行：bun test src/modules/terminal/osc.test.ts
 
-import { describe, it, expect } from 'bun:test';
-import { OscScanner, makeNonce } from './osc';
+import { describe, expect, it } from 'bun:test';
+
+import { makeNonce, OscScanner } from './osc';
 
 const BEL = '\u0007';
 const ST = '\u001b\\';

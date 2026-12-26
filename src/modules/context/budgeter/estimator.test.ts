@@ -1,14 +1,15 @@
 // src/modules/context/budgeter/estimator.test.ts
 // 字节估算测试：UTF-8 口径（含多字节 CJK 与 emoji 代理对）、消息级文本字节构成。
 
-import { describe, test, expect } from 'bun:test';
-import {
-  estimateTextBytes,
-  estimateMessageBytes,
-  estimateMessageTokens,
-  estimateMessagesTokens,
-} from './estimator';
+import { describe, expect, test } from 'bun:test';
+
 import type { ContextMessage } from '../types';
+import {
+  estimateMessageBytes,
+  estimateMessagesTokens,
+  estimateMessageTokens,
+  estimateTextBytes,
+} from './estimator';
 
 describe('estimator（字节口径）', () => {
   test('estimateTextBytes：与 Buffer.byteLength(utf8) 一致', () => {
@@ -31,9 +32,7 @@ describe('estimator（字节口径）', () => {
       toolCallId: 'call_1',
       name: 'read',
     };
-    expect(estimateMessageBytes(withTool)).toBe(
-      minimal - 6 + 1 + 'call_1'.length + 'read'.length,
-    );
+    expect(estimateMessageBytes(withTool)).toBe(minimal - 6 + 1 + 'call_1'.length + 'read'.length);
 
     const withCalls: ContextMessage = {
       role: 'assistant',

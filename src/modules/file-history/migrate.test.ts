@@ -2,17 +2,12 @@
 // 目录布局迁移单元测试：旧布局完整迁入、backupPath 前缀重写（含正斜杠/大小写容错）、
 // 幂等重入、损坏 JSONL 行容错、新旧并存合并策略、全新安装零操作。
 
-import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
-import {
-  mkdtempSync,
-  rmSync,
-  mkdirSync,
-  writeFileSync,
-  existsSync,
-  readFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+
 import type { Logger } from '../../core/types';
 import { migrateLegacyLayout } from './migrate';
 import { readEntries } from './transcript';
@@ -65,7 +60,7 @@ function makeEntry(overrides: Partial<FileHistoryEntry>): FileHistoryEntry {
 /** 模拟 appendEntry 的序列化行为写 transcript 文件 */
 function writeTranscript(path: string, entries: FileHistoryEntry[]): void {
   mkdirSync(dirname(path), { recursive: true });
-  const lines = entries.map(e => JSON.stringify(e).replace(/\n/g, '\\n')).join('\n') + '\n';
+  const lines = entries.map((e) => JSON.stringify(e).replace(/\n/g, '\\n')).join('\n') + '\n';
   writeFileSync(path, lines, 'utf8');
 }
 
@@ -156,10 +151,14 @@ describe('migrateLegacyLayout', () => {
     const result = migrateLegacyLayout({ dataDir }, logger);
 
     // 同名保留新位置版本，不同名迁入
-    expect(readFileSync(join(dataDir, 'file-history', 'backups', 'shared.bak'), 'utf8')).toBe('new-version');
+    expect(readFileSync(join(dataDir, 'file-history', 'backups', 'shared.bak'), 'utf8')).toBe(
+      'new-version',
+    );
     expect(existsSync(join(dataDir, 'file-history', 'backups', 'only-old.bak'))).toBe(true);
     // transcript 同名跳过：新位置版本原样保留
-    expect(readFileSync(join(dataDir, 'file-history', 'transcripts', 's1.jsonl'), 'utf8')).toBe('{"new":true}\n');
+    expect(readFileSync(join(dataDir, 'file-history', 'transcripts', 's1.jsonl'), 'utf8')).toBe(
+      '{"new":true}\n',
+    );
     expect(result.skipped).toContain('backups/shared.bak');
     expect(result.skipped).toContain('s1.jsonl');
     // 旧 backups 目录因存在跳过项而保留，下次启动继续幂等处理
@@ -190,11 +189,11 @@ describe('migrateLegacyLayout', () => {
     const entries = readEntries(join(dataDir, 'file-history', 'transcripts', 's3.jsonl'));
     expect(entries).toHaveLength(3);
     // 正斜杠前缀重写为平台原生分隔符的新路径
-    const fwd = entries.find(e => e.id === 'fwd');
+    const fwd = entries.find((e) => e.id === 'fwd');
     expect(fwd?.backupPath).toBe(join(dataDir, 'file-history', 'backups', 'f.bak'));
     // null 与非旧前缀路径原样保留
-    expect(entries.find(e => e.id === 'nullbp')?.backupPath).toBeNull();
-    expect(entries.find(e => e.id === 'outside')?.backupPath).toBe(outside);
+    expect(entries.find((e) => e.id === 'nullbp')?.backupPath).toBeNull();
+    expect(entries.find((e) => e.id === 'outside')?.backupPath).toBe(outside);
     expect(result.rewroteEntries).toBe(1);
   });
 });

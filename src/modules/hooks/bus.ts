@@ -4,16 +4,17 @@
 // fail-open：任何钩子失败按放行处理 + 告警日志（用户扩展不能瘫痪主循环）。
 
 import { Glob } from 'bun';
+
 import type { Environment, Logger } from '../../core/types';
 import { executeHook } from './executor';
 import { globalHooksDir, listHooks, projectHooksDir } from './storage';
-import { BLOCKABLE_EVENTS } from './types';
 import type { HookDispatchResult, HookEvent, HookInput, ScopedHookRecord } from './types';
+import { BLOCKABLE_EVENTS } from './types';
 
 /** 执行历史环形缓冲容量 */
 const HISTORY_LIMIT = 200;
 
-export interface HookBusDeps {
+interface HookBusDeps {
   env: Environment;
   logger: Logger;
   /** 默认超时 ms */
@@ -66,7 +67,10 @@ export class HookBus {
    * 派发事件：收集匹配钩子 → 串行执行 → 聚合决策。
    * 任一 deny 即 deny（仅阻止型事件）；SessionStart/Stop 的 stdout 聚合为 contextText。
    */
-  async dispatch(event: HookEvent, input: Omit<HookInput, 'event' | 'timestamp'>): Promise<HookDispatchResult> {
+  async dispatch(
+    event: HookEvent,
+    input: Omit<HookInput, 'event' | 'timestamp'>,
+  ): Promise<HookDispatchResult> {
     const fullInput: HookInput = {
       ...input,
       event,
@@ -75,14 +79,14 @@ export class HookBus {
 
     // 双作用域收集启用且事件匹配的钩子（项目级优先执行）
     const globalHooks = listHooks(globalHooksDir(this.env), 'global').filter(
-      h => h.enabled && h.event === event,
+      (h) => h.enabled && h.event === event,
     );
     const projectHooks = listHooks(projectHooksDir(input.cwd), 'project').filter(
-      h => h.enabled && h.event === event,
+      (h) => h.enabled && h.event === event,
     );
     const candidates: Array<{ hook: ScopedHookRecord; dir: string }> = [
-      ...projectHooks.map(hook => ({ hook, dir: projectHooksDir(input.cwd) })),
-      ...globalHooks.map(hook => ({ hook, dir: globalHooksDir(this.env) })),
+      ...projectHooks.map((hook) => ({ hook, dir: projectHooksDir(input.cwd) })),
+      ...globalHooks.map((hook) => ({ hook, dir: globalHooksDir(this.env) })),
     ];
 
     const matched = candidates.filter(({ hook }) =>

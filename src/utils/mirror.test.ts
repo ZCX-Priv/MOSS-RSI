@@ -1,15 +1,16 @@
 // src/utils/mirror.test.ts
 // 多镜像测速选源的单测：全程注入 fetch stub，不触网。
 
-import { describe, test, expect, beforeEach } from 'bun:test';
+import { beforeEach, describe, expect, test } from 'bun:test';
+
 import {
-  GITHUB_ASSET_MIRRORS,
   cachedRankMirrors,
   clearMirrorCache,
+  GITHUB_ASSET_MIRRORS,
   githubAssetCandidates,
+  type MirrorCandidate,
   mirrorLabel,
   rankMirrors,
-  type MirrorCandidate,
 } from './mirror';
 
 type FetchLike = typeof fetch;
@@ -24,7 +25,7 @@ function makeFetch(handler: (url: string, init?: RequestInit) => Promise<Respons
 }
 
 function delay(ms: number): Promise<void> {
-  return new Promise(resolve => setTimeout(resolve, ms));
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /** 单块固定字节数的响应体（读一次即结束）。 */
@@ -72,7 +73,7 @@ describe('githubAssetCandidates / mirrorLabel', () => {
     expect(cands.length).toBe(GITHUB_ASSET_MIRRORS.length);
     expect(cands[0]?.url).toBe(raw);
     expect(cands[0]?.id).toBe('github.com');
-    expect(new Set(cands.map(c => c.url)).size).toBe(cands.length);
+    expect(new Set(cands.map((c) => c.url)).size).toBe(cands.length);
   });
 
   test('mirrorLabel 取主机名，非法 URL 原样返回', () => {
@@ -88,7 +89,7 @@ describe('rankMirrors：排序口径', () => {
     { id: 'A', url: 'https://a.example/low-latency' },
     { id: 'B', url: 'https://b.example/high-throughput' },
   ];
-  const fetchImpl = makeFetch(async url => {
+  const fetchImpl = makeFetch(async (url) => {
     if (url.includes('low-latency')) {
       await delay(5);
       return singleChunkResponse(64);
@@ -99,7 +100,7 @@ describe('rankMirrors：排序口径', () => {
 
   test('throughput：吞吐高者在前', async () => {
     const ranked = await rankMirrors(cands, { fetchImpl, probeBytes: 4096, maxMs: 500 });
-    expect(ranked.map(r => r.id)).toEqual(['B', 'A']);
+    expect(ranked.map((r) => r.id)).toEqual(['B', 'A']);
     expect(ranked[0]?.ok).toBe(true);
     expect(ranked[0]?.bytes).toBe(1024);
   });
@@ -111,7 +112,7 @@ describe('rankMirrors：排序口径', () => {
       maxMs: 500,
       metric: 'latency',
     });
-    expect(ranked.map(r => r.id)).toEqual(['A', 'B']);
+    expect(ranked.map((r) => r.id)).toEqual(['A', 'B']);
   });
 });
 
@@ -123,7 +124,7 @@ describe('rankMirrors：失败源与提前取消', () => {
       { id: 'ok2', url: 'https://ok2.example/a' },
       { id: 'bad2', url: 'https://bad2.example/a' },
     ];
-    const fetchImpl = makeFetch(async url => {
+    const fetchImpl = makeFetch(async (url) => {
       if (url.includes('bad1')) return new Response('nope', { status: 500 });
       if (url.includes('bad2')) throw new Error('boom');
       await delay(3);
@@ -132,9 +133,14 @@ describe('rankMirrors：失败源与提前取消', () => {
     const ranked = await rankMirrors(cands, { fetchImpl, probeBytes: 4096, maxMs: 500 });
     // 两个可用源在前（同为 3ms/256B，彼此相对顺序受毫秒抖动影响，故按集合校验）；
     // 失败源落到尾部且保持入参顺序
-    expect(ranked.slice(0, 2).map(r => r.id).sort()).toEqual(['ok1', 'ok2']);
-    expect(ranked.slice(2).map(r => r.id)).toEqual(['bad1', 'bad2']);
-    expect(ranked.slice(0, 2).every(r => r.ok)).toBe(true);
+    expect(
+      ranked
+        .slice(0, 2)
+        .map((r) => r.id)
+        .sort(),
+    ).toEqual(['ok1', 'ok2']);
+    expect(ranked.slice(2).map((r) => r.id)).toEqual(['bad1', 'bad2']);
+    expect(ranked.slice(0, 2).every((r) => r.ok)).toBe(true);
     expect(ranked[2]?.error).toContain('HTTP 500');
     expect(ranked[3]?.error).toContain('boom');
   });
@@ -179,19 +185,27 @@ describe('cachedRankMirrors：缓存与单飞', () => {
     });
     const build = (): MirrorCandidate[] => [{ id: 'a', url: 'https://a.example/x' }];
 
-    const first = await cachedRankMirrors('ttl-key', build, { fetchImpl, probeBytes: 4096, maxMs: 500 });
+    const first = await cachedRankMirrors('ttl-key', build, {
+      fetchImpl,
+      probeBytes: 4096,
+      maxMs: 500,
+    });
     const afterFirst = calls;
-    const second = await cachedRankMirrors('ttl-key', build, { fetchImpl, probeBytes: 4096, maxMs: 500 });
+    const second = await cachedRankMirrors('ttl-key', build, {
+      fetchImpl,
+      probeBytes: 4096,
+      maxMs: 500,
+    });
 
     expect(afterFirst).toBe(1);
     expect(calls).toBe(1);
-    expect(second.map(r => r.id)).toEqual(first.map(r => r.id));
+    expect(second.map((r) => r.id)).toEqual(first.map((r) => r.id));
   });
 
   test('并发同 key 只探测一次（单飞）', async () => {
     let calls = 0;
     let release!: () => void;
-    const gate = new Promise<void>(resolve => {
+    const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
     const fetchImpl = makeFetch(async () => {
@@ -219,8 +233,12 @@ describe('cachedRankMirrors：缓存与单飞', () => {
     });
     const build = (): MirrorCandidate[] => [{ id: 'a', url: 'https://a.example/x' }];
 
-    const first = await cachedRankMirrors('fail-key', build, { fetchImpl, probeBytes: 4096, maxMs: 500 });
-    expect(first.every(r => !r.ok)).toBe(true);
+    const first = await cachedRankMirrors('fail-key', build, {
+      fetchImpl,
+      probeBytes: 4096,
+      maxMs: 500,
+    });
+    expect(first.every((r) => !r.ok)).toBe(true);
     const before = calls;
     await cachedRankMirrors('fail-key', build, { fetchImpl, probeBytes: 4096, maxMs: 500 });
     expect(calls).toBeGreaterThan(before);

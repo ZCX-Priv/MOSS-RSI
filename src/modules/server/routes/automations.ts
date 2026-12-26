@@ -10,10 +10,10 @@
 // POST   /api/automations/:id/resume   —— 恢复
 // GET    /api/automations/:id/history  —— 历史
 
-import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
+import { ErrorCode } from '../../../core/error-codes';
 import type { ServiceRegistry } from '../../../core/types';
 import type { AutomationService } from '../../automation';
-import { ErrorCode } from '../../../core/error-codes';
+import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
 
 function resolveService(services: ServiceRegistry): AutomationService | null {
   return services.tryResolve<AutomationService>('automation.service');

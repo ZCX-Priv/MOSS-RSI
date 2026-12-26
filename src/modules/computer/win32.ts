@@ -10,7 +10,7 @@
 
 import { Buffer } from 'node:buffer';
 
-export interface NativeWindowBounds {
+interface NativeWindowBounds {
   x: number;
   y: number;
   width: number;
@@ -97,8 +97,7 @@ const TRANSIENT_CLASS_RE =
  * 这类窗口可见、与内容浮层重叠、面积也不小，但不是用户目标；
  * 一旦被当成浮层，截图与 UIA 树会落到空壳窗口上。
  */
-const FRAMEWORK_HELPER_CLASS_RE =
-  /^Qt[\d.]*QWindow(?:PopupDropShadowSaveBits|ToolTipSaveBits)$/i;
+const FRAMEWORK_HELPER_CLASS_RE = /^Qt[\d.]*QWindow(?:PopupDropShadowSaveBits|ToolTipSaveBits)$/i;
 
 /** 原生枚举是否已就绪（未就绪时调用方应回退 cua list_windows） */
 export function isNativeWindowEnumerationAvailable(): boolean {
@@ -161,7 +160,7 @@ export async function initNativeWindows(): Promise<boolean> {
 }
 
 /** 是否为框架辅助窗口类（Qt 弹出阴影/保存位图等，不能作为操作目标） */
-export function isFrameworkHelperWindowClass(className: string): boolean {
+function isFrameworkHelperWindowClass(className: string): boolean {
   return FRAMEWORK_HELPER_CLASS_RE.test(className);
 }
 

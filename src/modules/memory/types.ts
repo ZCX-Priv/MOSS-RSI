@@ -64,7 +64,7 @@ export interface ScopedMemoryRecord extends MemoryRecord {
 }
 
 /** 召回分数构成（可观测：设置页/记忆搜索展示相关度与分项） */
-export interface MemoryScoreBreakdown {
+interface MemoryScoreBreakdown {
   /** 字段加权 BM25 原始分 */
   bm25: number;
   /** 短语精确命中倍数（1 = 未命中） */

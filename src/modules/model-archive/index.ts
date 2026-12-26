@@ -3,12 +3,12 @@
 // 注册 ServiceNames.MODEL_ARCHIVE；模块初始化只做服务装配（不读盘、不联网）。
 
 import { flattenModels } from '../../core/provider-utils';
-import { ServiceNames } from '../../core/types';
 import type { Module, ModuleContext } from '../../core/types';
+import { ServiceNames } from '../../core/types';
 import type { LLMRouter } from '../contracts';
-import { ModelArchiveStore, normalizeArchiveText } from './store';
 import { generateArchive } from './generator';
 import { selectForTask } from './selector';
+import { ModelArchiveStore, normalizeArchiveText } from './store';
 import type {
   ArchiveGenerateInput,
   ArchiveGenEvent,

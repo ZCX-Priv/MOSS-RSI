@@ -18,7 +18,7 @@ export interface NudgeDecision {
   ratio: number;
 }
 
-export interface NudgeInput {
+interface NudgeInput {
   /** 上次 nudge 水位（无则 undefined） */
   state?: ContextNudgeState;
   /** 当前有效占用 token */

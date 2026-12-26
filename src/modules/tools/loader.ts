@@ -5,17 +5,18 @@
 //   - 静态：export default { execute: async (params, ctx) => {...} }
 //   - 工厂：export default function createExecute(env) { return { execute: ... } }
 
-import { t, getBackendLocale } from '../../core/i18n';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+
+import { getBackendLocale, t } from '../../core/i18n';
 import type { Environment, Logger } from '../../core/types';
-import type { Tool, ToolAnnotations, JSONSchema, ToolConfigManifest } from './types';
+import type { JSONSchema, Tool, ToolAnnotations, ToolConfigManifest } from './types';
 
 // 类型定义已迁移至 types.ts，此处 re-export 保持兼容
 export type { ToolConfigManifest } from './types';
 
 /** tool.json 的完整结构 */
-export interface ToolManifest {
+interface ToolManifest {
   name: string;
   description: string;
   /** 英文描述（可选；en locale 时替代 description） */
@@ -145,7 +146,7 @@ export async function loadToolFromDir(
 }
 
 /** 单个工具实现的惰性加载器（首次 execute 时才 import index.ts，之后复用） */
-export function createLazyImplLoader(
+function createLazyImplLoader(
   dir: string,
   env: Environment,
   logger: Logger,

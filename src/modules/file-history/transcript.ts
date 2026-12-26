@@ -4,10 +4,12 @@
 // 支持：追加、读取全部、移除最后 N 条（undo）、按 id 单条/批量移除。
 // 重写统一走 atomicWriteFile（tmp + fsync + rename），中断不损坏。
 
-import { existsSync, readFileSync, mkdirSync, appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import type { FileHistoryEntry } from './types';
+
 import { atomicWriteFile } from '../../utils/fs-atomic';
+import type { FileHistoryEntry } from './types';
 
 /**
  * 追加一条历史记录到 transcript。
@@ -20,14 +22,35 @@ export function appendEntry(transcriptPath: string, entry: FileHistoryEntry): vo
   try {
     mkdirSync(dirname(transcriptPath), { recursive: true });
   } catch (err) {
-    throw new Error(`transcript: failed to mkdir ${dirname(transcriptPath)}: ${err instanceof Error ? err.message : err}`);
+    throw new Error(
+      `transcript: failed to mkdir ${dirname(transcriptPath)}: ${err instanceof Error ? err.message : err}`,
+    );
   }
   try {
     const line = JSON.stringify(entry);
     appendFileSync(transcriptPath, line + '\n', 'utf8');
   } catch (err) {
-    throw new Error(`transcript: failed to append ${transcriptPath}: ${err instanceof Error ? err.message : err}`);
+    throw new Error(
+      `transcript: failed to append ${transcriptPath}: ${err instanceof Error ? err.message : err}`,
+    );
   }
+}
+
+/** 逐行解析 JSONL 内容；损坏行（JSON 解析失败）跳过，不抛错（容错）。 */
+function parseEntries(raw: string): FileHistoryEntry[] {
+  const lines = raw.split('\n').filter((l) => l.trim().length > 0);
+  const entries: FileHistoryEntry[] = [];
+  for (const line of lines) {
+    try {
+      // 直接 JSON.parse：行内容即 stringify 产物（旧版 replace(/\\n/g) 会把
+      // diff 转义换行与 Windows 路径中的 \n 模式还原成裸换行，破坏 JSON）
+      const entry = JSON.parse(line) as FileHistoryEntry;
+      entries.push(entry);
+    } catch {
+      // 跳过损坏行
+    }
+  }
+  return entries;
 }
 
 /**
@@ -43,19 +66,21 @@ export function readEntries(transcriptPath: string): FileHistoryEntry[] {
   } catch {
     return [];
   }
-  const lines = raw.split('\n').filter(l => l.trim().length > 0);
-  const entries: FileHistoryEntry[] = [];
-  for (const line of lines) {
-    try {
-      // 直接 JSON.parse：行内容即 stringify 产物（旧版 replace(/\\n/g) 会把
-      // diff 转义换行与 Windows 路径中的 \n 模式还原成裸换行，破坏 JSON）
-      const entry = JSON.parse(line) as FileHistoryEntry;
-      entries.push(entry);
-    } catch {
-      // 跳过损坏行
-    }
+  return parseEntries(raw);
+}
+
+/**
+ * 异步读取全部历史记录（启动期大历史扫描用，避免同步读盘长时间阻塞事件循环）。
+ * 文件不存在 / 读取失败返回空数组。
+ */
+export async function readEntriesAsync(transcriptPath: string): Promise<FileHistoryEntry[]> {
+  let raw: string;
+  try {
+    raw = await readFile(transcriptPath, 'utf8');
+  } catch {
+    return [];
   }
-  return entries;
+  return parseEntries(raw);
 }
 
 /** 原子重写 transcript（剩余条目） */
@@ -65,11 +90,13 @@ function rewriteEntries(transcriptPath: string, remaining: FileHistoryEntry[]): 
       // 全部移除：写空文件（保留文件存在，避免下次 append 时 mkdir）
       atomicWriteFile(transcriptPath, '', { fsync: true });
     } else {
-      const lines = remaining.map(e => JSON.stringify(e)).join('\n') + '\n';
+      const lines = remaining.map((e) => JSON.stringify(e)).join('\n') + '\n';
       atomicWriteFile(transcriptPath, lines, { fsync: true });
     }
   } catch (err) {
-    throw new Error(`transcript: failed to rewrite ${transcriptPath}: ${err instanceof Error ? err.message : err}`);
+    throw new Error(
+      `transcript: failed to rewrite ${transcriptPath}: ${err instanceof Error ? err.message : err}`,
+    );
   }
 }
 
@@ -103,7 +130,11 @@ export function peekActiveEntries(transcriptPath: string, n: number): FileHistor
  * 批量给条目打 rolledBackAt 标记（消息撤回回滚成功后调用，标记制：不物理删除）。
  * 原子重写；无命中时不落盘。
  */
-export function markEntriesRolledBack(transcriptPath: string, entryIds: Set<string>, at: string): void {
+export function markEntriesRolledBack(
+  transcriptPath: string,
+  entryIds: Set<string>,
+  at: string,
+): void {
   if (entryIds.size === 0) return;
   const entries = readEntries(transcriptPath);
   let changed = false;
@@ -137,16 +168,13 @@ export function clearRolledBackMarks(transcriptPath: string, entryIds: Set<strin
  * 移除指定 ID 的记录（用于 restore 单个条目）。
  * @returns 被移除的条目（若存在）
  */
-export function removeEntryById(
-  transcriptPath: string,
-  entryId: string,
-): FileHistoryEntry | null {
+export function removeEntryById(transcriptPath: string, entryId: string): FileHistoryEntry | null {
   const entries = readEntries(transcriptPath);
-  const idx = entries.findIndex(e => e.id === entryId);
+  const idx = entries.findIndex((e) => e.id === entryId);
   if (idx === -1) return null;
 
   const removed = entries[idx];
-  const remaining = entries.filter(e => e.id !== entryId);
+  const remaining = entries.filter((e) => e.id !== entryId);
   rewriteEntries(transcriptPath, remaining);
   return removed;
 }
@@ -161,8 +189,8 @@ export function removeEntriesByIds(
 ): FileHistoryEntry[] {
   if (entryIds.size === 0) return [];
   const entries = readEntries(transcriptPath);
-  const removed = entries.filter(e => entryIds.has(e.id));
-  const remaining = entries.filter(e => !entryIds.has(e.id));
+  const removed = entries.filter((e) => entryIds.has(e.id));
+  const remaining = entries.filter((e) => !entryIds.has(e.id));
   rewriteEntries(transcriptPath, remaining);
   return removed;
 }

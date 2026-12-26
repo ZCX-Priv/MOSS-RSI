@@ -2,9 +2,9 @@
 // HTTP 路由装配：匹配、鉴权、请求体解析、分发。
 
 import { t } from '../../core/i18n';
-import type { HttpRequest, HttpResponse, Route, RouteHandler } from './types';
 import type { ConfigService, Logger } from '../../core/types';
-import { StaticAssets } from './static-assets';
+import { type StaticAssets } from './static-assets';
+import type { HttpRequest, HttpResponse, Route, RouteHandler } from './types';
 
 interface CompiledRoute {
   method: string;
@@ -39,13 +39,20 @@ export class HttpRouter {
       handler: route.handler,
       auth: route.auth,
     });
-    this.logger.debug(t('server.routeRegistered', { method: route.method.toUpperCase(), pattern: route.pattern }));
+    this.logger.debug(
+      t('server.routeRegistered', { method: route.method.toUpperCase(), pattern: route.pattern }),
+    );
   }
 
   /**
    * 处理请求。返回 Response 对象供 Bun.serve fetch 回调使用。
    */
-  async handle(method: string, url: string, headers: Record<string, string>, body: string): Promise<{
+  async handle(
+    method: string,
+    url: string,
+    headers: Record<string, string>,
+    body: string,
+  ): Promise<{
     status: number;
     headers: Record<string, string>;
     body: unknown;

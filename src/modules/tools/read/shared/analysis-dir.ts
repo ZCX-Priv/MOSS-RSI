@@ -1,4 +1,4 @@
-// read/shared/analysis-dir.ts
+// src/modules/tools/read/shared/analysis-dir.ts
 // read 工具对 Office 文件的解析产物目录管理。
 //
 // 目录规则（用户确认）：
@@ -10,6 +10,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, normalize } from 'node:path';
+
 import { SYSTEM_SCOPE } from '../../../filesys/roots';
 
 /** 解析产物解析结果（一个文件对应一个哈希目录） */
@@ -89,13 +90,49 @@ export function countArtifactAssets(assetsDir: string): { images: number; videos
 
 /** 产物中视为「视频」的扩展名（与 handlers/video.ts 语义一致，不含 ts 播放列表） */
 const VIDEO_ASSET_EXTS = new Set([
-  'mp4', 'm4v', 'mov', 'qt', 'avi', 'wmv', 'asf', 'mkv', 'webm', 'flv', '3gp', '3g2', 'mpeg', 'mpg', 'ogv', 'rmvb',
+  'mp4',
+  'm4v',
+  'mov',
+  'qt',
+  'avi',
+  'wmv',
+  'asf',
+  'mkv',
+  'webm',
+  'flv',
+  '3gp',
+  '3g2',
+  'mpeg',
+  'mpg',
+  'ogv',
+  'rmvb',
 ]);
 
 /** 产物中视为「图片」的扩展名 */
 const IMAGE_ASSET_EXTS = new Set([
-  'png', 'jpg', 'jpeg', 'jfif', 'gif', 'webp', 'bmp', 'svg', 'ico', 'avif', 'apng', 'tiff', 'tif', 'heic', 'heif',
-  'emf', 'wmf', 'pbm', 'pgm', 'ppm', 'pnm', 'jp2', 'tga',
+  'png',
+  'jpg',
+  'jpeg',
+  'jfif',
+  'gif',
+  'webp',
+  'bmp',
+  'svg',
+  'ico',
+  'avif',
+  'apng',
+  'tiff',
+  'tif',
+  'heic',
+  'heif',
+  'emf',
+  'wmf',
+  'pbm',
+  'pgm',
+  'ppm',
+  'pnm',
+  'jp2',
+  'tga',
 ]);
 
 /** 写 meta.json（来源路径/哈希/类型/时间；失败静默，不影响主流程） */

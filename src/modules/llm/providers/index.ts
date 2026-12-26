@@ -3,10 +3,10 @@
 
 import { t } from '../../../core/i18n';
 import type { LLMProvider, ProviderFormat } from '../types';
-import { OpenAIChatProvider } from './openai-chat';
-import { OpenAIResponsesProvider } from './openai-responses';
 import { AnthropicProvider } from './anthropic';
 import { GeminiProvider } from './gemini';
+import { OpenAIChatProvider } from './openai-chat';
+import { OpenAIResponsesProvider } from './openai-responses';
 
 const registry = new Map<ProviderFormat, LLMProvider>();
 

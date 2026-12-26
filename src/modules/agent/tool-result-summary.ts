@@ -7,9 +7,9 @@
 //   - 提示词外部化为 agent/prompt/tool-result/summary.md，用户可覆盖。
 
 import type { Environment } from '../../core/types';
-import type { LLMRouter } from '../contracts';
-import type { ToolResultSummaryConfig } from '../context/types';
 import { loadPromptFileOrNull } from '../context/prompt-loader';
+import type { ToolResultSummaryConfig } from '../context/types';
+import type { LLMRouter } from '../contracts';
 import { effortToThinking, resolveAuxRequestModel } from './aux-model';
 
 /** 摘要过程中的工具结果模式 */
@@ -20,7 +20,7 @@ const SUMMARY_TIMEOUT_MS = 60_000;
 /** 工具参数序列化进摘要请求时的最大字符数 */
 const ARGS_PREVIEW_CHARS = 2000;
 
-export interface SummarizeToolResultInput {
+interface SummarizeToolResultInput {
   env: Environment;
   llm: LLMRouter;
   apiModels: Array<{ id: string; model: string }>;
@@ -49,10 +49,19 @@ function stringifyArgs(args: unknown): string {
  * 按配置生成工具结果摘要。
  * @returns 摘要文本；不满足摘要条件或失败时返回 null（调用方保留原文）。
  */
-export async function summarizeToolResult(
-  input: SummarizeToolResultInput,
-): Promise<string | null> {
-  const { env, llm, apiModels, config, mainRequestModel, toolName, args, text, isError, resultMode } = input;
+export async function summarizeToolResult(input: SummarizeToolResultInput): Promise<string | null> {
+  const {
+    env,
+    llm,
+    apiModels,
+    config,
+    mainRequestModel,
+    toolName,
+    args,
+    text,
+    isError,
+    resultMode,
+  } = input;
   if (!config.enabled || resultMode === 'original' || isError) return null;
   if (text.length < Math.max(0, config.minChars)) return null;
 

@@ -1,0 +1,642 @@
+/* UI/WebUI/src/styles/global.css */
+
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import './shadcn-tailwind.css';
+@import '@fontsource-variable/geist';
+
+/* GUI 专属层（UI/GUI）源码中的 Tailwind 类名一并纳入扫描 */
+@source "../../../GUI/src";
+
+@custom-variant dark (&:is(.dark *));
+
+/* 应用为 h-svh 固定视口布局（App 全树 overflow-hidden、内部容器自管理滚动），
+   文档级永不滚动：锁死 html/body 滚动条，根除任何阶段（boot/splash/App 渲染间隙）
+   滚动条闪现导致的视口宽度跳变（"加载完成后猛烈缩放"根因） */
+html,
+body {
+  overflow: hidden;
+}
+
+:root {
+  --radius: 0.625rem;
+
+  /* MOSS 品牌色 = 蓝色系，全站统一为深蓝 blue-600（夜间配置；消息气泡除外，气泡保留白昼浅蓝/夜间深蓝双套） */
+  --primary: oklch(0.546 0.245 263.4); /* blue-600 深蓝，实心填充面 */
+  --primary-foreground: oklch(0.985 0 0); /* 白字，深蓝底上对比度充足 */
+  --primary-strong: oklch(0.546 0.245 263.4); /* blue-600 强蓝：文字/图标/指示器（与夜间统一） */
+  --ring: oklch(0.546 0.245 263.4);
+
+  /* shadcn neutral 中性底色 */
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --chart-1: oklch(0.546 0.245 263.4);
+  --chart-2: oklch(0.546 0.245 263.4);
+  --chart-3: oklch(0.398 0.07 227);
+  --chart-4: oklch(0.828 0.189 84.429);
+  --chart-5: oklch(0.769 0.188 70.08);
+  --sidebar: oklch(0.985 0 0);
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-primary: oklch(0.546 0.245 263.4);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  /* 浅色侧边栏选中/hover：背景 0.985，选中 0.93（差 5.5% 明显可见）、hover 0.955（差 3%），
+     介于背景与选中之间——选中项始终最突出；旧值 0.97/0.978 与背景仅差 1.5%/0.7% 几乎不可见 */
+  --sidebar-accent: oklch(0.93 0 0);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-accent-hover: oklch(0.955 0 0);
+  --sidebar-border: oklch(0.922 0 0);
+  --sidebar-ring: oklch(0.546 0.245 263.4);
+}
+
+.dark {
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.546 0.245 263.4); /* blue-600 深蓝，夜间模式（与气泡 dark:bg-blue-600 一致） */
+  --primary-foreground: oklch(0.985 0 0); /* 白字，与亮色模式深蓝字相对 */
+  --primary-strong: oklch(0.546 0.245 263.4); /* blue-600 深蓝，与白昼统一：文字/图标/指示器 */
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.546 0.245 263.4);
+  --chart-1: oklch(0.546 0.245 263.4);
+  --chart-2: oklch(0.546 0.245 263.4);
+  --chart-3: oklch(0.398 0.07 227);
+  --chart-4: oklch(0.828 0.189 84.429);
+  --chart-5: oklch(0.769 0.188 70.08);
+  --sidebar: oklch(0.205 0 0);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: oklch(0.546 0.245 263.4);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.269 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  /* hover 专用：介于侧边栏背景(0.205)与选中色(0.269)之间，选中项始终最突出 */
+  --sidebar-accent-hover: oklch(0.237 0 0);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: oklch(0.546 0.245 263.4);
+}
+
+@theme inline {
+  --font-heading: var(--font-sans);
+  --font-sans: 'Geist Variable', sans-serif;
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-hover: var(--sidebar-accent-hover);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-primary-strong: var(--primary-strong);
+  /* 项目级色卡（theme-palette.ts 写入 --palette-*；此处映射为 Tailwind 语义色） */
+  --color-primary-text: var(--palette-primary-text);
+  --color-success: var(--palette-success);
+  --color-warning: var(--palette-warning);
+  --color-danger: var(--palette-danger);
+  --color-danger-strong: var(--palette-danger-strong);
+  --color-info: var(--palette-info);
+  --color-series-1: var(--palette-series-1);
+  --color-series-2: var(--palette-series-2);
+  --color-series-3: var(--palette-series-3);
+  --color-series-4: var(--palette-series-4);
+  --color-series-5: var(--palette-series-5);
+  --color-series-6: var(--palette-series-6);
+  --color-context-system: var(--palette-context-system);
+  --color-context-env: var(--palette-context-env);
+  --color-context-summary: var(--palette-context-summary);
+  --color-context-history: var(--palette-context-history);
+  --color-context-rules: var(--palette-context-rules);
+  --color-context-memory: var(--palette-context-memory);
+  --color-file-create: var(--palette-file-create);
+  --color-file-update: var(--palette-file-update);
+  --color-file-move: var(--palette-file-move);
+  --color-file-delete: var(--palette-file-delete);
+  --color-log-debug: var(--palette-log-debug);
+  --color-log-info: var(--palette-log-info);
+  --color-log-warn: var(--palette-log-warn);
+  --color-log-err: var(--palette-log-error);
+  --color-log-fatal: var(--palette-log-fatal);
+  --color-conn-online: var(--palette-conn-online);
+  --color-conn-pending: var(--palette-conn-pending);
+  --color-conn-offline: var(--palette-conn-offline);
+  --color-conn-error: var(--palette-conn-error);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  html {
+    @apply font-sans;
+  }
+}
+
+/* ===== 应用级基础（桌面端 App 体验） ===== */
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* 语言切换淡入淡出（I18nContext 加/移除 html.moss-locale-fading）：淡出 100ms + 淡入 100ms */
+#root {
+  transition: opacity 100ms ease-in-out;
+}
+html.moss-locale-fading #root {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  #root {
+    transition: none;
+  }
+}
+
+body {
+  /* 1rem = 根字号（由外观设置的「字号」档位写入 <html>）；不写死绝对 px，
+    否则设置「小/大」时正文不跟随（此前 body 固定 14px 导致字号设置对正文无效） */
+  font-size: 1rem;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* ============================================================
+   界面密度（设置 → 外观 → 界面密度）
+   ============================================================
+   Tailwind v4 的数字间距 utility（p-* / gap-* / size-* / h-* 等）统一编译为
+   calc(var(--spacing) * N)，默认 --spacing: .25rem。此处按档位覆写该变量即整体缩放间距。
+   特异性：html[data-density] (0,1,1) > :root (0,1,0)，无需 !important。
+   注意：--spacing 以 rem 为单位，故也随「字号」档位联动缩放（预期行为）。 */
+html[data-density='compact'] {
+  --spacing: 0.22rem;
+}
+html[data-density='comfortable'] {
+  --spacing: 0.28rem;
+}
+
+/* 全局隐藏原生滚动条；shadcn ScrollArea 自带 overlay 滚动条 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+  display: none;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+}
+
+/* 限高可滚动但隐藏滚动条（如工具调用展开块） */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none; /* IE/Edge */
+  scrollbar-width: none; /* Firefox */
+}
+
+/* diff 行：浏览器跳过视口外行的绘制（展开大 diff 时不再一次性绘制全部行） */
+.diff-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 18px;
+}
+
+/* 聊天消息区（消息 + AI 回复）：隐藏滚动条但保留滚动能力（与全局一致）。
+   曾一度显式展示可交互滚动条，现按需求隐藏，避免滚动条遮挡消息内容。
+   overflow-anchor: none —— 虚拟列表已用手动 anchorPrepend/前缀和修正 scrollTop，
+   浏览器原生滚动锚定会二次补偿，造成滚动中「突然变速/跳动」。
+   （注意：不要折叠为单条规则注释，保持两条规则各自的语义） */
+.task-scroll-area::-webkit-scrollbar {
+  display: none;
+}
+/* Firefox */
+.task-scroll-area {
+  scrollbar-width: none;
+  overflow-anchor: none;
+  /* 整列禁止横向滚动：overflow-y:auto 会让计算后的 overflow-x 也变成 auto，
+     一旦长思考预览/超长不可断词把 scrollWidth 撑大，触控板横向手势会把整个
+     会话区左右拖走（表现为布局左右跳动）。需要横向滚动的宽内容必须在自己的
+     容器内滚动（如思考预览行、代码块、表格）。 */
+  overflow-x: hidden;
+}
+
+/* 终端（xterm）移动端触摸滚动适配：
+   - touch-action: pan-y 允许在终端区域纵向触摸滚动（否则可能被父容器/外层的
+     touchmove 处理吞掉，表现为「执行前后无法滚动内容」）；
+   - overscroll-behavior: contain 阻止滚动穿透到外层消息区；
+   - -webkit-overflow-scrolling 提升 iOS/Android 惯性滚动体验。 */
+.xterm .xterm-viewport {
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* 消息区「按需渲染」已由自建虚拟列表（lib/virtual-list）接管（只挂载视口附近的消息），
+   原先的 content-visibility 兜底已移除：它与动态高度测量互相干扰。 */
+
+/* 等宽字体 */
+code,
+pre,
+.mono {
+  font-family: 'JetBrains Mono', 'Fira Code', 'SF Mono', 'Cascadia Code', Consolas, monospace;
+}
+
+/* ============================================================
+   内联 token 编辑器（/ 命令、@ 智能体、# 文件引用）
+   ============================================================
+   两套 chip 视觉：
+     .mchip            编辑器内（contenteditable=false 原子元素）
+     .mchip-inline     消息气泡内（只读 React 渲染，可点击）
+   宽度可以自由设计：contenteditable 里浏览器按真实 DOM 计算光标/选区，
+   不存在「覆盖层必须逐字符等宽」的约束。
+   亮暗模式全部走主题变量，不写死颜色。 */
+.mention-editor {
+  /* 行高不在此覆盖：交给 text-base/md:text-sm（与旧 Textarea 完全同源，避免整体变高） */
+  position: relative;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+/* 空内容占位符（data-empty 由 MentionEditor 命令式同步；仅含 <br> 也算空）
+   必须绝对定位：内联伪元素会占据文本流第一个位置，导致空态光标落在占位文本之后 */
+.mention-editor[data-empty='true']::before {
+  content: attr(data-placeholder);
+  position: absolute;
+  inset: 0;
+  padding: inherit;
+  color: var(--muted-foreground);
+  pointer-events: none;
+}
+/* IME 组合期隐藏占位符：拼音预编辑文本会先写入 DOM（input.isComposing=true），
+   此时不回落 onChange/触发判定，若仅靠 data-empty 会与预编辑文本叠字。
+   data-composing 由 MentionEditor 在组合开始置位、组合结束/普通输入时清除。
+   与上式同优先级（1 类 + 1 属性），靠源码顺序覆盖 ::before。 */
+.mention-editor[data-composing='true']::before {
+  display: none;
+}
+
+.mchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  height: 1.4em;
+  padding: 0 4px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  font-size: 0.92em;
+  line-height: 1;
+  vertical-align: text-bottom;
+  white-space: nowrap;
+  user-select: none;
+  cursor: default;
+}
+/* chip 图标宿主：svg（lucide / MaterialIcon）与 img（图片缩略图）通吃 */
+.mchip-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.15em;
+  height: 1.15em;
+  flex: none;
+  overflow: hidden;
+  border-radius: 2px;
+}
+.mchip-icon > * {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+.mchip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mchip--command {
+  color: oklch(0.55 0.2 300);
+  background: oklch(0.55 0.2 300 / 12%);
+  border-color: oklch(0.55 0.2 300 / 22%);
+}
+/* skill（/ 菜单里的技能项）：蓝 = blue-600，与菜单 text-blue-600 同语义 */
+.mchip--skill {
+  color: oklch(0.546 0.245 262.9);
+  background: oklch(0.546 0.245 262.9 / 12%);
+  border-color: oklch(0.546 0.245 262.9 / 22%);
+}
+.mchip--agent {
+  color: oklch(0.55 0.14 165);
+  background: oklch(0.55 0.14 165 / 12%);
+  border-color: oklch(0.55 0.14 165 / 22%);
+}
+.mchip--workspace {
+  color: oklch(0.58 0.16 70);
+  background: oklch(0.58 0.16 70 / 12%);
+  border-color: oklch(0.58 0.16 70 / 22%);
+}
+.mchip--file {
+  color: var(--foreground);
+  background: var(--muted);
+  border-color: var(--border);
+}
+.dark .mchip--command {
+  color: oklch(0.78 0.15 300);
+  background: oklch(0.78 0.15 300 / 16%);
+  border-color: oklch(0.78 0.15 300 / 28%);
+}
+.dark .mchip--skill {
+  color: oklch(0.78 0.16 262.9);
+  background: oklch(0.78 0.16 262.9 / 16%);
+  border-color: oklch(0.78 0.16 262.9 / 28%);
+}
+.dark .mchip--agent {
+  color: oklch(0.8 0.12 165);
+  background: oklch(0.8 0.12 165 / 16%);
+  border-color: oklch(0.8 0.12 165 / 28%);
+}
+.dark .mchip--workspace {
+  color: oklch(0.84 0.14 70);
+  background: oklch(0.84 0.14 70 / 16%);
+  border-color: oklch(0.84 0.14 70 / 28%);
+}
+
+/* 气泡内联 token：可点击（文件引用 → 右侧预览） */
+.mchip-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  margin: 0 1px;
+  padding: 0 4px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  font-size: 0.92em;
+  line-height: 1.5;
+  vertical-align: baseline;
+  white-space: nowrap;
+}
+.mchip-inline--command {
+  color: oklch(0.45 0.2 300);
+  background: oklch(0.55 0.2 300 / 14%);
+  border-color: oklch(0.55 0.2 300 / 24%);
+  font-weight: 500;
+}
+.mchip-inline--skill {
+  color: oklch(0.45 0.2 262.9);
+  background: oklch(0.546 0.245 262.9 / 14%);
+  border-color: oklch(0.546 0.245 262.9 / 24%);
+  font-weight: 500;
+}
+.mchip-inline--agent {
+  color: oklch(0.45 0.14 165);
+  background: oklch(0.55 0.14 165 / 14%);
+  border-color: oklch(0.55 0.14 165 / 24%);
+  font-weight: 500;
+}
+.mchip-inline--workspace {
+  color: oklch(0.48 0.16 70);
+  background: oklch(0.58 0.16 70 / 14%);
+  border-color: oklch(0.58 0.16 70 / 24%);
+  font-weight: 500;
+}
+.mchip-inline--file {
+  color: inherit;
+  background: rgb(0 0 0 / 6%);
+  border-color: rgb(0 0 0 / 8%);
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+.mchip-inline--file:hover {
+  background: rgb(0 0 0 / 12%);
+}
+.dark .mchip-inline--command {
+  color: oklch(0.85 0.13 300);
+  background: oklch(0.85 0.13 300 / 20%);
+  border-color: oklch(0.85 0.13 300 / 30%);
+}
+.dark .mchip-inline--skill {
+  color: oklch(0.85 0.14 262.9);
+  background: oklch(0.85 0.14 262.9 / 20%);
+  border-color: oklch(0.85 0.14 262.9 / 30%);
+}
+.dark .mchip-inline--agent {
+  color: oklch(0.87 0.11 165);
+  background: oklch(0.87 0.11 165 / 20%);
+  border-color: oklch(0.87 0.11 165 / 30%);
+}
+.dark .mchip-inline--workspace {
+  color: oklch(0.9 0.12 70);
+  background: oklch(0.9 0.12 70 / 20%);
+  border-color: oklch(0.9 0.12 70 / 30%);
+}
+.dark .mchip-inline--file {
+  background: rgb(255 255 255 / 12%);
+  border-color: rgb(255 255 255 / 16%);
+}
+.dark .mchip-inline--file:hover {
+  background: rgb(255 255 255 / 20%);
+}
+
+/* ============================================================
+   主题切换过渡（View Transitions API 圆形扩散揭示）
+   ============================================================
+   分工：扩散动画由 JS（lib/themeTransition.ts）用 WAAPI 对
+   ::view-transition-new(root) 做 clip-path 圆形揭示全权驱动；此处只负责
+   关掉浏览器默认的交叉淡化（否则旧快照同时淡出会透出底色）。
+   mix-blend-mode 复位为 normal：默认值 plus-lighter 仅适配双层淡化，
+   单向揭示下会产生错误提亮。
+
+   减弱动效无需在此处理：JS 守卫已直接跳过 startViewTransition。 */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+/* 旧主题快照静止垫底，新主题从扩散原点圆形擦入 */
+::view-transition-old(root) {
+  z-index: 1;
+}
+::view-transition-new(root) {
+  z-index: 2;
+}
+
+/* ============================================================
+   返回底部按钮：跑马灯（追逐式边缘灯光）
+   实测像素的 SVG rect(rx=半高) 1:1 贴合胶囊边缘；pathLength=100
+   归一化周长，dashoffset 0→-100 线性动画 ⇒ 光弧沿边缘**匀速**
+   奔跑（弧长线性，不受直线段/圆角几何差异影响）。
+   .is-on 控制随流式状态淡入淡出；熄灭时暂停奔跑省重绘；
+   减弱动效：停止奔跑，保留静态光弧。
+   ============================================================ */
+@keyframes marquee-run {
+  to {
+    stroke-dashoffset: -100;
+  }
+}
+
+/* 安装按钮内的半透明跑动进度条（RunningBar 组件） */
+@keyframes moss-running-bar {
+  from {
+    transform: translateX(-120%);
+  }
+  to {
+    transform: translateX(320%);
+  }
+}
+
+.marquee-ring {
+  position: absolute;
+  inset: -6px; /* 与组件 RING_PAD 一致：为描边与辉光留出外扩空间 */
+  overflow: visible;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+.marquee-ring.is-on {
+  opacity: 1;
+}
+.marquee-ring:not(.is-on) .marquee-run {
+  animation-play-state: paused;
+}
+.marquee-run {
+  stroke: var(--primary-strong);
+  stroke-opacity: 0.85;
+  stroke-width: 1;
+  stroke-linecap: round;
+  stroke-dasharray: 8 92;
+  filter: drop-shadow(0 0 1.5px var(--primary));
+  animation: marquee-run 1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .marquee-run {
+    animation: none;
+  }
+}
+
+/* ============================================================
+   动画开关（设置 → 外观 → 动画）
+   ============================================================
+   机制：useAnimationClass 把开关状态映射到 <html> class——
+     anim-off        总关（用户关闭总开关 或 系统减弱动态效果）
+     anim-<cat>-off  分关（route/message/list/stat/hub）
+   禁用方式：时长压缩到 0.01ms（而非 animation:none），
+   保留最终帧/填充状态，避免停用动画时的布局与可见性跳变。
+   系统级 prefers-reduced-motion 由 JS 实时监听驱动开关禁用态，
+   此处 @media 兜底作为最后一道防线。 */
+html.anim-off *,
+html.anim-off *::before,
+html.anim-off *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+html.anim-route-off .anim-route,
+html.anim-msg-off .anim-msg,
+html.anim-list-off .anim-list,
+html.anim-stat-off .anim-stat,
+html.anim-hub-off .anim-hub,
+html.anim-panel-off .anim-panel {
+  animation-duration: 0.01ms !important;
+  transition-duration: 0.01ms !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ============================================================
+   Toast 关闭按钮（sonner closeButton 全局启用后的定制）
+   方案：放弃 sonner 默认的左上角 absolute 圆形按钮（带背景+
+   边框+border-radius:50%），改为纳入 toast 的 flex 文档流——
+   容器 align-items:center 天然垂直居中；order:99 排到 action
+   按钮之后，margin-left:auto 贴右，与"恢复"等 action 按钮经
+   gap 自动错开零重叠；无 action 时同样贴右，视觉统一。
+   注意：sonner 样式经 __insertCSS() 运行时注入 <head> 末尾，
+   晚于本文件，故覆盖必须靠特异性（(0,4,1)/(0,5,1)）而非加载
+   顺序；颜色接入主题变量，亮暗模式自动适配。
+   ============================================================ */
+ol.toaster[data-sonner-toaster] [data-sonner-toast] [data-close-button] {
+  position: static;
+  order: 99;
+  margin-left: auto;
+  flex-shrink: 0;
+  height: 20px;
+  width: 20px;
+  /* 重置 sonner 默认左上角外挂偏移：transform 不依赖 position，
+     static 后仍生效，不重置会把按钮从 flex 居中位上移 7px */
+  transform: none;
+  color: var(--muted-foreground);
+  background: transparent;
+  border: none;
+  border-radius: 0;
+}
+ol.toaster[data-sonner-toaster] [data-sonner-toast] [data-close-button]:hover {
+  background: transparent;
+  border: none;
+  color: var(--foreground);
+}

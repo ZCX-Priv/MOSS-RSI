@@ -11,22 +11,23 @@
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import type { ComputerService } from '../contracts';
+
 import type { Environment, Logger } from '../../core/types';
 import type { ComputerCallOptions } from '../computer/types';
+import type { ComputerService } from '../contracts';
 import {
+  type BrowserDirs,
   clearBrowserDetectionCache,
   detectInstalledBrowsers,
-  findExtensionInBrowserProfiles,
-  type BrowserDirs,
   type ExtensionPresence,
+  findExtensionInBrowserProfiles,
   type InstalledBrowserInfo,
 } from './paths';
 import type {
-  BrowserInstanceInfo,
   BrowserInstallerBrowser,
   BrowserInstallerState,
   BrowserInstallerStatus,
+  BrowserInstanceInfo,
   BrowserToolConfig,
 } from './types';
 
@@ -59,7 +60,7 @@ interface InstallMarkerFile {
   browsers: Record<string, InstallMarkerEntry>;
 }
 
-export interface BrowserInstallerDeps {
+interface BrowserInstallerDeps {
   env: Environment;
   logger: Logger;
   dirs: BrowserDirs;
@@ -82,7 +83,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function parseWindows(text: string): WindowInfo[] {
   const windows: WindowInfo[] = [];
   for (const line of text.split(/\r?\n/)) {
-    const match = /^-\s+(\S+)\s+\(pid\s+(\d+)\)\s+"(.*)"\s+\[window_id:\s*(\d+)\]/.exec(line.trim());
+    const match = /^-\s+(\S+)\s+\(pid\s+(\d+)\)\s+"(.*)"\s+\[window_id:\s*(\d+)\]/.exec(
+      line.trim(),
+    );
     if (!match) continue;
     windows.push({
       appName: match[1],
@@ -96,11 +99,7 @@ function parseWindows(text: string): WindowInfo[] {
 }
 
 /** 从 get_window_state 文本中解析 snapshot id 与元素行 token */
-function findElementToken(
-  text: string,
-  label: string,
-  roles?: string[],
-): string | null {
+function findElementToken(text: string, label: string, roles?: string[]): string | null {
   const snapshotMatch = /snapshot_id=(\S+)/.exec(text);
   if (!snapshotMatch) return null;
   const snapshot = snapshotMatch[1];
@@ -115,11 +114,7 @@ function findElementToken(
 }
 
 /** 按候选标签逐个匹配，返回首个命中的元素 token */
-function findElementTokenByLabels(
-  text: string,
-  labels: string[],
-  roles?: string[],
-): string | null {
+function findElementTokenByLabels(text: string, labels: string[], roles?: string[]): string | null {
   for (const label of labels) {
     const token = findElementToken(text, label, roles);
     if (token) return token;
@@ -225,7 +220,12 @@ export class BrowserExtensionInstaller {
         return this.stateFor(browser, 'manual', marker);
       }
       if (marker?.state === 'installed') {
-        return this.stateFor(browser, 'pending', marker, 'profile 中未检出扩展，可在「设置 → 浏览器」点击安装');
+        return this.stateFor(
+          browser,
+          'pending',
+          marker,
+          'profile 中未检出扩展，可在「设置 → 浏览器」点击安装',
+        );
       }
       return this.stateFor(browser, 'pending', marker);
     });
@@ -342,7 +342,9 @@ export class BrowserExtensionInstaller {
     const name = browser.name.toLowerCase();
     return this.deps
       .getInstances()
-      .find((instance) => instance.kind === 'external' && instance.browserName.toLowerCase() === name);
+      .find(
+        (instance) => instance.kind === 'external' && instance.browserName.toLowerCase() === name,
+      );
   }
 
   /** 轮询 profile，直到确认扩展真实安装（或桥接实例已连接） */
@@ -462,12 +464,20 @@ export class BrowserExtensionInstaller {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (!/background/i.test(message)) throw err;
-      return await this.callComputer(tool, { ...args, delivery_mode: 'foreground' }, `${action}-foreground`);
+      return await this.callComputer(
+        tool,
+        { ...args, delivery_mode: 'foreground' },
+        `${action}-foreground`,
+      );
     }
   }
 
   private async listWindows(): Promise<WindowInfo[]> {
-    const result = await this.callComputer('list_windows', { on_screen_only: false }, 'browser-install:list_windows');
+    const result = await this.callComputer(
+      'list_windows',
+      { on_screen_only: false },
+      'browser-install:list_windows',
+    );
     if (isRecord(result.structured)) {
       const raw = result.structured.windows;
       if (Array.isArray(raw)) {
@@ -506,9 +516,7 @@ export class BrowserExtensionInstaller {
           !FILE_DIALOG_TITLE_PATTERN.test(win.title) &&
           !/(要恢复页面|Restore pages|恢复页面)/i.test(win.title),
       );
-      const extensionWindow = matching.find((win) =>
-        /(扩展|Extensions|扩展程序)/i.test(win.title),
-      );
+      const extensionWindow = matching.find((win) => /(扩展|Extensions|扩展程序)/i.test(win.title));
       if (extensionWindow) return extensionWindow;
       if (!fallback && matching.length > 0) {
         fallback = matching.find((win) => win.onScreen) ?? matching[0];
@@ -548,11 +556,7 @@ export class BrowserExtensionInstaller {
     return true;
   }
 
-  private async windowState(
-    win: WindowInfo,
-    query?: string,
-    maxElements = 4000,
-  ): Promise<string> {
+  private async windowState(win: WindowInfo, query?: string, maxElements = 4000): Promise<string> {
     const args = {
       pid: win.pid,
       window_id: win.windowId,
@@ -562,10 +566,18 @@ export class BrowserExtensionInstaller {
       ...(query ? { query } : {}),
     };
     try {
-      const result = await this.callComputer('get_window_state', args, 'browser-install:get_window_state');
+      const result = await this.callComputer(
+        'get_window_state',
+        args,
+        'browser-install:get_window_state',
+      );
       return result.text;
     } catch (err) {
-      if (!/No window with window_id|No window/i.test(err instanceof Error ? err.message : String(err))) {
+      if (
+        !/No window with window_id|No window/i.test(
+          err instanceof Error ? err.message : String(err),
+        )
+      ) {
         throw err;
       }
       if (!(await this.refreshWindow(win))) {
@@ -600,7 +612,11 @@ export class BrowserExtensionInstaller {
         await click('foreground');
       }
     } catch (err) {
-      if (!/No window with window_id|No window/i.test(err instanceof Error ? err.message : String(err))) {
+      if (
+        !/No window with window_id|No window/i.test(
+          err instanceof Error ? err.message : String(err),
+        )
+      ) {
         if (!/background/i.test(err instanceof Error ? err.message : String(err))) throw err;
       }
       if (!(await this.refreshWindow(win))) {
@@ -664,7 +680,9 @@ export class BrowserExtensionInstaller {
         { stdout: 'ignore', stderr: 'ignore' },
       );
     } catch (err) {
-      throw new Error(`无法启动 ${browser.name}: ${err instanceof Error ? err.message : String(err)}`);
+      throw new Error(
+        `无法启动 ${browser.name}: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
     await sleep(wasRunning ? 2000 : 3500);
     let pids = await this.getBrowserPids(browser);
@@ -775,7 +793,9 @@ export class BrowserExtensionInstaller {
     const extensionName = 'MOSS Browser Bridge';
     let win = await this.findBrowserWindow(browser, pids);
     if (!win) throw new Error('找不到浏览器扩展页窗口');
-    this.deps.logger.info(`[browser] 安装器窗口: "${win.title}" ${win.appName} pid=${win.pid} window=${win.windowId}`);
+    this.deps.logger.info(
+      `[browser] 安装器窗口: "${win.title}" ${win.appName} pid=${win.pid} window=${win.windowId}`,
+    );
     await this.bringToFront(win);
     await this.navigateWindow(win, browser.extensionsUrl);
     await sleep(1200);
@@ -803,7 +823,8 @@ export class BrowserExtensionInstaller {
       await sleep(1000);
       loadToken = await this.waitForButton(win, LOAD_UNPACKED_LABELS, '加载', 10);
     }
-    if (!loadToken) throw new Error('未找到「加载已解压的扩展程序」按钮（开发者模式可能被策略禁用）');
+    if (!loadToken)
+      throw new Error('未找到「加载已解压的扩展程序」按钮（开发者模式可能被策略禁用）');
     await this.clickToken(win, loadToken);
     await sleep(1400);
 
@@ -982,7 +1003,12 @@ export class BrowserExtensionInstaller {
           await sleep(250);
           await this.callWithDelivery(
             'press_key',
-            { pid: dialog.pid, window_id: dialog.windowId, element_token: editToken, key: 'return' },
+            {
+              pid: dialog.pid,
+              window_id: dialog.windowId,
+              element_token: editToken,
+              key: 'return',
+            },
             'browser-install:commit-folder-path',
           );
         } catch (err) {
@@ -997,7 +1023,10 @@ export class BrowserExtensionInstaller {
       let currentState = await this.windowState(dialog);
       if (!this.folderPathVisible(currentState)) {
         this.deps.logger.info('[browser] 文件夹选择器未进入扩展目录，改用地址栏键盘输入');
-        for (const keys of [['alt', 'd'], ['ctrl', 'l']]) {
+        for (const keys of [
+          ['alt', 'd'],
+          ['ctrl', 'l'],
+        ]) {
           try {
             await this.callWithDelivery(
               'hotkey',

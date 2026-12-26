@@ -1,7 +1,8 @@
 // src/modules/context/tool-results.test.ts
 // 工具结果字节硬上限：超出落盘 + 头尾占位；UTF-8 边界安全。
 
-import { describe, it, expect } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
+
 import { buildClampedToolResult, sliceUtf8Head, sliceUtf8Tail } from './tool-results';
 
 describe('tool result clamp', () => {

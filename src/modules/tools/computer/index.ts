@@ -5,8 +5,10 @@
 
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
+
 import { t } from '../../../core/i18n';
 import { ServiceNames } from '../../../core/types';
+import { isInternalWindowClass, isTransientWindowClass } from '../../computer/win32';
 import type {
   ComputerFocusResult,
   ComputerOverlayWindow,
@@ -14,19 +16,18 @@ import type {
   ComputerToolResult,
   ComputerWindowTarget,
 } from '../../contracts';
-import { isInternalWindowClass, isTransientWindowClass } from '../../computer/win32';
 import type { ToolContext, ToolResult, ToolResultContent } from '../types';
 import { errorResult, textResult } from '../types';
 import {
   buildCuaCall,
+  type ComputerAction,
+  type ComputerParams,
   describeTarget,
   needsScreenshot,
   normalizeScrollParams,
   summarizeAction,
-  type ComputerAction,
-  type ComputerParams,
 } from './actions';
-import { observeNativeOverlay, type NativeOverlayObservation } from './native-overlay';
+import { type NativeOverlayObservation, observeNativeOverlay } from './native-overlay';
 
 /** 等待上限（与 tool.json 描述保持一致） */
 const WAIT_MAX_MS = 10_000;
@@ -135,12 +136,15 @@ function parseWindowCandidates(result: ComputerToolResult): WindowCandidate[] {
     }
   }
   if (!Array.isArray(list)) return [];
-  return list.filter(isObject).map(item => ({
-    windowId: pickNum(item, ['window_id', 'windowId', 'id']) ?? -1,
-    onScreen: pickBool(item, ['is_on_screen', 'onScreen']),
-    minimized: pickBool(item, ['minimized']),
-    zIndex: pickNum(item, ['z_index', 'zIndex']),
-  })).filter(item => item.windowId >= 0);
+  return list
+    .filter(isObject)
+    .map((item) => ({
+      windowId: pickNum(item, ['window_id', 'windowId', 'id']) ?? -1,
+      onScreen: pickBool(item, ['is_on_screen', 'onScreen']),
+      minimized: pickBool(item, ['minimized']),
+      zIndex: pickNum(item, ['z_index', 'zIndex']),
+    }))
+    .filter((item) => item.windowId >= 0);
 }
 
 function pickBool(obj: Record<string, unknown>, keys: string[]): boolean | undefined {
@@ -159,10 +163,17 @@ async function resolveFallbackWindow(
 ): Promise<number | undefined> {
   if (typeof p.pid !== 'number' || !isStaleWindowError(message)) return undefined;
   try {
-    const listed = await service.callTool('list_windows', { pid: p.pid }, { source: 'panel', timeoutMs: 8000 });
+    const listed = await service.callTool(
+      'list_windows',
+      { pid: p.pid },
+      { source: 'panel', timeoutMs: 8000 },
+    );
     if (listed.isError) return undefined;
     const candidates = parseWindowCandidates(listed)
-      .filter(item => item.windowId !== p.window_id && item.minimized !== true && item.onScreen !== false)
+      .filter(
+        (item) =>
+          item.windowId !== p.window_id && item.minimized !== true && item.onScreen !== false,
+      )
       .sort((a, b) => (b.zIndex ?? -1) - (a.zIndex ?? -1));
     return candidates[0]?.windowId;
   } catch {
@@ -191,7 +202,11 @@ function pickBoolean(obj: unknown, key: string): boolean | undefined {
   return typeof value === 'boolean' ? value : undefined;
 }
 
-function numberConfig(config: Record<string, unknown> | undefined, key: string, fallback: number): number {
+function numberConfig(
+  config: Record<string, unknown> | undefined,
+  key: string,
+  fallback: number,
+): number {
   const value = config?.[key];
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
@@ -326,7 +341,9 @@ async function captureWindowFrame(
         pid,
         windowId,
         silent: true,
-        ...(getWindowClass(pid, windowId) ? { windowClassName: getWindowClass(pid, windowId) } : {}),
+        ...(getWindowClass(pid, windowId)
+          ? { windowClassName: getWindowClass(pid, windowId) }
+          : {}),
       },
     );
     if (result.isError) return null;
@@ -422,11 +439,14 @@ function captureInfoFromResult(structured: unknown): WindowCaptureInfo {
   const obj = isObject(structured) ? structured : {};
   const bounds = isObject(obj.window_bounds) ? obj.window_bounds : {};
   const width = pickNum(obj, ['screenshot_width', 'width']) ?? pickNum(obj, ['screenshotWidth']);
-  const height = pickNum(obj, ['screenshot_height', 'height']) ?? pickNum(obj, ['screenshotHeight']);
+  const height =
+    pickNum(obj, ['screenshot_height', 'height']) ?? pickNum(obj, ['screenshotHeight']);
   const windowWidth = pickNum(bounds, ['width']) ?? pickNum(obj, ['window_width']);
   const windowHeight = pickNum(bounds, ['height']) ?? pickNum(obj, ['window_height']);
   const scale =
-    width !== undefined && windowWidth !== undefined && windowWidth > 0 ? width / windowWidth : undefined;
+    width !== undefined && windowWidth !== undefined && windowWidth > 0
+      ? width / windowWidth
+      : undefined;
   return {
     ...(width !== undefined ? { screenshotWidth: width } : {}),
     ...(height !== undefined ? { screenshotHeight: height } : {}),
@@ -466,8 +486,20 @@ function describeCapture(structured: unknown): string | undefined {
  */
 function shouldEscalate(p: ComputerParams, result: ComputerToolResult): boolean {
   if (p.action === 'run_steps' || p.action === 'run_script' || p.action === 'verify') return false;
-  if (p.action === 'get_window_state' || p.action === 'get_desktop_state' || p.action === 'zoom') return false;
-  if (!['click', 'double_click', 'right_click', 'type_text', 'press_key', 'hotkey', 'drag', 'scroll'].includes(p.action)) {
+  if (p.action === 'get_window_state' || p.action === 'get_desktop_state' || p.action === 'zoom')
+    return false;
+  if (
+    ![
+      'click',
+      'double_click',
+      'right_click',
+      'type_text',
+      'press_key',
+      'hotkey',
+      'drag',
+      'scroll',
+    ].includes(p.action)
+  ) {
     return false;
   }
   const code = pickString(result.structured, 'code');
@@ -552,8 +584,7 @@ async function observeWindowState(
       pickBoolean(structured, 'elements_complete') === false ||
       pickBoolean(structured, 'truncated') === true;
     const reportedPath =
-      pickString(structured, 'screenshot_file_path') ??
-      pickString(structured, 'screenshot_path');
+      pickString(structured, 'screenshot_file_path') ?? pickString(structured, 'screenshot_path');
     const actualScreenshotPath =
       reportedPath && existsSync(reportedPath) ? reportedPath : screenshotPath;
     if (existsSync(actualScreenshotPath)) {
@@ -591,14 +622,11 @@ function rectsIntersect(
  * list_windows 补充：cua 的列表不含无标题浮层（如 WPS 新建面板），
  * 这里用原生枚举把主窗口之上的结构性浮层标成 [overlay]，并标注驱动能否寻址。
  */
-async function describeOverlayWindows(
-  service: ComputerService,
-  pid: number,
-): Promise<string[]> {
+async function describeOverlayWindows(service: ComputerService, pid: number): Promise<string[]> {
   try {
     const windows = await service.listProcessWindows(pid);
     const usable = windows.filter(
-      item =>
+      (item) =>
         item.visible &&
         !item.minimized &&
         item.bounds.width >= 80 &&
@@ -617,7 +645,7 @@ async function describeOverlayWindows(
       usable[0],
     );
     const mainArea = main.bounds.width * main.bounds.height;
-    const candidates = usable.filter(item => {
+    const candidates = usable.filter((item) => {
       if (item.windowId === main.windowId) return false;
       if (!rectsIntersect(item.bounds, main.bounds)) return false;
       const area = item.bounds.width * item.bounds.height;
@@ -629,7 +657,7 @@ async function describeOverlayWindows(
     const cuaIds = await service.getCuaWindowIds(pid);
     return candidates
       .sort((a, b) => a.zOrder - b.zOrder)
-      .map(item => {
+      .map((item) => {
         const addressable = cuaIds.has(item.windowId);
         return (
           `- [overlay] HWND 0x${item.windowId.toString(16)} class=${item.className} ` +
@@ -705,10 +733,14 @@ function formatResult(
   if (screenshotPath && existsSync(screenshotPath)) {
     try {
       const st = statSync(screenshotPath);
-      if (st.isFile() && st.size > 0 && !images.some(img => img.path === screenshotPath)) {
+      if (st.isFile() && st.size > 0 && !images.some((img) => img.path === screenshotPath)) {
         if (st.size <= MAX_INLINE_IMAGE_BYTES) {
           const buf = readFileSync(screenshotPath);
-          images.push({ data: buf.toString('base64'), mimeType: 'image/png', path: screenshotPath });
+          images.push({
+            data: buf.toString('base64'),
+            mimeType: 'image/png',
+            path: screenshotPath,
+          });
         }
       }
     } catch {
@@ -721,7 +753,8 @@ function formatResult(
   const textParts: string[] = [];
   if (result.text.trim()) textParts.push(result.text);
   if (meta.autoEscalated) textParts.push('（后台投递不可用，已自动升级 foreground 重试一次）');
-  if (effect) textParts.push(`effect=${effect}${verified !== undefined ? ` · verified=${verified}` : ''}`);
+  if (effect)
+    textParts.push(`effect=${effect}${verified !== undefined ? ` · verified=${verified}` : ''}`);
   if (effect === 'unverifiable' && !meta.verifiedByFrame) {
     textParts.push(
       '⚠️ 未验证：驱动只完成了投递，动作可能已经生效。请先用 get_window_state / verify 观察；不要重复投递同一动作（尤其是 type_text / click），否则会重复输入或重复点击。',
@@ -753,8 +786,7 @@ function formatResult(
 
   // cua 对「投递了但未生效」通常返回 effect=suspected_noop（isError 仍为 false）；
   // 对 MOSS 来说这应视为失败，避免模型把 no-op 当成成功继续往下走。
-  const isError =
-    result.isError === true || effect === 'suspected_noop' || effect === 'refused';
+  const isError = result.isError === true || effect === 'suspected_noop' || effect === 'refused';
   return {
     content,
     isError,
@@ -846,7 +878,7 @@ export default {
       // ---- 自动目标（浮层优先；驱动不可寻址的浮层走原生观察）----
       // 不再无条件 bring_to_front：cua 的后台投递 / UIA invoke 不需要前台；
       // 无条件前置会把 WPS 等应用的浮层压下去或失焦关闭。
-      const autoTarget = p.auto_focus ?? (ctx.toolConfig?.autoFocus !== false);
+      const autoTarget = p.auto_focus ?? ctx.toolConfig?.autoFocus !== false;
       let effectiveParams: ComputerParams = p;
       let targetNote = '';
       let targetTitle = '';
@@ -870,8 +902,7 @@ export default {
         if (typeof p.pid === 'number' && target.windowId) {
           rememberWindowClass(p.pid, target.windowId, target.className);
         }
-        nativeOverlay =
-          target.overlay && !target.overlay.addressable ? target.overlay : undefined;
+        nativeOverlay = target.overlay && !target.overlay.addressable ? target.overlay : undefined;
         if (nativeOverlay) {
           // 驱动未登记该浮层：保持锚点窗口为动作目标，浮层由原生观察呈现
           rememberWindowClass(p.pid, nativeOverlay.windowId, nativeOverlay.className);
@@ -952,7 +983,12 @@ export default {
       if (
         typeof effectiveParams.pid === 'number' &&
         typeof effectiveParams.window_id === 'number' &&
-        shouldUseForeground(effectiveParams, effectiveParams.pid, effectiveParams.window_id, ctx.toolConfig)
+        shouldUseForeground(
+          effectiveParams,
+          effectiveParams.pid,
+          effectiveParams.window_id,
+          ctx.toolConfig,
+        )
       ) {
         effectiveParams = { ...effectiveParams, delivery_mode: 'foreground' };
         foregroundKnown = true;
@@ -1006,8 +1042,7 @@ export default {
             ? getWindowClass(params.pid, params.window_id) ||
               (params.window_id === effectiveParams.window_id ? targetClass : '')
             : '';
-        const windowTitle =
-          params.window_id === effectiveParams.window_id ? targetTitle : '';
+        const windowTitle = params.window_id === effectiveParams.window_id ? targetTitle : '';
         const result = await service.callTool(call.tool, call.args, {
           ...callOptions,
           summary: summarizeAction(params),
@@ -1116,7 +1151,10 @@ export default {
       }
 
       // 记录后台投递能力（必须在 foreground 升级覆盖 result 之前读取原始错误）
-      if (typeof effectiveParams.pid === 'number' && typeof effectiveParams.window_id === 'number') {
+      if (
+        typeof effectiveParams.pid === 'number' &&
+        typeof effectiveParams.window_id === 'number'
+      ) {
         learnBackgroundUnsupported(effectiveParams.pid, effectiveParams.window_id, result);
       }
 
@@ -1263,9 +1301,12 @@ export default {
         const expectedHwnd = foregroundHwndFromError(result.text);
         const foreground = service.getForegroundWindowInfo();
         const samePid =
-          !!foreground && typeof effectiveParams.pid === 'number' && foreground.pid === effectiveParams.pid;
+          !!foreground &&
+          typeof effectiveParams.pid === 'number' &&
+          foreground.pid === effectiveParams.pid;
         const matchesExpected =
-          expectedHwnd === undefined || (foreground !== null && foreground.windowId === expectedHwnd);
+          expectedHwnd === undefined ||
+          (foreground !== null && foreground.windowId === expectedHwnd);
         if (
           samePid &&
           matchesExpected &&
@@ -1390,11 +1431,7 @@ export default {
         tool: finalTool,
         screenshotPath: activeScreenshotPath,
         ...(autoEscalated ? { autoEscalated: true } : {}),
-        ...(p.action === 'scroll' &&
-        scrollBefore &&
-        scrollShot &&
-        scrollChanged &&
-        !result.isError
+        ...(p.action === 'scroll' && scrollBefore && scrollShot && scrollChanged && !result.isError
           ? { verifiedByFrame: true }
           : {}),
       });
@@ -1423,7 +1460,7 @@ export default {
         const overlayPath = nativeOverlayState.screenshotPath;
         if (overlayPath && existsSync(overlayPath)) {
           const included = formatted.content.some(
-            item => item.type === 'image' && item.path === overlayPath,
+            (item) => item.type === 'image' && item.path === overlayPath,
           );
           if (!included) {
             try {
@@ -1455,7 +1492,7 @@ export default {
         const overlayPath = overlayState.screenshotPath;
         if (overlayPath) {
           const included = formatted.content.some(
-            item => item.type === 'image' && item.path === overlayPath,
+            (item) => item.type === 'image' && item.path === overlayPath,
           );
           if (!included) {
             try {
@@ -1476,7 +1513,7 @@ export default {
       }
       if (fallbackShotPath) {
         const included = formatted.content.some(
-          item => item.type === 'image' && item.path === fallbackShotPath,
+          (item) => item.type === 'image' && item.path === fallbackShotPath,
         );
         if (!included) {
           try {

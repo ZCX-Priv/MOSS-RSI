@@ -5,12 +5,13 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+
 import type { Environment } from '../../core/types';
 import type { HookRecord, HookScope, HookUpsertInput, ScopedHookRecord } from './types';
 import { HOOK_EVENTS } from './types';
 
 /** 计算钩子内容哈希（sha256 前 16 位 hex） */
-export function computeHookId(input: {
+function computeHookId(input: {
   name: string;
   event: string;
   matcher: string | null;
@@ -95,7 +96,7 @@ export function listHooks(dir: string, scope: HookScope): ScopedHookRecord[] {
 }
 
 /** 按 id 读取 */
-export function getHook(dir: string, id: string, scope: HookScope): ScopedHookRecord | null {
+function getHook(dir: string, id: string, scope: HookScope): ScopedHookRecord | null {
   const file = join(dir, `${id}.json`);
   if (!existsSync(file)) return null;
   return readHookFile(file, scope);
@@ -153,7 +154,7 @@ export function upsertHook(
 }
 
 /** 删除钩子 */
-export function deleteHook(dir: string, id: string): boolean {
+function deleteHook(dir: string, id: string): boolean {
   const file = join(dir, `${id}.json`);
   if (!existsSync(file)) return false;
   try {
@@ -186,7 +187,9 @@ export function listScripts(dir: string): string[] {
   const sdir = scriptsDir(dir);
   if (!existsSync(sdir)) return [];
   try {
-    return readdirSync(sdir).filter(f => f.endsWith('.ts') || f.endsWith('.js') || f.endsWith('.mjs'));
+    return readdirSync(sdir).filter(
+      (f) => f.endsWith('.ts') || f.endsWith('.js') || f.endsWith('.mjs'),
+    );
   } catch {
     return [];
   }

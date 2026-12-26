@@ -5,11 +5,11 @@
 // 回传给模型下一轮自我纠正。
 
 import type { Environment } from '../../../core/types';
-import type { HealLogEntry, HealResult, HealerConfig } from '../types';
 import { loadPromptFileOrNull, renderTemplate } from '../prompt-loader';
+import type { HealerConfig, HealLogEntry, HealResult } from '../types';
 import { repairToolCallArguments } from './args-repair';
-import { fuzzyMatchToolName } from './tool-match';
 import { validateAndFixSchema } from './schema-fix';
+import { fuzzyMatchToolName } from './tool-match';
 
 export { sanitizeMessages, alignWindowBoundaries } from './pair-sanitize';
 export type { SanitizeResult } from './pair-sanitize';
@@ -23,7 +23,7 @@ export interface HealRegistryLike {
   listSchemas(): Array<{ name: string; description?: string; inputSchema?: unknown }>;
 }
 
-export interface HealToolCallInput {
+interface HealToolCallInput {
   toolName: string;
   /** 模型输出的 arguments 原始 JSON 字符串 */
   arguments: string;
@@ -84,7 +84,10 @@ export function healToolCall(input: HealToolCallInput): HealResult {
   let resolvedName = toolName;
   if (match.corrected && match.matched) {
     resolvedName = match.matched;
-    healLog.push({ kind: 'tool-name', detail: `corrected tool name "${toolName}" → "${resolvedName}"` });
+    healLog.push({
+      kind: 'tool-name',
+      detail: `corrected tool name "${toolName}" → "${resolvedName}"`,
+    });
   } else if (match.matched === null) {
     // 无法纠正：回传错误（含候选列表）
     const { text: errorText, degraded } = buildToolErrorText(env, {
@@ -92,14 +95,20 @@ export function healToolCall(input: HealToolCallInput): HealResult {
       ISSUES: [
         `工具 "${toolName}" 不存在或未注册`,
         ...(repaired.note ? [`参数修复说明: ${repaired.note}`] : []),
-      ].map(s => `- ${s}`).join('\n'),
+      ]
+        .map((s) => `- ${s}`)
+        .join('\n'),
       USAGE: '请先确认工具名是否正确。',
       CANDIDATES:
         match.candidates.length > 0
-          ? `相近的可用工具:\n${match.candidates.map(c => `- ${c}`).join('\n')}`
+          ? `相近的可用工具:\n${match.candidates.map((c) => `- ${c}`).join('\n')}`
           : '',
     });
-    if (degraded) healLog.push({ kind: 'template-fallback', detail: 'heal/tool-error.md missing, using minimal fallback' });
+    if (degraded)
+      healLog.push({
+        kind: 'template-fallback',
+        detail: 'heal/tool-error.md missing, using minimal fallback',
+      });
     return {
       toolName,
       args,
@@ -113,7 +122,11 @@ export function healToolCall(input: HealToolCallInput): HealResult {
   // ===== 3. schema 校验 + 类型修正 =====
   const tool = registry.get(resolvedName);
   if (tool?.inputSchema && typeof args === 'object' && args !== null && !Array.isArray(args)) {
-    const schemaResult = validateAndFixSchema(args as Record<string, unknown>, tool.inputSchema, config.schemaFix);
+    const schemaResult = validateAndFixSchema(
+      args as Record<string, unknown>,
+      tool.inputSchema,
+      config.schemaFix,
+    );
     args = schemaResult.args;
     for (const fix of schemaResult.fixes) {
       healLog.push({ kind: 'schema-fix', detail: fix });
@@ -126,11 +139,17 @@ export function healToolCall(input: HealToolCallInput): HealResult {
           ...(repaired.note ? [`参数修复说明: ${repaired.note}`] : []),
           ...(match.corrected ? [`工具名已自动纠正: "${toolName}" → "${resolvedName}"`] : []),
           ...schemaResult.errors,
-        ].map(s => `- ${s}`).join('\n'),
+        ]
+          .map((s) => `- ${s}`)
+          .join('\n'),
         USAGE: buildUsageHint(resolvedName, tool.inputSchema),
         CANDIDATES: '',
       });
-      if (degraded) healLog.push({ kind: 'template-fallback', detail: 'heal/tool-error.md missing, using minimal fallback' });
+      if (degraded)
+        healLog.push({
+          kind: 'template-fallback',
+          detail: 'heal/tool-error.md missing, using minimal fallback',
+        });
       return {
         toolName: resolvedName,
         args,
@@ -156,25 +175,27 @@ function buildUsageHint(name: string, inputSchema: unknown): string {
     return `工具 "${name}" 的参数定义不可用。`;
   }
   const schema = inputSchema as {
-    properties?: Record<string, {
-      type?: string | string[];
-      description?: string;
-      enum?: unknown[];
-      items?: { type?: string };
-    }>;
+    properties?: Record<
+      string,
+      {
+        type?: string | string[];
+        description?: string;
+        enum?: unknown[];
+        items?: { type?: string };
+      }
+    >;
     required?: string[];
   };
   const props = schema.properties ?? {};
   const required = new Set(schema.required ?? []);
   const lines = Object.entries(props).map(([key, prop]) => {
     const baseType = Array.isArray(prop.type) ? prop.type.join('|') : (prop.type ?? 'any');
-    const type = baseType === 'array' && prop.items?.type
-      ? `array<${prop.items.type}>`
-      : baseType;
+    const type = baseType === 'array' && prop.items?.type ? `array<${prop.items.type}>` : baseType;
     const req = required.has(key) ? '必填' : '可选';
-    const enumHint = Array.isArray(prop.enum) && prop.enum.length > 0
-      ? `，可选值: ${prop.enum.map(String).join(' | ')}`
-      : '';
+    const enumHint =
+      Array.isArray(prop.enum) && prop.enum.length > 0
+        ? `，可选值: ${prop.enum.map(String).join(' | ')}`
+        : '';
     return `- ${key} (${type}, ${req}${enumHint})${prop.description ? `：${prop.description}` : ''}`;
   });
   return lines.length > 0

@@ -1,6 +1,8 @@
+// src/modules/context/governor/pressure.test.ts
 import { describe, expect, test } from 'bun:test';
-import { decidePressureReminder } from './pressure';
+
 import { DEFAULT_CONTEXT_PRESSURE_CONFIG } from '../types';
+import { decidePressureReminder } from './pressure';
 
 const cfg = DEFAULT_CONTEXT_PRESSURE_CONFIG;
 

@@ -8,16 +8,17 @@
 
 import { statSync } from 'node:fs';
 import { isAbsolute, resolve as resolvePath } from 'node:path';
+
 import type { Environment, Logger } from '../../core/types';
-import type { HookInput, HookOutput, ScopedHookRecord } from './types';
 import { scriptsDir } from './storage';
+import type { HookInput, HookOutput, ScopedHookRecord } from './types';
 
 /** TS 模块钩子的模块签名 */
-export interface HookModule {
+interface HookModule {
   default: (input: HookInput) => Promise<HookOutput | void> | HookOutput | void;
 }
 
-export interface HookExecutionOutcome {
+interface HookExecutionOutcome {
   ok: boolean;
   output: HookOutput | null;
   /** 原始 stdout（SessionStart/Stop 事件的上下文注入文本） */
@@ -72,10 +73,13 @@ async function execTerminal(
   });
 
   let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    proc.kill();
-  }, Math.max(1000, timeoutMs));
+  const timer = setTimeout(
+    () => {
+      timedOut = true;
+      proc.kill();
+    },
+    Math.max(1000, timeoutMs),
+  );
 
   try {
     proc.stdin.write(JSON.stringify(input));
@@ -187,9 +191,7 @@ export async function executeHook(
     const mod = await loadHookModule(hook.modulePath, opts.hooksDir);
     const result = await Promise.race([
       Promise.resolve(mod.default(input)),
-      new Promise<HookOutput | void>(resolve =>
-        setTimeout(() => resolve(undefined), timeoutMs),
-      ),
+      new Promise<HookOutput | void>((resolve) => setTimeout(() => resolve(undefined), timeoutMs)),
     ]);
     const durationMs = Date.now() - startedAt;
     if (result && (result.decision === 'allow' || result.decision === 'deny')) {

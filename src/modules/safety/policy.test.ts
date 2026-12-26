@@ -1,7 +1,8 @@
 // src/modules/safety/policy.test.ts
 // 权限决策矩阵：完全访问仍受规则约束、自动审查动作、项目级规则优先级。
 
-import { describe, it, expect } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
+
 import { evaluate, type PolicyEnv } from './policy';
 import type { SafetyRequest } from './types';
 
@@ -72,7 +73,11 @@ describe('evaluate: 完全访问（skip）仍受规则约束', () => {
 
   it('~/.moss/config 硬保护在 skip 下仍然拒绝', () => {
     const decision = evaluate(
-      req({ toolName: 'write', params: { path: '/home/tester/.moss/config/config.json' }, mode: 'skip' }),
+      req({
+        toolName: 'write',
+        params: { path: '/home/tester/.moss/config/config.json' },
+        mode: 'skip',
+      }),
       BASE_ENV,
     );
     expect(decision.action).toBe('deny');
@@ -122,6 +127,32 @@ describe('evaluate: 手动审批（ask）', () => {
       BASE_ENV,
     );
     expect(decision.action).toBe('ask');
+  });
+});
+
+describe('evaluate: documents 读写分级', () => {
+  it('读 action 保持 L0，免确认', () => {
+    for (const action of ['list', 'search', 'read']) {
+      const decision = evaluate(
+        req({ toolName: 'documents', params: { action }, mode: 'ask' }),
+        BASE_ENV,
+      );
+      expect(decision.action).toBe('allow');
+    }
+  });
+
+  it('写 action 按 L3 处理，ask 模式需要确认', () => {
+    for (const action of ['write', 'patch', 'append', 'delete']) {
+      const decision = evaluate(
+        req({
+          toolName: 'documents',
+          params: { action, path: 'ptc/best-practices.md' },
+          mode: 'ask',
+        }),
+        BASE_ENV,
+      );
+      expect(decision.action).toBe('ask');
+    }
   });
 });
 

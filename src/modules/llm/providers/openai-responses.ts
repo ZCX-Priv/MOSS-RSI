@@ -15,13 +15,13 @@ import type {
   ModelConfig,
   ProviderFormat,
   StreamDelta,
+  ThinkingConfig,
   UnifiedImage,
   UnifiedMessage,
   UnifiedRequest,
   UnifiedResponse,
   UnifiedToolCall,
   UnifiedUsage,
-  ThinkingConfig,
 } from '../types';
 
 export class OpenAIResponsesProvider implements LLMProvider {
@@ -49,7 +49,7 @@ export class OpenAIResponsesProvider implements LLMProvider {
 
     // 工具（Responses API 用 tools 数组，type 为 function）
     if (req.tools && req.tools.length > 0) {
-      body.tools = req.tools.map(t => ({
+      body.tools = req.tools.map((t) => ({
         type: 'function',
         name: t.function.name,
         description: t.function.description,
@@ -240,7 +240,7 @@ export class OpenAIResponsesProvider implements LLMProvider {
 // 思考参数转换
 // ============================================================================
 
-export function toOpenAIResponsesThinking(t: ThinkingConfig): Record<string, unknown> {
+function toOpenAIResponsesThinking(t: ThinkingConfig): Record<string, unknown> {
   if (!t.enabled) return { reasoning: { effort: 'none' } };
   return {
     reasoning: {
@@ -298,7 +298,11 @@ function toResponsesInputs(msgs: UnifiedMessage[]): unknown[] {
     if (msg.role !== 'tool') flush();
     out.push(...toResponsesInput(msg));
     if (msg.role === 'tool' && msg.images && msg.images.length > 0) {
-      pendingImageMsgs.push({ type: 'message', role: 'user', content: contentWithImages('[图片]', msg.images) });
+      pendingImageMsgs.push({
+        type: 'message',
+        role: 'user',
+        content: contentWithImages('[图片]', msg.images),
+      });
     }
   }
   flush();
@@ -391,10 +395,7 @@ function toUnifiedUsage(u: OpenAIResponsesUsage | undefined): UnifiedUsage {
   };
 }
 
-function mergeThinking(
-  cfgThinking: ThinkingConfig,
-  reqThinking?: ThinkingConfig,
-): ThinkingConfig {
+function mergeThinking(cfgThinking: ThinkingConfig, reqThinking?: ThinkingConfig): ThinkingConfig {
   if (!reqThinking) return cfgThinking;
   return {
     enabled: reqThinking.enabled,

@@ -2,13 +2,13 @@
 // 底层 HTTP 调用：超时、重试、错误归一化。
 
 import { t } from '../../core/i18n';
-import { LLMError } from './types';
 import type { Logger } from '../../core/types';
+import { LLMError } from './types';
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_RETRIES = 3;
 
-export interface RequestOptions {
+interface RequestOptions {
   url: string;
   method: string;
   headers: Record<string, string>;
@@ -35,10 +35,7 @@ export interface HttpResponse {
  * - 4xx 不重试
  * - 超时不重试（直接抛 LLMError）
  */
-export async function httpRequest(
-  opts: RequestOptions,
-  logger: Logger,
-): Promise<HttpResponse> {
+export async function httpRequest(opts: RequestOptions, logger: Logger): Promise<HttpResponse> {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxRetries = MAX_RETRIES;
   let attempt = 0;
@@ -58,9 +55,8 @@ export async function httpRequest(
     }
 
     try {
-      const body = opts.body !== null && opts.body !== undefined
-        ? JSON.stringify(opts.body)
-        : undefined;
+      const body =
+        opts.body !== null && opts.body !== undefined ? JSON.stringify(opts.body) : undefined;
 
       const resp = await fetch(opts.url, {
         method: opts.method,
@@ -85,7 +81,9 @@ export async function httpRequest(
           // 5xx 可重试
           if (resp.status >= 500 && attempt <= maxRetries) {
             const delay = backoffMs(attempt);
-            logger.warn(t('llm.httpStreamRetry', { status: resp.status, delay, attempt, maxRetries }));
+            logger.warn(
+              t('llm.httpStreamRetry', { status: resp.status, delay, attempt, maxRetries }),
+            );
             await sleep(delay);
             continue;
           }
@@ -117,12 +115,7 @@ export async function httpRequest(
           await sleep(delay);
           continue;
         }
-        throw new LLMError(
-          `Rate limited (429) after ${maxRetries} retries`,
-          429,
-          false,
-          text,
-        );
+        throw new LLMError(`Rate limited (429) after ${maxRetries} retries`, 429, false, text);
       }
       if (resp.status >= 500) {
         if (attempt <= maxRetries) {
@@ -139,12 +132,7 @@ export async function httpRequest(
         );
       }
       if (resp.status >= 400) {
-        throw new LLMError(
-          describeHttpError(resp.status, text, logger),
-          resp.status,
-          false,
-          text,
-        );
+        throw new LLMError(describeHttpError(resp.status, text, logger), resp.status, false, text);
       }
 
       return { status: resp.status, headers, text };
@@ -166,7 +154,14 @@ export async function httpRequest(
       // 网络错误重试
       if (attempt <= maxRetries) {
         const delay = backoffMs(attempt);
-        logger.warn(t('llm.networkErrorRetry', { delay, attempt, maxRetries, error: err instanceof Error ? err.message : String(err) }));
+        logger.warn(
+          t('llm.networkErrorRetry', {
+            delay,
+            attempt,
+            maxRetries,
+            error: err instanceof Error ? err.message : String(err),
+          }),
+        );
         await sleep(delay);
         continue;
       }
@@ -196,7 +191,7 @@ function parseRetryAfter(value: string | undefined): number | undefined {
 }
 
 function sleep(ms: number): Promise<void> {
-  return new Promise(r => setTimeout(r, ms));
+  return new Promise((r) => setTimeout(r, ms));
 }
 
 function truncate(s: string, max: number): string {
@@ -223,7 +218,7 @@ const MODERATION_MARKERS = [
 function isModerationError(status: number, body: string): boolean {
   if (status !== 400) return false;
   const lower = body.toLowerCase();
-  return MODERATION_MARKERS.some(marker => lower.includes(marker.toLowerCase()));
+  return MODERATION_MARKERS.some((marker) => lower.includes(marker.toLowerCase()));
 }
 
 /** 4xx 错误体 → 抛出的 LLMError 文案（审核类替换为可操作提示；其余保留原始片段） */
@@ -234,11 +229,7 @@ function describeHttpError(status: number, body: string, logger: Logger): string
     return `HTTP ${status}: ${t('llm.moderationBlocked')}`;
   }
   // DeepSeek 思考模式：工具轮必须回传 reasoning_content（常见于中断后继续/上下文裁剪）
-  if (
-    status === 400 &&
-    /reasoning_content/i.test(body) &&
-    /must be passed back/i.test(body)
-  ) {
+  if (status === 400 && /reasoning_content/i.test(body) && /must be passed back/i.test(body)) {
     logger.warn(t('llm.reasoningContentMissing'), { status, raw: truncate(body, 300) });
     return `HTTP ${status}: ${t('llm.reasoningContentMissing')}（${truncate(body, 300)}）`;
   }

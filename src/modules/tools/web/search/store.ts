@@ -1,12 +1,20 @@
-// tools/web/search/store.ts
+// src/modules/tools/web/search/store.ts
 // 搜索结果池缓存：首次搜索构建最多 100 条清洗结果，后续 offset 翻页直接切片。
 // 缓存按 session + provider + query + freshness 隔离；LRU 32 条，TTL 15 分钟。
 
-import type { CleanStats, EngineFailure, EngineName, Freshness, ProviderName, RawResult, SearchItem } from './types';
+import type {
+  CleanStats,
+  EngineFailure,
+  EngineName,
+  Freshness,
+  ProviderName,
+  RawResult,
+  SearchItem,
+} from './types';
 
 export const MAX_POOL_RESULTS = 100;
-export const POOL_TTL_MS = 15 * 60_000;
-export const POOL_MAX_ENTRIES = 32;
+const POOL_TTL_MS = 15 * 60_000;
+const POOL_MAX_ENTRIES = 32;
 
 export interface PoolEngineState {
   nextPage: number;
@@ -146,10 +154,7 @@ export function updatePool(
 }
 
 /** 同一 key 的并发构建共享 Promise，避免重复请求搜索引擎 */
-export function runPoolBuild(
-  key: string,
-  factory: () => Promise<SearchPool>,
-): Promise<SearchPool> {
+export function runPoolBuild(key: string, factory: () => Promise<SearchPool>): Promise<SearchPool> {
   const existing = inflight.get(key);
   if (existing) return existing;
   const promise = factory().finally(() => {

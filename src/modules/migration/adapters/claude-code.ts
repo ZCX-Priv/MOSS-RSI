@@ -11,12 +11,18 @@
 // 子代理轨迹（isSidechain:true）不导入：它们属于主会话的执行细节，
 // 导入后会被当成用户可见对话，噪音大于价值。
 
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
+
 import type { AgentMessage } from '../../contracts';
-import type { ExternalSessionMeta, ExternalSourceId, ExternalTranscript, SessionAdapter } from './types';
 import { asArray, asObject, asString, makeTitle, parseJsonLines } from './json';
+import type {
+  ExternalSessionMeta,
+  ExternalSourceId,
+  ExternalTranscript,
+  SessionAdapter,
+} from './types';
 
 /** tool_result.content 可能是字符串，也可能是 [{type:'text',text}] 数组 */
 function toolResultText(content: unknown): string {
@@ -199,7 +205,9 @@ export class ClaudeCodeAdapter implements SessionAdapter {
   private isToolResultLine(obj: Record<string, unknown>): boolean {
     const message = asObject(obj.message);
     if (!message) return false;
-    return asArray(message.content).some((item) => asString(asObject(item)?.type) === 'tool_result');
+    return asArray(message.content).some(
+      (item) => asString(asObject(item)?.type) === 'tool_result',
+    );
   }
 
   /** 轻量提取该行首个用户文本（列表阶段仅用于生成标题，不构建消息） */
@@ -260,7 +268,11 @@ export class ClaudeCodeAdapter implements SessionAdapter {
       // 其余 block（image 等）不属于文本对话，忽略
     }
     if (texts.length > 0) {
-      out.unshift({ role: 'user', content: texts.join('\n\n'), ...(timestamp ? { timestamp } : {}) });
+      out.unshift({
+        role: 'user',
+        content: texts.join('\n\n'),
+        ...(timestamp ? { timestamp } : {}),
+      });
     }
     return out.length > 0 ? out : null;
   }

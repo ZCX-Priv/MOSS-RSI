@@ -5,7 +5,7 @@
 // 注意：只处理 role=tool 消息；assistant 正文与用户消息保持原样（它们是气泡渲染必需）。
 // 标记字段 __mossLazy 由前端识别，值为 true 时才触发按需拉取。
 
-export const LAZY_RESULT_FLAG = '__mossLazy';
+const LAZY_RESULT_FLAG = '__mossLazy';
 /** 首屏预览保留的正文长度（够看开头，不足以替代完整内容） */
 const PREVIEW_CHARS = 800;
 
@@ -49,7 +49,7 @@ function lightenCodeRun(codeRun: Record<string, unknown>): Record<string, unknow
 }
 
 /** 单条消息轻量化（非 tool 原样返回；不修改入参对象） */
-export function lightenHistoryMessage(message: unknown): unknown {
+function lightenHistoryMessage(message: unknown): unknown {
   if (!isRecord(message) || message.role !== 'tool') return message;
   const content = typeof message.content === 'string' ? message.content : '';
   const preview =

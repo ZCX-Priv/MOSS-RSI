@@ -9,10 +9,18 @@
 // 清理时机：persistSession 同步落盘成功后截断（单实例锁保证不会被其他进程覆盖）；
 // 进程崩溃/强杀时保留，供下次启动恢复。
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname } from 'node:path';
 
-export interface ToolJournalRecord {
+interface ToolJournalRecord {
   v: 1;
   toolCallId: string;
   name?: string;
@@ -24,7 +32,7 @@ export interface ToolJournalRecord {
 }
 
 /** 工具结果的恢复所需最小消息结构（与 AgentMessage 兼容，不引入循环依赖） */
-export interface JournalMessageLike {
+interface JournalMessageLike {
   role: string;
   content: string;
   toolCallId?: string;
@@ -84,7 +92,9 @@ export function readToolResultJournal(filePath: string): {
           content: parsed.content,
           ...(typeof parsed.name === 'string' ? { name: parsed.name } : {}),
           ...(parsed.isError === true ? { isError: true } : {}),
-          ...(Array.isArray(parsed.images) ? { images: parsed.images.filter(v => typeof v === 'string') } : {}),
+          ...(Array.isArray(parsed.images)
+            ? { images: parsed.images.filter((v) => typeof v === 'string') }
+            : {}),
           ...(parsed.metadata && typeof parsed.metadata === 'object'
             ? { metadata: parsed.metadata as Record<string, unknown> }
             : {}),
@@ -110,7 +120,10 @@ export function clearToolResultJournal(filePath: string): void {
 }
 
 /** 会话文件移动时同步搬 journal */
-export function moveToolResultJournal(fromSessionFilePath: string, toSessionFilePath: string): void {
+export function moveToolResultJournal(
+  fromSessionFilePath: string,
+  toSessionFilePath: string,
+): void {
   const from = toolJournalPath(fromSessionFilePath);
   if (!existsSync(from)) return;
   const to = toolJournalPath(toSessionFilePath);

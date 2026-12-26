@@ -7,6 +7,7 @@
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+
 import type { BrowserDirs } from './paths';
 
 export interface ExtensionKeyMaterial {
@@ -23,7 +24,7 @@ interface StoredKey {
 }
 
 /** 由公钥 DER（SPKI）推导 Chrome 扩展 ID：SHA-256 前 16 字节，每个 nibble 映射 a-p */
-export function extensionIdFromPublicKey(der: Buffer): string {
+function extensionIdFromPublicKey(der: Buffer): string {
   const digest = createHash('sha256').update(der).digest();
   let id = '';
   for (let index = 0; index < 16; index += 1) {

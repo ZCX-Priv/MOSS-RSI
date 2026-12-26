@@ -3,7 +3,7 @@
 // 简易 YAML 子集：支持 `key: value`、`key: >`（折叠多行）、`key: |`（保留换行的多行）。
 // 不引入额外依赖（js-yaml 等）。
 
-export interface ParsedFrontMatter {
+interface ParsedFrontMatter {
   [key: string]: unknown;
 }
 
@@ -11,9 +11,7 @@ export interface ParsedFrontMatter {
  * 解析 `--- ... ---` front-matter 与 Markdown body。
  * 无 front-matter 时返回空对象 + 原文作为 body。
  */
-export function splitFrontMatter(
-  raw: string,
-): { frontMatter: ParsedFrontMatter; body: string } {
+export function splitFrontMatter(raw: string): { frontMatter: ParsedFrontMatter; body: string } {
   const fmMatch = raw.match(/^---\s*\n([\s\S]*?)\n---\s*\n?([\s\S]*)$/);
   if (!fmMatch) {
     return { frontMatter: {}, body: raw };
@@ -51,10 +49,7 @@ export function splitFrontMatter(
           break;
         }
       }
-      value =
-        value.trim() === '>'
-          ? folded.join(' ').trim()
-          : folded.join('\n').trim();
+      value = value.trim() === '>' ? folded.join(' ').trim() : folded.join('\n').trim();
     } else {
       i++;
     }

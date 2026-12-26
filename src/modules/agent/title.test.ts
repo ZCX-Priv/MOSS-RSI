@@ -1,7 +1,8 @@
 // src/modules/agent/title.test.ts
 // 会话标题解析单测：标签提取、清理、回答特征拦截。
 
-import { describe, it, expect } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
+
 import { parseTitle } from './title';
 
 describe('parseTitle', () => {

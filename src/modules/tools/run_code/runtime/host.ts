@@ -8,30 +8,31 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve as resolvePath } from 'node:path';
-import { SYSTEM_SCOPE, systemRoot } from '../../../filesys/roots';
+
 import type { Logger } from '../../../../core/types';
+import { SYSTEM_SCOPE, systemRoot } from '../../../filesys/roots';
 import type { RunCodeProgressEvent, ToolResult } from '../../types';
 import { validateUISpec } from '../ui/validate';
+import { cleanupProgramFile, prepareProgramFile, sweepStaleProgramDirs } from './program-file';
 import {
   byteLength,
   CALL_ID_RE,
+  type ChildToHost,
+  type CodeFailureKind,
+  type CodeValue,
   encodeFrame,
+  type HostToChild,
   isFrameLine,
   isLosslessJsonValue,
   MAX_FRAME_BYTES,
   parseFrameLine,
+  type RunLimits,
   TOOL_CALL_ERROR_NAME,
   truncateToBytes,
-  type ChildToHost,
-  type CodeFailureKind,
-  type CodeValue,
-  type HostToChild,
-  type RunLimits,
 } from './protocol';
-import { cleanupProgramFile, prepareProgramFile, sweepStaleProgramDirs } from './program-file';
-import { toolResultErrorMessage, toolResultText, toolResultToCodeValue } from './value';
 import type { SanitizeWarning } from './sanitize';
 import type { ValidationResult } from './schema';
+import { toolResultErrorMessage, toolResultText, toolResultToCodeValue } from './value';
 
 export interface CodeRunCallRecord {
   id: string;
@@ -51,7 +52,7 @@ export interface CodeRunCallRecord {
   resultMetadata?: ToolResult['metadata'];
 }
 
-export interface RunCodeHostOptions {
+interface RunCodeHostOptions {
   program: string;
   bindings: string[];
   cwd: string;
@@ -61,7 +62,11 @@ export interface RunCodeHostOptions {
   fullAccess?: boolean;
   signal?: AbortSignal;
   /** 由 AgentEngine 注入：完整 safety/hooks 管线后的工具结果 */
-  invokeTool: (name: string, args: unknown, opts: { callId: string; signal: AbortSignal }) => Promise<ToolResult>;
+  invokeTool: (
+    name: string,
+    args: unknown,
+    opts: { callId: string; signal: AbortSignal },
+  ) => Promise<ToolResult>;
   /** 保守并发判定：只有 readOnly 且非 destructive 的工具可重叠 */
   isConcurrencySafe: (name: string) => boolean;
   /** 宿主分发前的参数校验（失败只让该次调用失败，程序内可 catch） */
@@ -71,7 +76,7 @@ export interface RunCodeHostOptions {
   logger?: Logger;
 }
 
-export interface RunCodeHostResult {
+interface RunCodeHostResult {
   value?: CodeValue;
   /** 返回值净化警告（undefined/Date/Map/循环引用等） */
   valueWarnings?: SanitizeWarning[];
@@ -421,7 +426,10 @@ export async function runCodeProgram(opts: RunCodeHostOptions): Promise<RunCodeH
           ? record.resultText
           : undefined;
       let resultMetadata = record.resultMetadata;
-      if (resultMetadata && byteLength(jsonText(resultMetadata) ?? '') > MAX_PROGRESS_RESULT_META_BYTES) {
+      if (
+        resultMetadata &&
+        byteLength(jsonText(resultMetadata) ?? '') > MAX_PROGRESS_RESULT_META_BYTES
+      ) {
         resultMetadata = undefined;
       }
       emitProgress({
@@ -557,7 +565,8 @@ export async function runCodeProgram(opts: RunCodeHostOptions): Promise<RunCodeH
             ok: false,
             error: {
               name: TOOL_CALL_ERROR_NAME,
-              message: 'tool arguments must be lossless JSON (no undefined/function/BigInt/non-finite number)',
+              message:
+                'tool arguments must be lossless JSON (no undefined/function/BigInt/non-finite number)',
             },
           });
           return;
@@ -592,7 +601,10 @@ export async function runCodeProgram(opts: RunCodeHostOptions): Promise<RunCodeH
           nestedCalls: calls.length,
           hasUi,
           truncated: false,
-          error: { kind, message: typeof frame.message === 'string' ? frame.message : 'unknown error' },
+          error: {
+            kind,
+            message: typeof frame.message === 'string' ? frame.message : 'unknown error',
+          },
         });
         return;
       }
@@ -688,7 +700,13 @@ export async function runCodeProgram(opts: RunCodeHostOptions): Promise<RunCodeH
         while (nestedImages.length > 2) nestedImages.shift();
 
         const value = toolResultToCodeValue(result);
-        const frame = { v: 1 as const, type: 'tool-result' as const, id: call.id, ok: true as const, value };
+        const frame = {
+          v: 1 as const,
+          type: 'tool-result' as const,
+          id: call.id,
+          ok: true as const,
+          value,
+        };
         const line = encodeFrame(frame);
         if (byteLength(line) > MAX_FRAME_BYTES) {
           // 工具结果超过协议硬上限：只让这次调用失败（程序可 catch），不终止整个程序。
@@ -759,7 +777,9 @@ export async function runCodeProgram(opts: RunCodeHostOptions): Promise<RunCodeH
       }
     };
 
-    const settleSuccess = async (frame: Extract<ChildToHost, { type: 'result' }>): Promise<void> => {
+    const settleSuccess = async (
+      frame: Extract<ChildToHost, { type: 'result' }>,
+    ): Promise<void> => {
       // 子进程已用 sanitizeForJson 净化返回值；经 JSON 帧传输后必然是合法 JSON，不再按预算拒绝。
       const value = frame.value;
       const valueWarnings = normalizeValueWarnings(frame.valueWarnings);
@@ -770,7 +790,10 @@ export async function runCodeProgram(opts: RunCodeHostOptions): Promise<RunCodeH
         logs: logs.slice(),
         ...(frame.ui !== undefined ? { ui: frame.ui } : {}),
         ...(frame.uiDiagnostics !== undefined ? { uiDiagnostics: frame.uiDiagnostics } : {}),
-        nestedCalls: Math.max(calls.length, typeof frame.nestedCalls === 'number' ? frame.nestedCalls : 0),
+        nestedCalls: Math.max(
+          calls.length,
+          typeof frame.nestedCalls === 'number' ? frame.nestedCalls : 0,
+        ),
         hasUi,
         calls: snapshotCalls(),
         callsTruncated,
@@ -876,7 +899,9 @@ export async function runCodeProgram(opts: RunCodeHostOptions): Promise<RunCodeH
           });
         }
       } catch (err) {
-        await settle(protocolError(`stdout read failed: ${err instanceof Error ? err.message : String(err)}`));
+        await settle(
+          protocolError(`stdout read failed: ${err instanceof Error ? err.message : String(err)}`),
+        );
       }
     })();
 
@@ -918,9 +943,10 @@ function resolveCwd(cwd: string): string {
 /** 最小环境变量：保留系统运行必需项，清空用户业务变量；沙箱内 process.env 也是空 shim。 */
 function minimalEnv(): Record<string, string> {
   const env: Record<string, string> = {};
-  const keys = process.platform === 'win32'
-    ? ['SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'PATH']
-    : ['PATH', 'TMPDIR'];
+  const keys =
+    process.platform === 'win32'
+      ? ['SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'PATH']
+      : ['PATH', 'TMPDIR'];
   for (const key of keys) {
     const v = process.env[key];
     if (typeof v === 'string' && v.length > 0) env[key] = v;
@@ -945,10 +971,7 @@ async function terminateChildTree(child: ChildProcessLike): Promise<void> {
   ]);
   if (exited) return;
   killChildTreeSync(child);
-  await Promise.race([
-    child.exited,
-    new Promise<void>((r) => setTimeout(r, EXIT_HARD_WAIT_MS)),
-  ]);
+  await Promise.race([child.exited, new Promise<void>((r) => setTimeout(r, EXIT_HARD_WAIT_MS))]);
 }
 
 /** 同步杀进程树：用于运行收尾与宿主 exit 钩子 */

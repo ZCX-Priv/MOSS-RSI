@@ -1,0 +1,37 @@
+/* UI/GUI/src/titlebar/titlebar.css */
+/* GUI 顶栏：拖拽区、原生窗口控件避让与菜单交互区 */
+:root {
+  /* 与主进程 GUI_TITLEBAR_HEIGHT、原生 titleBarOverlay 高度保持一致 */
+  --gui-titlebar-height: 32px;
+}
+
+.gui-titlebar {
+  /* 显式定位/层级：确保 React 顶栏始终位于 SplashScreen（z-index: 100）之上 */
+  position: relative;
+  z-index: 110;
+  height: var(--gui-titlebar-height);
+  -webkit-app-region: drag;
+}
+
+/* GUI 态：侧边栏容器为 fixed 定位，需从顶栏下方开始并扣除顶栏高度，避免顶部被顶栏覆盖 */
+html[data-gui='true'] [data-slot='sidebar-container'] {
+  top: var(--gui-titlebar-height);
+  height: calc(100svh - var(--gui-titlebar-height));
+}
+
+.gui-titlebar .gui-menu-trigger,
+.gui-titlebar .gui-menu-panel {
+  -webkit-app-region: no-drag;
+}
+
+/* Windows/Linux：titleBarOverlay 下自动避开系统窗口按钮区（Electron 注入 env(titlebar-area-*)）；
+   视口被 DevTools 挤窄时 env 宽度可能大于视口宽度，用 100% 兜底防横向溢出/裁剪 */
+.gui-titlebar-inner {
+  width: min(env(titlebar-area-width, 100%), 100%);
+}
+
+/* macOS：hiddenInset 原生红绿灯左侧避让 */
+.gui-titlebar--mac .gui-titlebar-inner {
+  width: 100%;
+  padding-left: 76px;
+}

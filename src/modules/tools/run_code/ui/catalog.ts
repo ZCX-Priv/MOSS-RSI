@@ -1,10 +1,10 @@
 // src/modules/tools/run_code/ui/catalog.ts
 // Intelligent UI 组件目录（单一真相源之一）：组件名、属性、子节点规则与 SDK 文本。
-// 前端 webui/src/render/genui/catalog.tsx 按同一份组件名实现渲染器；
+// 前端 UI/WebUI/src/render/genui/catalog.tsx 按同一份组件名实现渲染器；
 // 后端 validate.ts 用本文件做属性白名单与字面量校验，sdk-text 用本文件生成声明。
 
 /** 属性类型（校验器据此判断字面量） */
-export type UIPropKind =
+type UIPropKind =
   | 'string'
   | 'number'
   | 'boolean'
@@ -53,7 +53,7 @@ const BUTTON_VARIANT = ['primary', 'secondary', 'ghost', 'danger'] as const;
  * 内置图标白名单（lucide 名字的子集）。
  * 前后端共用同一份名字；前端未命中时回退 Sparkles。
  */
-export const UI_ICONS = [
+const UI_ICONS = [
   'activity',
   'alert-triangle',
   'arrow-right',
@@ -111,9 +111,7 @@ export const UI_ICONS = [
   'zap',
 ] as const;
 
-export type UIIconName = (typeof UI_ICONS)[number];
-
-export const UI_COMPONENTS: readonly UIComponentSpec[] = [
+const UI_COMPONENTS: readonly UIComponentSpec[] = [
   {
     name: 'Box',
     description: '一维布局容器：方向、对齐、间距、内边距、边框、圆角、表面、阴影、宽高',
@@ -451,7 +449,8 @@ export const UI_COMPONENTS: readonly UIComponentSpec[] = [
   },
   {
     name: 'Embed',
-    description: '嵌入完整 HTML/TSX 页面（沙箱 iframe）；TSX 由服务端编译；mode/source 必须是字面量，source 建议 < 150KB',
+    description:
+      '嵌入完整 HTML/TSX 页面（沙箱 iframe）；TSX 由服务端编译；mode/source 必须是字面量，source 建议 < 150KB',
     props: {
       mode: { kind: 'enum', values: ['html', 'tsx'] as const, required: true },
       source: { kind: 'string', required: true, maxLength: 150_000 },
@@ -476,7 +475,7 @@ export const UI_COMPONENT_MAP: ReadonlyMap<string, UIComponentSpec> = new Map(
 );
 
 /** 稳定排序的组件名列表（SDK 文本/测试用） */
-export const UI_COMPONENT_NAMES: readonly string[] = UI_COMPONENTS.map((c) => c.name)
+const UI_COMPONENT_NAMES: readonly string[] = UI_COMPONENTS.map((c) => c.name)
   .slice()
   .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
@@ -547,7 +546,7 @@ function propTsType(p: UIPropSpec): string {
       return `${union} | UIBinding`;
     }
     case 'columns':
-      return 'Array<{ key: string; label: string; align?: \'left\' | \'center\' | \'right\' }>';
+      return "Array<{ key: string; label: string; align?: 'left' | 'center' | 'right' }>";
     case 'rows':
       return 'Array<Array<UIStateValue | UIBinding>>';
     case 'chartData':

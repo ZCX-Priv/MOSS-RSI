@@ -2,12 +2,13 @@
 // 多模态图片映射测试：user 附件图片 / tool 结果图片 → 各 provider 原生请求结构。
 // 覆盖统一约定：data 为纯 base64（不含 data URI 前缀）。
 
-import { describe, test, expect } from 'bun:test';
-import { OpenAIChatProvider } from './openai-chat';
-import { OpenAIResponsesProvider } from './openai-responses';
+import { describe, expect, test } from 'bun:test';
+
+import type { ModelConfig, UnifiedImage, UnifiedMessage, UnifiedRequest } from '../types';
 import { AnthropicProvider } from './anthropic';
 import { GeminiProvider } from './gemini';
-import type { ModelConfig, UnifiedImage, UnifiedMessage, UnifiedRequest } from '../types';
+import { OpenAIChatProvider } from './openai-chat';
+import { OpenAIResponsesProvider } from './openai-responses';
 
 const IMG: UnifiedImage = { data: 'AAAA', mimeType: 'image/png', path: 'D:\\a.png' };
 
@@ -28,7 +29,11 @@ function reqWithTools(messages: UnifiedMessage[]): UnifiedRequest {
     tools: [
       {
         type: 'function',
-        function: { name: 'read', description: 'read', parameters: { type: 'object', properties: {} } },
+        function: {
+          name: 'read',
+          description: 'read',
+          parameters: { type: 'object', properties: {} },
+        },
       },
     ],
   };
@@ -56,7 +61,7 @@ describe('多模态图片映射', () => {
       image_url: { url: 'data:image/png;base64,AAAA' },
     });
 
-    const toolIdx = body.messages.findIndex(m => m.role === 'tool');
+    const toolIdx = body.messages.findIndex((m) => m.role === 'tool');
     // tool 消息 content 仍为字符串（OpenAI Chat 不支持数组）
     expect(body.messages[toolIdx].content).toBe('[image: image/png]');
     // 图片 user 消息在工具块之后（单 tool 时即紧随其后）
@@ -82,7 +87,7 @@ describe('多模态图片映射', () => {
       cfg('openai-chat'),
     ) as { messages: Array<Record<string, unknown>> };
 
-    const assistantIdx = body.messages.findIndex(m => Array.isArray(m.tool_calls));
+    const assistantIdx = body.messages.findIndex((m) => Array.isArray(m.tool_calls));
     expect(assistantIdx).toBeGreaterThanOrEqual(0);
     // assistant.tool_calls 之后必须紧跟覆盖全部 tool_call_id 的连续 tool 消息
     expect(body.messages[assistantIdx + 1].role).toBe('tool');
@@ -112,14 +117,22 @@ describe('多模态图片映射', () => {
       cfg('openai-responses'),
     ) as { input: Array<Record<string, unknown>> };
 
-    const fcIdx1 = body.input.findIndex(i => i.type === 'function_call' && i.call_id === 'tc1');
-    const fcIdx2 = body.input.findIndex(i => i.type === 'function_call' && i.call_id === 'tc2');
-    const outIdx1 = body.input.findIndex(i => i.type === 'function_call_output' && i.call_id === 'tc1');
-    const outIdx2 = body.input.findIndex(i => i.type === 'function_call_output' && i.call_id === 'tc2');
+    const fcIdx1 = body.input.findIndex((i) => i.type === 'function_call' && i.call_id === 'tc1');
+    const fcIdx2 = body.input.findIndex((i) => i.type === 'function_call' && i.call_id === 'tc2');
+    const outIdx1 = body.input.findIndex(
+      (i) => i.type === 'function_call_output' && i.call_id === 'tc1',
+    );
+    const outIdx2 = body.input.findIndex(
+      (i) => i.type === 'function_call_output' && i.call_id === 'tc2',
+    );
     // assistant.tool_calls 必须展开为 function_call 项（否则 output 找不到配对会 400）
     expect(fcIdx1).toBeGreaterThanOrEqual(0);
     expect(fcIdx2).toBeGreaterThanOrEqual(0);
-    expect(body.input[fcIdx1]).toMatchObject({ type: 'function_call', call_id: 'tc1', name: 'read' });
+    expect(body.input[fcIdx1]).toMatchObject({
+      type: 'function_call',
+      call_id: 'tc1',
+      name: 'read',
+    });
     // 两个 function_call_output 必须连续，且都排在 function_call 之后（中间不得插入 user 消息）
     expect(outIdx1).toBeGreaterThan(fcIdx2);
     expect(outIdx2).toBe(outIdx1 + 1);
@@ -158,7 +171,9 @@ describe('多模态图片映射', () => {
 
   test('gemini：tool 图片 → functionResponse 同 content 追加 inlineData', () => {
     const body = new GeminiProvider().transformRequest(
-      req([{ role: 'tool', content: '{"ok":true}', toolCallId: 'tu1', name: 'read', images: [IMG] }]),
+      req([
+        { role: 'tool', content: '{"ok":true}', toolCallId: 'tu1', name: 'read', images: [IMG] },
+      ]),
       cfg('gemini'),
     ) as { contents: Array<{ parts: Array<Record<string, unknown>> }> };
 
@@ -212,11 +227,9 @@ describe('多模态图片映射', () => {
     ) as { messages: Array<Record<string, unknown>> };
 
     expect(
-      body.messages.some(
-        m => m.role === 'assistant' && m.content === '' && !m.tool_calls,
-      ),
+      body.messages.some((m) => m.role === 'assistant' && m.content === '' && !m.tool_calls),
     ).toBe(false);
-    const assistantTool = body.messages.find(m => m.tool_calls);
+    const assistantTool = body.messages.find((m) => m.tool_calls);
     expect(assistantTool?.reasoning_content).toBe('工具轮思考');
   });
 
@@ -249,7 +262,7 @@ describe('多模态图片映射', () => {
       },
     ) as { messages: Array<Record<string, unknown>> };
 
-    const tools = body.messages.filter(m => m.tool_calls);
+    const tools = body.messages.filter((m) => m.tool_calls);
     expect(tools[0]?.reasoning_content).toBe('旧思考');
     expect(tools[1]?.reasoning_content).toBe('新思考');
   });
@@ -275,7 +288,7 @@ describe('多模态图片映射', () => {
       },
     ) as { messages: Array<Record<string, unknown>> };
 
-    const assistants = body.messages.filter(m => m.role === 'assistant');
+    const assistants = body.messages.filter((m) => m.role === 'assistant');
     expect(assistants).toHaveLength(2);
     expect(assistants[0]?.reasoning_content).toBe('');
     expect(assistants[1]?.reasoning_content).toBe('');
@@ -306,7 +319,7 @@ describe('多模态图片映射', () => {
       reasoning_effort?: string;
     };
 
-    const assistantTool = body.messages.find(m => m.tool_calls);
+    const assistantTool = body.messages.find((m) => m.tool_calls);
     expect(assistantTool?.reasoning_content).toBe('模型实际产出的思考');
     // 关闭思考走官方 thinking.type，而不是仅 reasoning_effort
     expect(body.thinking).toEqual({ type: 'disabled' });
@@ -333,7 +346,7 @@ describe('多模态图片映射', () => {
       },
     ) as { messages: Array<Record<string, unknown>> };
 
-    const assistantTool = body.messages.find(m => m.tool_calls);
+    const assistantTool = body.messages.find((m) => m.tool_calls);
     expect(assistantTool?.reasoning_content).toBeUndefined();
   });
 
@@ -358,7 +371,7 @@ describe('多模态图片映射', () => {
       },
     ) as { messages: Array<Record<string, unknown>> };
 
-    const assistantTool = body.messages.find(m => m.tool_calls);
+    const assistantTool = body.messages.find((m) => m.tool_calls);
     expect(assistantTool?.reasoning_content).toBeUndefined();
   });
 });

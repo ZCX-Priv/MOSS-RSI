@@ -2,12 +2,14 @@
 // 运行中会话身份保护：钉住（pin）后不得被 LRU/watcher/重载替换；
 // adopt 归位后工具结果必须写在 run 的权威对象上。
 
-import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Logger, Environment } from '../../core/types';
-import { SessionStore, type Session } from './session';
+
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+
+import type { Environment, Logger } from '../../core/types';
+import { type Session, SessionStore } from './session';
 
 const logger: Logger = {
   debug: () => {},
@@ -117,7 +119,9 @@ describe('SessionStore 运行中会话身份保护', () => {
     // 工具结果只落在权威对象上：clone 里 t1 是 loadFromDisk 自愈补的错误结果，
     // 不应被 run 的真实结果覆盖。
     store.addToolMessage(original, 't1', 'ok', 'read');
-    const originalResult = original.messages.find((m) => m.role === 'tool' && m.toolCallId === 't1');
+    const originalResult = original.messages.find(
+      (m) => m.role === 'tool' && m.toolCallId === 't1',
+    );
     const cloneResult = clone.messages.find((m) => m.role === 'tool' && m.toolCallId === 't1');
     expect(originalResult?.content).toBe('ok');
     expect(cloneResult?.content).not.toBe('ok');

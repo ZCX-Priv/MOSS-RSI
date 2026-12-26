@@ -33,7 +33,7 @@ export type ComputerAction =
   | 'run_steps'
   | 'wait';
 
-export interface ComputerStep {
+interface ComputerStep {
   tool: string;
   args: Record<string, unknown>;
 }
@@ -104,7 +104,7 @@ export interface ComputerParams {
   stable_samples?: number;
 }
 
-export interface BuildContext {
+interface BuildContext {
   service: ComputerService;
   toolConfig: Record<string, unknown>;
   screenshotPath?: string;
@@ -118,7 +118,7 @@ export function needsScreenshot(p: ComputerParams): boolean {
 }
 
 /** action → cua 工具候选名（按优先级） */
-export function mapActionToCua(action: ComputerAction): string[] {
+function mapActionToCua(action: ComputerAction): string[] {
   if (action === 'run_steps') return ['run_actions', 'run_steps'];
   if (action === 'status') return ['health_report'];
   if (action === 'verify') return ['verify_state'];
@@ -128,7 +128,7 @@ export function mapActionToCua(action: ComputerAction): string[] {
 }
 
 /** 当前连接实际支持的工具（候选按顺序取第一个） */
-export function pickCuaTool(service: ComputerService, action: ComputerAction): string {
+function pickCuaTool(service: ComputerService, action: ComputerAction): string {
   const candidates = mapActionToCua(action);
   for (const candidate of candidates) {
     if (service.supportsTool(candidate)) return candidate;
@@ -157,9 +157,7 @@ function numberConfig(cfg: Record<string, unknown>, key: string, fallback: numbe
 
 /** cua 工具 schema 是否声明某个参数（旧驱动 additionalProperties:false，不能乱传） */
 function schemaHasProp(service: ComputerService, tool: string, prop: string): boolean {
-  const schema = service.getToolSchema(tool) as
-    | { properties?: Record<string, unknown> }
-    | null;
+  const schema = service.getToolSchema(tool) as { properties?: Record<string, unknown> } | null;
   return !!schema?.properties && Object.prototype.hasOwnProperty.call(schema.properties, prop);
 }
 
@@ -189,8 +187,10 @@ export function normalizeScrollParams(p: ScrollLike): {
       ? (p.direction as 'up' | 'down' | 'left' | 'right')
       : undefined;
 
-  const deltaY = typeof p.delta_y === 'number' && Number.isFinite(p.delta_y) ? p.delta_y : undefined;
-  const deltaX = typeof p.delta_x === 'number' && Number.isFinite(p.delta_x) ? p.delta_x : undefined;
+  const deltaY =
+    typeof p.delta_y === 'number' && Number.isFinite(p.delta_y) ? p.delta_y : undefined;
+  const deltaX =
+    typeof p.delta_x === 'number' && Number.isFinite(p.delta_x) ? p.delta_x : undefined;
   if (!direction && deltaY !== undefined && deltaY !== 0) {
     direction = deltaY > 0 ? 'down' : 'up';
   }
@@ -212,9 +212,7 @@ export function normalizeScrollParams(p: ScrollLike): {
             ? Math.ceil(Math.abs(deltaX) / 120)
             : undefined;
   const amount =
-    rawAmount === undefined
-      ? undefined
-      : Math.max(1, Math.min(50, Math.round(rawAmount)));
+    rawAmount === undefined ? undefined : Math.max(1, Math.min(50, Math.round(rawAmount)));
 
   const by = p.by === 'line' || p.by === 'page' ? p.by : undefined;
   return { direction, ...(amount !== undefined ? { amount } : {}), ...(by ? { by } : {}) };
@@ -251,9 +249,7 @@ function imageDimension(p: ComputerParams, cfg: Record<string, unknown>): number
 
 function treeElements(p: ComputerParams, cfg: Record<string, unknown>): number {
   const value =
-    typeof p.max_elements === 'number'
-      ? p.max_elements
-      : numberConfig(cfg, 'maxTreeElements', 250);
+    typeof p.max_elements === 'number' ? p.max_elements : numberConfig(cfg, 'maxTreeElements', 250);
   return Math.max(1, Math.min(2000, value));
 }
 
@@ -426,9 +422,7 @@ export function buildCuaCall(
           ...targetArgs(p),
           direction: normalized.direction,
           amount: normalized.amount,
-          ...(normalized.by && schemaHasProp(ctx.service, tool, 'by')
-            ? { by: normalized.by }
-            : {}),
+          ...(normalized.by && schemaHasProp(ctx.service, tool, 'by') ? { by: normalized.by } : {}),
           x: p.x,
           y: p.y,
           delivery_mode: deliveryMode(p, ctx.toolConfig),
@@ -494,9 +488,9 @@ export function buildCuaCall(
     }
     case 'launch_app': {
       if (!p.app) throw new Error(t('tools.computerAppRequired'));
-      const schema = ctx.service.getToolSchema(tool) as
-        | { properties?: Record<string, unknown> }
-        | null;
+      const schema = ctx.service.getToolSchema(tool) as {
+        properties?: Record<string, unknown>;
+      } | null;
       const props = schema?.properties ?? {};
       const args: Record<string, unknown> = {};
       // Windows 常用 name/path；macOS 用 bundle_id；按实际 schema 适配，避免版本漂移
@@ -650,9 +644,7 @@ export function summarizeAction(p: ComputerParams): string {
     case 'click':
     case 'double_click':
     case 'right_click':
-      return p.element_token
-        ? `element ${p.element_token}`
-        : `(${p.x ?? '?'}, ${p.y ?? '?'})`;
+      return p.element_token ? `element ${p.element_token}` : `(${p.x ?? '?'}, ${p.y ?? '?'})`;
     case 'type_text':
       return `${p.text?.length ?? 0} chars`;
     case 'press_key':

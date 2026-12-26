@@ -2,7 +2,7 @@
 // 外部 JSONL 解析的类型守卫工具。
 // 外部格式无 schema 保证，一律按 unknown 逐字段窄化（禁止 any 断言）。
 
-export type JsonObject = Record<string, unknown>;
+type JsonObject = Record<string, unknown>;
 
 /** 窄化为普通对象（数组/null/标量返回 null） */
 export function asObject(value: unknown): JsonObject | null {
@@ -21,7 +21,11 @@ export function asArray(value: unknown): unknown[] {
 }
 
 /** 逐行解析 JSONL：坏行跳过并计入 warnings（不中断整体解析） */
-export function parseJsonLines(raw: string, onLine: (obj: JsonObject, lineNo: number) => void, warnings: string[]): void {
+export function parseJsonLines(
+  raw: string,
+  onLine: (obj: JsonObject, lineNo: number) => void,
+  warnings: string[],
+): void {
   const lines = raw.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();

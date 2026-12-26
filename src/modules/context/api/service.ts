@@ -3,18 +3,44 @@
 // busy 管理、session store 桥接。注册为 ServiceNames.CONTEXT_ENGINE。
 // agent 模块通过 bindSessionStore 注入会话存取回调（依赖方向 agent → context）。
 
-import type {
-  ConfigService,
-  Environment,
-  Logger,
-  ServiceRegistry,
-} from '../../../core/types';
-import { ServiceNames } from '../../../core/types';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { flattenModels } from '../../../core/provider-utils';
+import type { ConfigService, Environment, Logger, ServiceRegistry } from '../../../core/types';
+import { ServiceNames } from '../../../core/types';
 import type { LLMRouter } from '../../contracts';
+import { isReasoningContentProvider } from '../../llm/providers/openai-chat';
+import { buildRulesSection } from '../../rules/inject';
+import type { RulesEngineServiceImpl } from '../../rules/service';
+import { blockRefsRange, findBlockById, findBlockByRef } from '../blocks/store';
+import { TokenCalibrator } from '../budgeter/calibration';
+import { estimateTextTokens, messagesChars, parseContextWindow } from '../budgeter/estimator';
+import { estimateMessagesTokens } from '../budgeter/estimator';
+import {
+  buildRequestView,
+  buildStaticSystemPrompt,
+  getSystemSections,
+  ImageOptimizer,
+} from '../compiler';
+import { ENV_CONTEXT_MSG_NAME } from '../compiler/env-context';
+import { ensureEnvProbed } from '../compiler/env-probe';
+import type { PromptExtraSection, RulesSectionInput } from '../compiler/system-prompt';
+import { resolveSummaryModel } from '../compressor';
+import { planCompaction } from '../compressor/planner';
+import { ensureMessageRefs, parseRef } from '../context-refs';
+import {
+  type GovernorDeps,
+  manualCompact as governorManualCompact,
+  prepareRequest as governorPrepare,
+  previewCompact as governorPreview,
+} from '../governor';
+import { type HealRegistryLike, healToolCall } from '../healer';
+import { ensureContextPrompts } from '../prompt-loader';
+import { searchContextMessages } from '../search';
 import type {
-  CompactPreview,
   CompactionRecord,
+  CompactPreview,
   ContextBreakdown,
   ContextEngineConfig,
   ContextMessage,
@@ -26,41 +52,9 @@ import type {
   SessionStoreBridge,
   SystemSection,
 } from '../types';
-// 注：ContextStatsEventPayload 已删除——部分形状类型合法化了不完整 payload（白屏缺陷共犯）
-import {
-  DEFAULT_CONTEXT_CONFIG,
-  TELEMETRY_BUFFER_SIZE as BUFFER_SIZE,
-} from '../types';
-import { TokenCalibrator } from '../budgeter/calibration';
-import {
-  estimateTextTokens,
-  messagesChars,
-  parseContextWindow,
-} from '../budgeter/estimator';
-import { buildStaticSystemPrompt, buildRequestView, getSystemSections, ImageOptimizer } from '../compiler';
-import type { PromptExtraSection, RulesSectionInput } from '../compiler/system-prompt';
-import { ensureEnvProbed } from '../compiler/env-probe';
-import { buildRulesSection } from '../../rules/inject';
-import type { RulesEngineServiceImpl } from '../../rules/service';
-import { ENV_CONTEXT_MSG_NAME } from '../compiler/env-context';
-import { healToolCall, type HealRegistryLike } from '../healer';
-import {
-  prepareRequest as governorPrepare,
-  manualCompact as governorManualCompact,
-  previewCompact as governorPreview,
-  type GovernorDeps,
-} from '../governor';
-import { resolveSummaryModel } from '../compressor';
-import { planCompaction } from '../compressor/planner';
-import { ensureContextPrompts } from '../prompt-loader';
-import { isReasoningContentProvider } from '../../llm/providers/openai-chat';
-import { ensureMessageRefs, parseRef, resolveRefRange } from '../context-refs';
-import { estimateMessagesTokens } from '../budgeter/estimator';
 import type { ContextBlock } from '../types';
-import { findBlockById, findBlockByRef, blockRefsRange, carrierBlockId } from '../blocks/store';
-import { searchContextMessages } from '../search';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+// 注：ContextStatsEventPayload 已删除——部分形状类型合法化了不完整 payload（白屏缺陷共犯）
+import { DEFAULT_CONTEXT_CONFIG, TELEMETRY_BUFFER_SIZE as BUFFER_SIZE } from '../types';
 
 /** 本地自然日 key（YYYY-MM-DD；概览按日遥测的桶键） */
 function localDayKey(date: Date): string {
@@ -99,7 +93,7 @@ interface SessionTelemetry {
   lastMaxOutputTokens: number;
 }
 
-export interface ContextEngineServiceDeps {
+interface ContextEngineServiceDeps {
   env: Environment;
   config: ConfigService;
   services: ServiceRegistry;
@@ -118,6 +112,8 @@ export interface PrepareRequestOptions {
   toolsTokensEstimate?: number;
   /** 动态系统提示附加段（PTC SDK；由 agent 引擎按当前工具集生成） */
   promptExtras?: PromptExtraSection[] | null;
+  /** 调用方临时背景消息（仅本次请求视图、不持久化；如侧边对话的主会话上下文） */
+  ephemeralMessages?: ContextMessage[];
 }
 
 export class ContextEngineServiceImpl {
@@ -135,7 +131,10 @@ export class ContextEngineServiceImpl {
   private readonly pendingImageMarks = new Map<string, ContextMessage[]>();
   /** 自动压缩冷却水位：sessionId → { at, tokens }（防反复徒劳压缩） */
   /** 压缩冷却热缓存（真源在 session.compactionGuard；此处仅避免每次读会话） */
-  private readonly compactionGuard = new Map<string, { at: number; tokens: number; windowTokens: number }>();
+  private readonly compactionGuard = new Map<
+    string,
+    { at: number; tokens: number; windowTokens: number }
+  >();
   /** 最近一次压缩失败：sessionId → { at, reason }（抑制压力提醒，防模型反复重试） */
   private readonly compactionFailures = new Map<string, { at: number; reason: string }>();
   /** 压缩重入锁：sessionId 正在压缩（防 governor 自动压缩与模型自主压缩并发） */
@@ -175,7 +174,9 @@ export class ContextEngineServiceImpl {
   }
 
   /** 读取压缩冷却水位：session 为真源，Map 仅作未绑定会话时的兜底 */
-  private readCompactionGuard(sessionId: string): { at: number; tokens: number; windowTokens: number } | undefined {
+  private readCompactionGuard(
+    sessionId: string,
+  ): { at: number; tokens: number; windowTokens: number } | undefined {
     const session = this.sessionStore?.get(sessionId);
     if (session?.compactionGuard) return session.compactionGuard;
     return this.compactionGuard.get(sessionId);
@@ -257,6 +258,9 @@ export class ContextEngineServiceImpl {
         ? { toolsTokensEstimate: opts.toolsTokensEstimate }
         : {}),
       promptExtras: opts.promptExtras ?? null,
+      ...(opts.ephemeralMessages && opts.ephemeralMessages.length > 0
+        ? { ephemeralMessages: opts.ephemeralMessages }
+        : {}),
       includeThinking,
     });
 
@@ -274,7 +278,7 @@ export class ContextEngineServiceImpl {
       opts.promptExtras ?? null,
     );
     const sentChars = messagesChars(
-      prepared.messages.map(m => ({
+      prepared.messages.map((m) => ({
         role: m.role,
         content: m.content,
         ...(m.thinking !== undefined ? { thinking: m.thinking } : {}),
@@ -282,7 +286,7 @@ export class ContextEngineServiceImpl {
         ...(m.name !== undefined ? { name: m.name } : {}),
         ...(m.toolCalls
           ? {
-              toolCalls: m.toolCalls.map(tc => ({
+              toolCalls: m.toolCalls.map((tc) => ({
                 id: tc.id,
                 name: tc.function.name,
                 arguments: tc.function.arguments,
@@ -327,7 +331,12 @@ export class ContextEngineServiceImpl {
   private buildHealRegistry(): HealRegistryLike {
     const toolRegistry = this.services.tryResolve<ToolRegistryLike>(ServiceNames.TOOL_REGISTRY);
     const mcpManager = this.services.tryResolve<McpManagerLike>(ServiceNames.MCP_MANAGER);
-    let mcpTools: Array<{ server: string; name: string; description?: string; inputSchema?: unknown }> = [];
+    let mcpTools: Array<{
+      server: string;
+      name: string;
+      description?: string;
+      inputSchema?: unknown;
+    }> = [];
     try {
       mcpTools = mcpManager?.listTools() ?? [];
     } catch {
@@ -338,7 +347,7 @@ export class ContextEngineServiceImpl {
       get: (name: string) => {
         const mcpMatch = /^mcp__([^_]+)__(.+)$/.exec(name);
         if (mcpMatch) {
-          const t = mcpTools.find(x => x.server === mcpMatch[1] && x.name === mcpMatch[2]);
+          const t = mcpTools.find((x) => x.server === mcpMatch[1] && x.name === mcpMatch[2]);
           return t ? { name, description: t.description, inputSchema: t.inputSchema } : null;
         }
         const t = toolRegistry?.get(name);
@@ -346,13 +355,13 @@ export class ContextEngineServiceImpl {
       },
       listSchemas: () => {
         const builtin = toolRegistry
-          ? toolRegistry.listSchemas().map(s => ({
+          ? toolRegistry.listSchemas().map((s) => ({
               name: s.name,
               description: s.description,
               inputSchema: s.inputSchema,
             }))
           : [];
-        const mcp = mcpTools.map(t => ({
+        const mcp = mcpTools.map((t) => ({
           name: `mcp__${t.server}__${t.name}`,
           description: t.description,
           inputSchema: t.inputSchema,
@@ -576,20 +585,26 @@ export class ContextEngineServiceImpl {
       (() => {
         const refNum = parseRef(blockIdOrRef);
         if (refNum === null) return undefined;
-        return (session.contextBlocks ?? []).find(b => b.refs.includes(blockIdOrRef));
+        return (session.contextBlocks ?? []).find((b) => b.refs.includes(blockIdOrRef));
       })();
     if (!block) return { ok: false, reason: `block not found: ${blockIdOrRef}` };
 
     const refSet = new Set(block.refs);
-    const messages = session.messages.filter(m => m.ref && refSet.has(m.ref));
+    const messages = session.messages.filter((m) => m.ref && refSet.has(m.ref));
     if (messages.length === 0) {
-      return { ok: false, reason: `block ${block.id} has no original messages (already compacted by old version?)` };
+      return {
+        ok: false,
+        reason: `block ${block.id} has no original messages (already compacted by old version?)`,
+      };
     }
     const tokens = estimateMessagesTokens(messages);
     const maxInline = Math.max(500, opts.maxInlineTokens ?? 8000);
     const header = `# Context Block ${block.id} (${blockRefsRange(block)})\n\n触发：${block.trigger} · 创建：${block.createdAt}\n\n`;
     const body = messages
-      .map(m => `## [${m.ref}] ${m.role}${m.name ? ` (${m.name})` : ''}${m.timestamp ? ` ${m.timestamp}` : ''}\n\n${m.content}`)
+      .map(
+        (m) =>
+          `## [${m.ref}] ${m.role}${m.name ? ` (${m.name})` : ''}${m.timestamp ? ` ${m.timestamp}` : ''}\n\n${m.content}`,
+      )
       .join('\n\n---\n\n');
     const text = `${header}${body}`;
 
@@ -662,8 +677,12 @@ export class ContextEngineServiceImpl {
     const maxOutput = Math.max(0, t.lastMaxOutputTokens);
     const usableInputTokens = Math.max(1, windowTokens - maxOutput - 2048);
     const anchor = session.contextUsageAnchor;
-    const usedTokens = anchor?.promptTokens ?? session.contextTelemetry?.lastUsage?.promptTokens ?? t.lastBreakdown?.total ?? 0;
-    const active = session.messages.filter(m => !m.deletedAt && !m.foldedAt && !m.compacted);
+    const usedTokens =
+      anchor?.promptTokens ??
+      session.contextTelemetry?.lastUsage?.promptTokens ??
+      t.lastBreakdown?.total ??
+      0;
+    const active = session.messages.filter((m) => !m.deletedAt && !m.foldedAt && !m.compacted);
     const plan = planCompaction(active, {
       recentZoneTokens: Math.min(
         config.compaction.recentZoneTokens,
@@ -679,11 +698,12 @@ export class ContextEngineServiceImpl {
       usedTokensReal: anchor?.promptTokens ?? null,
       usableInputTokens,
       windowTokens,
-      percentOfUsable: usableInputTokens > 0 ? Math.round((usedTokens / usableInputTokens) * 100) : 0,
+      percentOfUsable:
+        usableInputTokens > 0 ? Math.round((usedTokens / usableInputTokens) * 100) : 0,
       blocks: [...(session.contextBlocks ?? [])],
-      foldedMessages: session.messages.filter(m => m.foldedAt && !m.deletedAt).length,
+      foldedMessages: session.messages.filter((m) => m.foldedAt && !m.deletedAt).length,
       candidates: plan.ok
-        ? plan.candidates.map(c => ({
+        ? plan.candidates.map((c) => ({
             ...(c.startRef ? { startRef: c.startRef } : {}),
             ...(c.endRef ? { endRef: c.endRef } : {}),
             tokens: c.tokens,
@@ -752,27 +772,39 @@ export class ContextEngineServiceImpl {
     }
     const breakdown =
       t.lastBreakdown ??
-      ({ system: 0, env: 0, summary: 0, history: 0, rules: 0, memory: 0, images: 0, total: 0 } as ContextBreakdown);
+      ({
+        system: 0,
+        env: 0,
+        summary: 0,
+        history: 0,
+        rules: 0,
+        memory: 0,
+        images: 0,
+        total: 0,
+      } as ContextBreakdown);
     const windowTokens = t.lastWindowTokens || this.resolveWindowTokens(this.resolveMainModel());
     // 历史累计以 compactions 为准（折叠不删除消息，compactedCount 是折叠条数）
-    const compactedMessages = (session.compactions ?? []).reduce((sum, c) => sum + c.compactedCount, 0);
+    const compactedMessages = (session.compactions ?? []).reduce(
+      (sum, c) => sum + c.compactedCount,
+      0,
+    );
     const blocks = session.contextBlocks ?? [];
     const summaryTokens = blocks.reduce((sum, b) => sum + b.summaryTokens, 0);
     // 真实 usage 与命中样本：session.contextTelemetry 单一真源（持久化，重启恢复）
     const cacheHits = session.contextTelemetry?.cacheHits ?? [];
     const avgHitRate =
-      cacheHits.length > 0
-        ? cacheHits.reduce((s, x) => s + x.hitRate, 0) / cacheHits.length
-        : null;
+      cacheHits.length > 0 ? cacheHits.reduce((s, x) => s + x.hitRate, 0) / cacheHits.length : null;
     // 占用口径：真实 usage 锚点优先（与引擎阈值/StatsBar 同源）
     const anchor = session.contextUsageAnchor;
-    const usedTokens = anchor?.promptTokens ?? session.contextTelemetry?.lastUsage?.promptTokens ?? breakdown.total;
-    const usedTokensReal = anchor?.promptTokens ?? session.contextTelemetry?.lastUsage?.promptTokens ?? null;
+    const usedTokens =
+      anchor?.promptTokens ?? session.contextTelemetry?.lastUsage?.promptTokens ?? breakdown.total;
+    const usedTokensReal =
+      anchor?.promptTokens ?? session.contextTelemetry?.lastUsage?.promptTokens ?? null;
     // 可用输入预算 = window - max_tokens - 余量（引擎阈值口径）
     const maxOutput = Math.max(0, t.lastMaxOutputTokens);
     const usableInputTokens = Math.max(1, windowTokens - maxOutput - 2048);
     const modelId = session.contextTelemetry?.lastModel ?? this.resolveMainModel();
-    const foldedMessages = session.messages.filter(m => m.foldedAt && !m.deletedAt).length;
+    const foldedMessages = session.messages.filter((m) => m.foldedAt && !m.deletedAt).length;
     const nudgeState = session.contextNudgeState;
 
     return {
@@ -907,7 +939,11 @@ export class ContextEngineServiceImpl {
 
   /** 摘要模型可选列表（设置页数据源） */
   getSummaryModels(): Array<{ id: string; name: string; model: string }> {
-    return flattenModels(this.config.getApiConfig()).map(m => ({ id: m.id, name: m.name, model: m.model }));
+    return flattenModels(this.config.getApiConfig()).map((m) => ({
+      id: m.id,
+      name: m.name,
+      model: m.model,
+    }));
   }
 
   // ========================================================================
@@ -926,7 +962,7 @@ export class ContextEngineServiceImpl {
       getConfig: () => this.getConfig(),
       getLlm: () => this.services.tryResolve<LLMRouter>(ServiceNames.LLM_ROUTER),
       getApiModels: () =>
-        flattenModels(this.config.getApiConfig()).map(m => ({ id: m.id, model: m.model })),
+        flattenModels(this.config.getApiConfig()).map((m) => ({ id: m.id, model: m.model })),
       getImageOptimizer: () => this.imageOptimizer,
       getCompactionGuard: (sessionId: string) => this.readCompactionGuard(sessionId),
       setCompactionGuard: (
@@ -938,12 +974,12 @@ export class ContextEngineServiceImpl {
       getCompactionFailure: (sessionId: string) => this.compactionFailures.get(sessionId),
       scaleEstimate: (estimateTokens: number) =>
         this.calibrator.scale(calibrationKey, estimateTokens),
-      persistSession: session => this.sessionStore?.persist(session),
+      persistSession: (session) => this.sessionStore?.persist(session),
       emitWs: (sessionId, message) => this.emitWs(sessionId, message),
       onCompactionFailure: (sessionId, reason) => {
         this.compactionFailures.set(sessionId, { at: Date.now(), reason });
       },
-      onCompaction: sessionId => {
+      onCompaction: (sessionId) => {
         this.compactionFailures.delete(sessionId);
         // 压缩后立即刷新 stats 推送（全量：与 onTurnUsage / stats API 同一数据源 getStats，
         // 避免部分形状 payload 覆盖前端 store 导致渲染崩溃——白屏缺陷根治点）
@@ -1004,19 +1040,13 @@ export class ContextEngineServiceImpl {
       const model = this.resolveMainModel();
       const cwd = session.lastCwd ?? this.lastCwd ?? process.cwd();
       const rulesSection = this.buildRulesSectionForTelemetry(cwd);
-      const staticSystemPrompt = buildStaticSystemPrompt(
-        this.env,
-        rulesSection,
-      );
+      const staticSystemPrompt = buildStaticSystemPrompt(this.env, rulesSection);
       const view = buildRequestView(session, staticSystemPrompt, {
         includeThinking: this.resolveIncludeThinking(model),
       });
       t.lastBreakdown = view.breakdown;
       t.lastWindowTokens = this.resolveWindowTokens(model);
-      t.lastSystemSections = getSystemSections(
-        this.env,
-        rulesSection,
-      );
+      t.lastSystemSections = getSystemSections(this.env, rulesSection);
     } catch (err) {
       this.logger.warn('context: recompute view failed', {
         sessionId: session.id,
@@ -1028,7 +1058,9 @@ export class ContextEngineServiceImpl {
   /** 构建 always 用户规则段（遥测/系统标签页展示用；rules 引擎不可用返回 null） */
   private buildRulesSectionForTelemetry(cwd: string): RulesSectionInput | null {
     try {
-      const rulesEngine = this.services.tryResolve<RulesEngineServiceImpl>(ServiceNames.RULES_ENGINE);
+      const rulesEngine = this.services.tryResolve<RulesEngineServiceImpl>(
+        ServiceNames.RULES_ENGINE,
+      );
       if (!rulesEngine) return null;
       const compiled = rulesEngine.getCompiledSet(cwd);
       const text = buildRulesSection(this.env, compiled.alwaysRules);
@@ -1067,7 +1099,7 @@ export class ContextEngineServiceImpl {
   private resolveIncludeThinking(model: string): boolean {
     try {
       const models = flattenModels(this.config.getApiConfig());
-      const found = models.find(m => m.id === model || m.model === model);
+      const found = models.find((m) => m.id === model || m.model === model);
       if (!found) return false;
       if (found.format === 'anthropic') return true;
       if (found.format === 'openai-chat' && isReasoningContentProvider(found)) return true;
@@ -1092,7 +1124,7 @@ export class ContextEngineServiceImpl {
   /** 模型显示名（providers 扁平视图按 id 查找；缺失回退 id） */
   private lookupModelName(id: string): string {
     try {
-      return flattenModels(this.config.getApiConfig()).find(m => m.id === id)?.name ?? id;
+      return flattenModels(this.config.getApiConfig()).find((m) => m.id === id)?.name ?? id;
     } catch {
       return id;
     }
@@ -1108,9 +1140,9 @@ export class ContextEngineServiceImpl {
     try {
       const schemas = this.buildHealRegistry().listSchemas();
       if (schemas.length > 0) {
-        const mcpCount = schemas.filter(s => s.name.startsWith('mcp__')).length;
+        const mcpCount = schemas.filter((s) => s.name.startsWith('mcp__')).length;
         const lines = schemas.map(
-          s => `- ${s.name}：${(s.description ?? '').replace(/\s+/g, ' ').trim()}`,
+          (s) => `- ${s.name}：${(s.description ?? '').replace(/\s+/g, ' ').trim()}`,
         );
         const content = `共 ${schemas.length} 个（内置 ${schemas.length - mcpCount} · MCP ${mcpCount}），经请求 tools 参数动态注入，不在系统提示词中。\n\n${lines.join('\n')}`;
         out.push({
@@ -1125,7 +1157,7 @@ export class ContextEngineServiceImpl {
       // registry 不可用：跳过该段
     }
     // 环境上下文消息（会话首条锚定消息的实际内容）
-    const envMsg = session.messages.find(m => m.name === ENV_CONTEXT_MSG_NAME);
+    const envMsg = session.messages.find((m) => m.name === ENV_CONTEXT_MSG_NAME);
     if (envMsg) {
       out.push({
         id: 'env',
@@ -1142,7 +1174,7 @@ export class ContextEngineServiceImpl {
   private resolveWindowTokens(model: string): number {
     try {
       const models = flattenModels(this.config.getApiConfig());
-      const found = models.find(m => m.id === model || m.model === model);
+      const found = models.find((m) => m.id === model || m.model === model);
       return found?.inputTokens ?? parseContextWindow(found?.contextWindow);
     } catch {
       return parseContextWindow(undefined);

@@ -5,19 +5,20 @@
 // 只调用独立的任务难度评估提示词选择挡位，不再加载模型档案。
 
 import { DEFAULT_THINKING_LEVELS, flattenModels } from '../../core/provider-utils';
-import type { ConfigService, Environment, Logger, ModelConfig, ThinkingLevelConfig } from '../../core/types';
-import type { LLMRouter } from '../contracts';
+import type {
+  ConfigService,
+  Environment,
+  Logger,
+  ModelConfig,
+  ThinkingLevelConfig,
+} from '../../core/types';
 import { effortToThinking } from '../agent/aux-model';
 import { loadPromptFileOrNull } from '../context/prompt-loader';
-import type {
-  ThinkingConfig,
-  UnifiedMessage,
-  UnifiedResponse,
-  UnifiedTool,
-} from '../llm/types';
-import { isValidArchive, type ModelArchive, type ModelSelectionResult } from './types';
-import { stripLegacyFrontMatter, type ModelArchiveStore } from './store';
+import type { LLMRouter } from '../contracts';
+import type { ThinkingConfig, UnifiedMessage, UnifiedResponse, UnifiedTool } from '../llm/types';
 import { trimMessagesToBudget } from './generator';
+import { type ModelArchiveStore, stripLegacyFrontMatter } from './store';
+import { isValidArchive, type ModelArchive, type ModelSelectionResult } from './types';
 
 /** mini-agent 总超时 */
 const SELECT_TIMEOUT_MS = 60_000;
@@ -38,7 +39,7 @@ const LIST_MAX_LIMIT = 500;
 const SEARCH_DEFAULT_LIMIT = 50;
 const SEARCH_MAX_LIMIT = 200;
 
-export interface SelectorDeps {
+interface SelectorDeps {
   config: ConfigService;
   env: Environment;
   llm: LLMRouter;
@@ -56,9 +57,7 @@ export function availableLevels(model: ModelConfig): ThinkingLevelConfig[] {
 /** 模型默认挡位（thinking.enabled 未指定 effort 时按 medium；不在等级库时回退第一个） */
 export function defaultEffort(model: ModelConfig): string {
   const levels = availableLevels(model);
-  const configured = model.thinking.enabled
-    ? (model.thinking.effort?.trim() || 'medium')
-    : 'off';
+  const configured = model.thinking.enabled ? model.thinking.effort?.trim() || 'medium' : 'off';
   if (levels.some((level) => level.effort === configured)) return configured;
   return levels[0]?.effort ?? 'off';
 }
@@ -89,8 +88,7 @@ export function extractJson(text: string): unknown {
  */
 export function archiveDescription(markdown: string, maxChars = 160): string {
   const normalized = stripLegacyFrontMatter(markdown);
-  const located =
-    /一句话定位[*_`]*\s*[:：]\s*([^\n]+)/.exec(normalized)?.[1]?.trim() ?? '';
+  const located = /一句话定位[*_`]*\s*[:：]\s*([^\n]+)/.exec(normalized)?.[1]?.trim() ?? '';
   let text = located;
   if (!text) {
     for (const line of normalized.split('\n')) {
@@ -148,7 +146,7 @@ const FALLBACK_EFFORT_PROMPT = `你是 MOSS 的任务难度评估器。阅读用
 约束：reasoningEffort 必须严格等于给定挡位中出现过的 effort。`;
 
 /** 候选模型 + 档案 */
-export interface Candidate {
+interface Candidate {
   model: ModelConfig;
   archive: ModelArchive;
   /** 服务商显示名（档案里的 providerId 映射） */
@@ -187,10 +185,7 @@ export function buildCandidates(
 }
 
 /** 解析选模 AI 模型（配置项或继承主模型） */
-function resolveSelectionModel(
-  config: ConfigService,
-  models: ModelConfig[],
-): ModelConfig | null {
+function resolveSelectionModel(config: ConfigService, models: ModelConfig[]): ModelConfig | null {
   const app = config.getAppConfig();
   const cfg = app.general?.modelSelector ?? { model: '', reasoningEffort: 'off' };
   const main = models.find((m) => m.id === app.agent.defaultModel) ?? null;
@@ -405,7 +400,9 @@ function execSearch(args: Record<string, unknown>, ctx: ToolContext): ToolOutcom
   const page = matched.slice(offset, offset + limit);
   const header =
     `关键词 "${query}" 匹配 ${matched.length} 个模型；当前 offset=${offset}, limit=${limit}, 返回 ${page.length} 个。` +
-    (offset + page.length < matched.length ? ' 还有更多，可调整 offset 翻页或换更精确的关键词。' : '');
+    (offset + page.length < matched.length
+      ? ' 还有更多，可调整 offset 翻页或换更精确的关键词。'
+      : '');
   return { text: [header, ...page.map((c) => candidateLine(ctx, c))].join('\n') };
 }
 
@@ -460,11 +457,7 @@ function execSelect(args: Record<string, unknown>, ctx: ToolContext): ToolOutcom
 }
 
 /** 执行一次工具调用；未知工具/非法参数返回可读错误文本供模型重试 */
-function runModelTool(
-  name: string,
-  argsText: string,
-  ctx: ToolContext,
-): ToolOutcome {
+function runModelTool(name: string, argsText: string, ctx: ToolContext): ToolOutcome {
   let args: Record<string, unknown> = {};
   if (argsText.trim()) {
     try {
@@ -562,7 +555,10 @@ async function runSelectionAgent(
         const effort =
           typeof parsed?.reasoningEffort === 'string' ? parsed.reasoningEffort.trim() : '';
         const candidate = input.candidates.find((c) => c.model.id === modelId);
-        if (candidate && availableLevels(candidate.model).some((level) => level.effort === effort)) {
+        if (
+          candidate &&
+          availableLevels(candidate.model).some((level) => level.effort === effort)
+        ) {
           return buildSelection(
             candidate,
             effort,
@@ -591,9 +587,7 @@ async function runSelectionAgent(
           content: outcome.text,
         });
         if (outcome.selection) {
-          const candidate = input.candidates.find(
-            (c) => c.model.id === outcome.selection?.modelId,
-          );
+          const candidate = input.candidates.find((c) => c.model.id === outcome.selection?.modelId);
           if (candidate) {
             return buildSelection(
               candidate,

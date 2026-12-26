@@ -7,6 +7,7 @@
 
 import { readFileSync, statSync } from 'node:fs';
 import { extname } from 'node:path';
+
 import type { Logger } from '../../../core/types';
 import type { ImageOptimizationConfig } from '../types';
 
@@ -57,7 +58,12 @@ const FORMAT_MIME: Record<'png' | 'jpeg' | 'webp', string> = {
 
 interface SharpPipeline {
   rotate(): SharpPipeline;
-  resize(opts: { width: number; height: number; fit: 'inside'; withoutEnlargement: boolean }): SharpPipeline;
+  resize(opts: {
+    width: number;
+    height: number;
+    fit: 'inside';
+    withoutEnlargement: boolean;
+  }): SharpPipeline;
   png(opts?: Record<string, unknown>): SharpPipeline;
   jpeg(opts?: Record<string, unknown>): SharpPipeline;
   webp(opts?: Record<string, unknown>): SharpPipeline;
@@ -65,10 +71,7 @@ interface SharpPipeline {
   metadata(): Promise<{ width?: number; height?: number }>;
 }
 
-type SharpFactory = (
-  input: Buffer,
-  options?: Record<string, unknown>,
-) => SharpPipeline;
+type SharpFactory = (input: Buffer, options?: Record<string, unknown>) => SharpPipeline;
 
 /** 原始文件 → OptimizedImage（不做任何编码） */
 function readOriginal(absPath: string): OptimizedImage | null {
@@ -98,12 +101,12 @@ export class ImageOptimizer {
   private loadSharp(): Promise<SharpFactory | null> {
     if (!this.sharpPromise) {
       this.sharpPromise = import('sharp')
-        .then(mod => {
+        .then((mod) => {
           const m = mod as unknown as { default?: unknown };
           const factory = (m.default ?? mod) as unknown;
           return typeof factory === 'function' ? (factory as SharpFactory) : null;
         })
-        .catch(err => {
+        .catch((err) => {
           this.logger.warn('context: sharp unavailable, image optimization disabled', {
             error: err instanceof Error ? err.message : String(err),
           });

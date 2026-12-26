@@ -3,7 +3,7 @@
 // 用途：模型用 refs 指定压缩范围/引用历史；压缩、重启、重试、撤回都不会让引用错位。
 // 旧会话惰性补齐；ref 持久化在消息上（AgentMessage.ref），contextRefSeq 单调递增。
 
-import type { ContextMessage, ContextSessionLike } from './types';
+import type { ContextSessionLike } from './types';
 
 /** ref 前缀 */
 const REF_PREFIX = 'm';
@@ -56,9 +56,10 @@ export function parseRefRange(input: string): { start: string; end: string } | n
 export function ensureMessageRefs(session: ContextSessionLike): boolean {
   let changed = false;
   // 序号从「已有最大 ref」与 contextRefSeq 的较大者开始，避免旧数据冲突
-  let seq = typeof session.contextRefSeq === 'number' && Number.isFinite(session.contextRefSeq)
-    ? Math.max(0, Math.floor(session.contextRefSeq))
-    : 0;
+  let seq =
+    typeof session.contextRefSeq === 'number' && Number.isFinite(session.contextRefSeq)
+      ? Math.max(0, Math.floor(session.contextRefSeq))
+      : 0;
   for (const m of session.messages) {
     if (isRef(m.ref)) {
       const n = parseRef(m.ref);
@@ -79,15 +80,9 @@ export function ensureMessageRefs(session: ContextSessionLike): boolean {
 }
 
 /** ref → 当前 messages 下标（不存在返回 -1） */
-export function refToIndex(session: ContextSessionLike, ref: string): number {
+function refToIndex(session: ContextSessionLike, ref: string): number {
   if (!isRef(ref)) return -1;
-  return session.messages.findIndex(m => m.ref === ref);
-}
-
-/** 下标 → ref（无则 undefined） */
-export function refOfIndex(session: ContextSessionLike, index: number): string | undefined {
-  if (index < 0 || index >= session.messages.length) return undefined;
-  return session.messages[index].ref;
+  return session.messages.findIndex((m) => m.ref === ref);
 }
 
 /** 会话当前最新 ref（无消息返回 null） */
@@ -124,14 +119,4 @@ export function resolveRefRange(
 /** ref 数组排序（按序号） */
 export function sortRefs(refs: readonly string[]): string[] {
   return [...refs].sort((a, b) => (parseRef(a) ?? 0) - (parseRef(b) ?? 0));
-}
-
-/** ref 前缀标签（模型可见；视图注入） */
-export function formatRefPrefix(ref: string | undefined): string {
-  return ref ? `[${ref}] ` : '';
-}
-
-/** 消息是否携带合法 ref */
-export function messageRef(m: ContextMessage): string | undefined {
-  return isRef(m.ref) ? m.ref : undefined;
 }

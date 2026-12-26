@@ -2,10 +2,12 @@
 // IM 模块核心链路单测：文本处理、状态存储、网关准入/命令/执行。
 // 使用假的 agent engine 与 server，不依赖真实模型与网络。
 
-import { afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+import { afterEach, describe, expect, test } from 'bun:test';
+
 import type { Logger, ServiceRegistry } from '../../core/types';
 import { ServiceNames } from '../../core/types';
 import type { AgentEvent } from '../contracts';
@@ -17,7 +19,13 @@ import { descriptor as wechatDescriptor } from './adapters/wechat-ilink';
 import { ImController } from './controller';
 import { ImGateway } from './gateway';
 import { deriveBotId } from './identity';
-import { parseChoice, renderAskQuestion, renderConfirm, renderTodoList, todoSignature } from './interaction';
+import {
+  parseChoice,
+  renderAskQuestion,
+  renderConfirm,
+  renderTodoList,
+  todoSignature,
+} from './interaction';
 import { prepareOutbound, splitText, toPlainText } from './render';
 import { ImStateStore } from './state';
 import { ImBotStore } from './store';
@@ -61,7 +69,10 @@ class FakeAgent {
     updatedAt: string;
     sessionId?: string;
   }> = [];
-  readonly groups = new Map<string, { id: string; name: string; expanded?: boolean; dir?: string }>();
+  readonly groups = new Map<
+    string,
+    { id: string; name: string; expanded?: boolean; dir?: string }
+  >();
   readonly runs: Array<{
     sessionId: string;
     userMessage: string;
@@ -93,7 +104,7 @@ class FakeAgent {
 
   createTask(title: string, groupId?: string, id?: string) {
     const taskId = id ?? `task-${this.tasks.length + 1}`;
-    const existing = this.tasks.find(task => task.id === taskId);
+    const existing = this.tasks.find((task) => task.id === taskId);
     if (existing) {
       if (groupId) existing.groupId = groupId;
       return existing;
@@ -111,11 +122,11 @@ class FakeAgent {
   }
 
   getTask(id: string) {
-    return this.tasks.find(task => task.id === id) ?? null;
+    return this.tasks.find((task) => task.id === id) ?? null;
   }
 
   updateTask(id: string, patch: { title?: string; groupId?: string }) {
-    const task = this.tasks.find(item => item.id === id);
+    const task = this.tasks.find((item) => item.id === id);
     if (!task) return null;
     if (patch.title !== undefined) task.title = patch.title;
     if (patch.groupId !== undefined) task.groupId = patch.groupId;
@@ -123,9 +134,14 @@ class FakeAgent {
     return task;
   }
 
-  createTaskGroup(name: string, _source?: 'folder' | 'manual', opts?: { id?: string; dir?: string; hidden?: boolean }) {
+  createTaskGroup(
+    name: string,
+    _source?: 'folder' | 'manual',
+    opts?: { id?: string; dir?: string; hidden?: boolean },
+  ) {
     const id = opts?.id ?? `group-${this.groups.size + 1}`;
-    const existing = this.groups.get(id) ?? [...this.groups.values()].find(group => group.name === name);
+    const existing =
+      this.groups.get(id) ?? [...this.groups.values()].find((group) => group.name === name);
     if (existing) return existing;
     const group = { id, name, expanded: false, ...(opts?.dir ? { dir: opts.dir } : {}) };
     this.groups.set(group.id, group);
@@ -176,9 +192,14 @@ class FakeAgent {
     this.lastOnEvent = input.onEvent ?? null;
     this.onRun?.(input.sessionId);
     if (this.injectAsk) {
-      input.onEvent?.({ type: 'ask', sessionId: input.sessionId, toolCallId: 'tc-ask', questions: this.injectAsk });
+      input.onEvent?.({
+        type: 'ask',
+        sessionId: input.sessionId,
+        toolCallId: 'tc-ask',
+        questions: this.injectAsk,
+      });
       if (this.askHold) {
-        await new Promise<void>(resolve => {
+        await new Promise<void>((resolve) => {
           this.askRelease = resolve;
         });
       }
@@ -192,13 +213,13 @@ class FakeAgent {
         question: this.injectConfirm.question,
       });
       if (this.confirmHold) {
-        await new Promise<void>(resolve => {
+        await new Promise<void>((resolve) => {
           this.confirmRelease = resolve;
         });
       }
     }
     if (this.hold) {
-      await new Promise<void>(resolve => {
+      await new Promise<void>((resolve) => {
         this.release = resolve;
       });
     }
@@ -342,7 +363,7 @@ describe('render', () => {
 
   test('prepareOutbound 按渠道上限分段', () => {
     const chunks = prepareOutbound('qq-official', 'x'.repeat(5000), false);
-    expect(chunks.every(chunk => chunk.length <= 2000)).toBe(true);
+    expect(chunks.every((chunk) => chunk.length <= 2000)).toBe(true);
   });
 });
 
@@ -392,7 +413,7 @@ describe('gateway', () => {
       setTyping: async (_bot, _target, active) => {
         typing.push(active);
       },
-      getBot: botId => (botId === bot.botId ? bot : null),
+      getBot: (botId) => (botId === bot.botId ? bot : null),
       updateBotOptions: async () => undefined,
     });
 
@@ -408,15 +429,17 @@ describe('gateway', () => {
     const typingBeforeTask = typing.length;
     gateway.handle(bot, inbound({ text: '帮我写个文件' }));
     await Bun.sleep(50);
-    expect(replies.some(item => item.text.includes('收到，正在处理'))).toBe(false);
+    expect(replies.some((item) => item.text.includes('收到，正在处理'))).toBe(false);
     expect(typing.slice(typingBeforeTask).includes(true)).toBe(true);
     expect(typing.at(-1)).toBe(false);
     expect(agent.runs.length).toBe(1);
     expect(agent.runs[0]?.userMessage).toBe('帮我写个文件');
     expect(agent.runs[0]?.permissionMode).toBe('auto');
-    const final = replies.find(item => item.text.includes('任务完成'));
+    const final = replies.find((item) => item.text.includes('任务完成'));
     expect(final).toBeDefined();
-    expect(server.broadcasts.some(item => (item as { type?: string }).type === 'task.created')).toBe(true);
+    expect(
+      server.broadcasts.some((item) => (item as { type?: string }).type === 'task.created'),
+    ).toBe(true);
     expect(server.agentEvents.length).toBeGreaterThan(0);
     // IM 会话有人交互：不再标记 headless（否则 ask/confirm 会快速失败）
     expect(agent.headless.length).toBe(0);
@@ -443,7 +466,7 @@ describe('gateway', () => {
       channelLabel: () => 'QQ用户模式',
       sendText: async () => undefined,
       setTyping: async () => undefined,
-      getBot: botId => (botId === bot.botId ? bot : null),
+      getBot: (botId) => (botId === bot.botId ? bot : null),
       updateBotOptions: async () => undefined,
     });
 
@@ -479,7 +502,7 @@ describe('gateway', () => {
       channelLabel: () => 'QQ用户模式',
       sendText: async () => undefined,
       setTyping: async () => undefined,
-      getBot: botId => (botId === bot.botId ? bot : null),
+      getBot: (botId) => (botId === bot.botId ? bot : null),
       updateBotOptions: async () => undefined,
     });
 
@@ -487,7 +510,7 @@ describe('gateway', () => {
     await Bun.sleep(50);
 
     expect(agent.runs[0]?.sessionId).toBe(task.id);
-    expect(agent.tasks.find(item => item.id === task.id)?.groupId).toBe('im');
+    expect(agent.tasks.find((item) => item.id === task.id)?.groupId).toBe('im');
   });
 
   test('图片/文件附件落盘并注入 agent', async () => {
@@ -504,7 +527,7 @@ describe('gateway', () => {
       channelLabel: () => 'QQ用户模式',
       sendText: async () => undefined,
       setTyping: async () => undefined,
-      getBot: botId => (botId === bot.botId ? bot : null),
+      getBot: (botId) => (botId === bot.botId ? bot : null),
       updateBotOptions: async () => undefined,
     });
 
@@ -514,7 +537,10 @@ describe('gateway', () => {
         text: '看附件',
         segments: [
           { type: 'text', text: '看附件' },
-          { type: 'image', media: { kind: 'image', name: 'a.png', load: async () => Buffer.from('png') } },
+          {
+            type: 'image',
+            media: { kind: 'image', name: 'a.png', load: async () => Buffer.from('png') },
+          },
           {
             type: 'file',
             name: 'b.pdf',
@@ -550,7 +576,7 @@ describe('gateway', () => {
         replies.push(text);
       },
       setTyping: async () => undefined,
-      getBot: botId => (botId === bot.botId ? bot : null),
+      getBot: (botId) => (botId === bot.botId ? bot : null),
       updateBotOptions: async () => undefined,
     });
 
@@ -558,7 +584,7 @@ describe('gateway', () => {
     await Bun.sleep(30);
     gateway.handle(bot, inbound({ text: '第二条' }));
     await Bun.sleep(20);
-    expect(replies.some(text => text.includes('还在处理中'))).toBe(true);
+    expect(replies.some((text) => text.includes('还在处理中'))).toBe(true);
     expect(state.getConversation(`${bot.botId}:direct:10001`)).not.toBeNull();
 
     agent.resume();
@@ -566,7 +592,7 @@ describe('gateway', () => {
     gateway.handle(bot, inbound({ text: '/new' }));
     await Bun.sleep(20);
     expect(state.getConversation(`${bot.botId}:direct:10001`)).toBeNull();
-    expect(replies.some(text => text.includes('已开启新会话'))).toBe(true);
+    expect(replies.some((text) => text.includes('已开启新会话'))).toBe(true);
   });
 
   test('群聊未 @ 机器人时不执行', async () => {
@@ -583,16 +609,21 @@ describe('gateway', () => {
       channelLabel: () => 'QQ用户模式',
       sendText: async () => undefined,
       setTyping: async () => undefined,
-      getBot: botId => (botId === bot.botId ? bot : null),
+      getBot: (botId) => (botId === bot.botId ? bot : null),
       updateBotOptions: async () => undefined,
     });
     gateway.handle(
       bot,
-      inbound({ kind: 'group', conversationKey: 'group:90001', addressed: false, replyTarget: {
-        channel: 'qq-official',
+      inbound({
         kind: 'group',
-        targetId: '90001',
-      } }),
+        conversationKey: 'group:90001',
+        addressed: false,
+        replyTarget: {
+          channel: 'qq-official',
+          kind: 'group',
+          targetId: '90001',
+        },
+      }),
     );
     await Bun.sleep(20);
     expect(agent.runs.length).toBe(0);
@@ -647,8 +678,10 @@ describe('retired channel cleanup', () => {
     const store = new ImBotStore(dir, fakeLogger());
     await store.load();
 
-    expect(store.list().map(bot => bot.botId)).toEqual(['wx_kept']);
-    const persisted = JSON.parse(readFileSync(file, 'utf8')) as { bots: Array<{ channel: string }> };
+    expect(store.list().map((bot) => bot.botId)).toEqual(['wx_kept']);
+    const persisted = JSON.parse(readFileSync(file, 'utf8')) as {
+      bots: Array<{ channel: string }>;
+    };
     expect(persisted.bots).toHaveLength(1);
     expect(persisted.bots[0]?.channel).toBe('wechat-ilink');
   });
@@ -694,8 +727,22 @@ describe('interaction', () => {
 
   test('renderTodoList / todoSignature', () => {
     const items = [
-      { id: '1', text: '写代码', status: 'in_progress' as const, priority: 'high' as const, createdAt: '', updatedAt: '' },
-      { id: '2', text: '跑测试', status: 'completed' as const, priority: 'medium' as const, createdAt: '', updatedAt: '' },
+      {
+        id: '1',
+        text: '写代码',
+        status: 'in_progress' as const,
+        priority: 'high' as const,
+        createdAt: '',
+        updatedAt: '',
+      },
+      {
+        id: '2',
+        text: '跑测试',
+        status: 'completed' as const,
+        priority: 'medium' as const,
+        createdAt: '',
+        updatedAt: '',
+      },
     ];
     expect(renderTodoList(items)).toContain('任务清单');
     expect(renderTodoList(items)).toContain('[进行中] 写代码');
@@ -745,7 +792,7 @@ describe('gateway interaction', () => {
       state,
       tempDir(),
       replies,
-      botId => (botId === current.botId ? current : null),
+      (botId) => (botId === current.botId ? current : null),
       async (_botId, patch) => {
         current = { ...current, options: { ...current.options, ...patch } };
       },
@@ -754,7 +801,7 @@ describe('gateway interaction', () => {
 
     gateway.handle(current, inbound({ text: '帮我写个文件' }));
     await Bun.sleep(20);
-    expect(replies.some(text => text.includes('请选择 MOSS 的执行权限'))).toBe(true);
+    expect(replies.some((text) => text.includes('请选择 MOSS 的执行权限'))).toBe(true);
     expect(agent.runs.length).toBe(0);
     // 消息一到先显示正在输入，权限菜单发出后停止
     expect(typing.slice(0, 2)).toEqual([true, false]);
@@ -763,9 +810,9 @@ describe('gateway interaction', () => {
     await Bun.sleep(60);
     expect(agent.runs.length).toBe(1);
     expect(agent.runs[0]?.permissionMode).toBe('auto');
-    expect(replies.some(text => text.includes('已设置权限：自动审批。'))).toBe(true);
-    expect(replies.some(text => text.includes('开始执行任务'))).toBe(false);
-    expect(typing.filter(value => value === true).length).toBeGreaterThanOrEqual(2);
+    expect(replies.some((text) => text.includes('已设置权限：自动审批。'))).toBe(true);
+    expect(replies.some((text) => text.includes('开始执行任务'))).toBe(false);
+    expect(typing.filter((value) => value === true).length).toBeGreaterThanOrEqual(2);
     expect(typing.at(-1)).toBe(false);
   });
 
@@ -787,11 +834,19 @@ describe('gateway interaction', () => {
     ];
     const replies: string[] = [];
     const typing: boolean[] = [];
-    const gateway = buildGateway(agent, state, tempDir(), replies, () => bot, async () => undefined, typing);
+    const gateway = buildGateway(
+      agent,
+      state,
+      tempDir(),
+      replies,
+      () => bot,
+      async () => undefined,
+      typing,
+    );
 
     gateway.handle(bot, inbound({ text: '开始' }));
     await Bun.sleep(40);
-    expect(replies.some(text => text.includes('选择数据库'))).toBe(true);
+    expect(replies.some((text) => text.includes('选择数据库'))).toBe(true);
     expect(typing.slice(0, 2)).toEqual([true, false]);
 
     gateway.handle(bot, inbound({ text: '2' }));
@@ -811,11 +866,19 @@ describe('gateway interaction', () => {
     agent.injectConfirm = { toolName: 'write', question: '写入文件？' };
     const replies: string[] = [];
     const typing: boolean[] = [];
-    const gateway = buildGateway(agent, state, tempDir(), replies, () => bot, async () => undefined, typing);
+    const gateway = buildGateway(
+      agent,
+      state,
+      tempDir(),
+      replies,
+      () => bot,
+      async () => undefined,
+      typing,
+    );
 
     gateway.handle(bot, inbound({ text: '开始' }));
     await Bun.sleep(40);
-    expect(replies.some(text => text.includes('需要确认'))).toBe(true);
+    expect(replies.some((text) => text.includes('需要确认'))).toBe(true);
     expect(typing.slice(0, 2)).toEqual([true, false]);
 
     gateway.handle(bot, inbound({ text: '3' }));
@@ -832,7 +895,7 @@ describe('gateway interaction', () => {
     const dataDir = tempDir();
     const agent = new FakeAgent();
     const replies: string[] = [];
-    agent.onRun = sessionId => {
+    agent.onRun = (sessionId) => {
       writeSessionTodoStore(getSessionTodoPathFromDir(dataDir, sessionId), {
         nextId: 2,
         items: [
@@ -854,11 +917,18 @@ describe('gateway interaction', () => {
         result: { content: [] },
       });
     };
-    const gateway = buildGateway(agent, state, dataDir, replies, () => bot, async () => undefined);
+    const gateway = buildGateway(
+      agent,
+      state,
+      dataDir,
+      replies,
+      () => bot,
+      async () => undefined,
+    );
 
     gateway.handle(bot, inbound({ text: '开始' }));
     await Bun.sleep(60);
-    expect(replies.some(text => text.includes('任务清单') && text.includes('写代码'))).toBe(true);
+    expect(replies.some((text) => text.includes('任务清单') && text.includes('写代码'))).toBe(true);
   });
 
   test('run 结束后延迟到达的 todo 事件不再推送或点亮正在输入', async () => {
@@ -868,7 +938,15 @@ describe('gateway interaction', () => {
     const agent = new FakeAgent();
     const replies: string[] = [];
     const typing: boolean[] = [];
-    const gateway = buildGateway(agent, state, dataDir, replies, () => bot, async () => undefined, typing);
+    const gateway = buildGateway(
+      agent,
+      state,
+      dataDir,
+      replies,
+      () => bot,
+      async () => undefined,
+      typing,
+    );
 
     gateway.handle(bot, inbound({ text: '开始' }));
     await Bun.sleep(60);
@@ -896,7 +974,7 @@ describe('gateway interaction', () => {
       result: { content: [] },
     });
     await Bun.sleep(30);
-    expect(replies.some(text => text.includes('延迟任务'))).toBe(false);
+    expect(replies.some((text) => text.includes('延迟任务'))).toBe(false);
     expect(typing.slice(typingBefore).filter(Boolean)).toHaveLength(0);
   });
 
@@ -905,17 +983,35 @@ describe('gateway interaction', () => {
     state.bind(bot.botId, { id: '10001', name: 'u', boundAt: new Date().toISOString() });
     const agent = new FakeAgent();
     const replies: string[] = [];
-    const gateway = buildGateway(agent, state, tempDir(), replies, () => bot, async () => undefined);
+    const gateway = buildGateway(
+      agent,
+      state,
+      tempDir(),
+      replies,
+      () => bot,
+      async () => undefined,
+    );
 
-    agent.onRun = sessionId => {
-      agent.lastOnEvent?.({ type: 'tool-call-start', sessionId, toolName: 'read', toolCallId: 'tc-read', args: '' });
+    agent.onRun = (sessionId) => {
+      agent.lastOnEvent?.({
+        type: 'tool-call-start',
+        sessionId,
+        toolName: 'read',
+        toolCallId: 'tc-read',
+        args: '',
+      });
       agent.lastOnEvent?.({
         type: 'tool-call-delta',
         sessionId,
         toolCallId: 'tc-read',
         argumentsDelta: JSON.stringify({ path: 'src/a.ts' }),
       });
-      agent.lastOnEvent?.({ type: 'tool-call-executing', sessionId, toolName: 'read', toolCallId: 'tc-read' });
+      agent.lastOnEvent?.({
+        type: 'tool-call-executing',
+        sessionId,
+        toolName: 'read',
+        toolCallId: 'tc-read',
+      });
       agent.lastOnEvent?.({
         type: 'tool-call-end',
         sessionId,
@@ -937,17 +1033,35 @@ describe('gateway interaction', () => {
     state.bind(bot.botId, { id: '10001', name: 'u', boundAt: new Date().toISOString() });
     const agent = new FakeAgent();
     const replies: string[] = [];
-    const gateway = buildGateway(agent, state, tempDir(), replies, () => bot, async () => undefined);
+    const gateway = buildGateway(
+      agent,
+      state,
+      tempDir(),
+      replies,
+      () => bot,
+      async () => undefined,
+    );
 
-    agent.onRun = sessionId => {
-      agent.lastOnEvent?.({ type: 'tool-call-start', sessionId, toolName: 'read', toolCallId: 'tc-multi', args: '' });
+    agent.onRun = (sessionId) => {
+      agent.lastOnEvent?.({
+        type: 'tool-call-start',
+        sessionId,
+        toolName: 'read',
+        toolCallId: 'tc-multi',
+        args: '',
+      });
       agent.lastOnEvent?.({
         type: 'tool-call-delta',
         sessionId,
         toolCallId: 'tc-multi',
         argumentsDelta: JSON.stringify({ paths: ['src/a.ts', 'src/b.ts', 'src/c.ts'] }),
       });
-      agent.lastOnEvent?.({ type: 'tool-call-executing', sessionId, toolName: 'read', toolCallId: 'tc-multi' });
+      agent.lastOnEvent?.({
+        type: 'tool-call-executing',
+        sessionId,
+        toolName: 'read',
+        toolCallId: 'tc-multi',
+      });
       agent.lastOnEvent?.({
         type: 'tool-call-end',
         sessionId,
@@ -967,31 +1081,49 @@ describe('gateway interaction', () => {
     state.bind(bot.botId, { id: '10001', name: 'u', boundAt: new Date().toISOString() });
     const agent = new FakeAgent();
     const replies: string[] = [];
-    const gateway = buildGateway(agent, state, tempDir(), replies, () => bot, async () => undefined);
+    const gateway = buildGateway(
+      agent,
+      state,
+      tempDir(),
+      replies,
+      () => bot,
+      async () => undefined,
+    );
 
-    agent.onRun = sessionId => {
+    agent.onRun = (sessionId) => {
       for (const [index, template] of ['agent_explorer', 'agent_coder'].entries()) {
         const toolCallId = `tc-agent-${index}`;
         const task = index === 0 ? '探索认证模块' : '实现登录接口';
-        agent.lastOnEvent?.({ type: 'tool-call-start', sessionId, toolName: 'agent', toolCallId, args: '' });
+        agent.lastOnEvent?.({
+          type: 'tool-call-start',
+          sessionId,
+          toolName: 'agent',
+          toolCallId,
+          args: '',
+        });
         agent.lastOnEvent?.({
           type: 'tool-call-delta',
           sessionId,
           toolCallId,
           argumentsDelta: JSON.stringify({ template, task }),
         });
-        agent.lastOnEvent?.({ type: 'tool-call-executing', sessionId, toolName: 'agent', toolCallId });
+        agent.lastOnEvent?.({
+          type: 'tool-call-executing',
+          sessionId,
+          toolName: 'agent',
+          toolCallId,
+        });
       }
     };
 
     gateway.handle(bot, inbound({ text: '并行两个子任务' }));
     await Bun.sleep(60);
-    const batch = replies.filter(text => text.startsWith('已调起'));
+    const batch = replies.filter((text) => text.startsWith('已调起'));
     expect(batch).toHaveLength(1);
     expect(batch[0]).toBe(
-      '已调起2个子智能体：\n'
-      + '智能体1（agent_explorer）：探索认证模块\n'
-      + '智能体2（agent_coder）：实现登录接口',
+      '已调起2个子智能体：\n' +
+        '智能体1（agent_explorer）：探索认证模块\n' +
+        '智能体2（agent_coder）：实现登录接口',
     );
   });
 
@@ -1000,11 +1132,24 @@ describe('gateway interaction', () => {
     state.bind(bot.botId, { id: '10001', name: 'u', boundAt: new Date().toISOString() });
     const agent = new FakeAgent();
     const replies: string[] = [];
-    const gateway = buildGateway(agent, state, tempDir(), replies, () => bot, async () => undefined);
+    const gateway = buildGateway(
+      agent,
+      state,
+      tempDir(),
+      replies,
+      () => bot,
+      async () => undefined,
+    );
     const quietBot: StoredImBot = { ...bot, options: { ...bot.options, progress: false } };
 
-    agent.onRun = sessionId => {
-      agent.lastOnEvent?.({ type: 'tool-call-start', sessionId, toolName: 'read', toolCallId: 'tc-quiet', args: '' });
+    agent.onRun = (sessionId) => {
+      agent.lastOnEvent?.({
+        type: 'tool-call-start',
+        sessionId,
+        toolName: 'read',
+        toolCallId: 'tc-quiet',
+        args: '',
+      });
       agent.lastOnEvent?.({
         type: 'tool-call-delta',
         sessionId,
@@ -1022,8 +1167,8 @@ describe('gateway interaction', () => {
 
     gateway.handle(quietBot, inbound({ text: '读一下文件' }));
     await Bun.sleep(60);
-    expect(replies.some(text => text.includes('已读取'))).toBe(false);
-    expect(replies.some(text => text.includes('任务完成'))).toBe(true);
+    expect(replies.some((text) => text.includes('已读取'))).toBe(false);
+    expect(replies.some((text) => text.includes('任务完成'))).toBe(true);
   });
 
   test('提问选择题：直接输入文字作为「其他」答案', async () => {
@@ -1043,18 +1188,25 @@ describe('gateway interaction', () => {
       },
     ];
     const replies: string[] = [];
-    const gateway = buildGateway(agent, state, tempDir(), replies, () => bot, async () => undefined);
+    const gateway = buildGateway(
+      agent,
+      state,
+      tempDir(),
+      replies,
+      () => bot,
+      async () => undefined,
+    );
 
     gateway.handle(bot, inbound({ text: '开始' }));
     await Bun.sleep(40);
-    const askCard = replies.find(text => text.includes('选择数据库')) ?? '';
+    const askCard = replies.find((text) => text.includes('选择数据库')) ?? '';
     expect(askCard).toContain('[1] MySQL');
     expect(askCard).toContain('其他：直接输入你的答案发送');
 
     gateway.handle(bot, inbound({ text: '用 Redis' }));
     await Bun.sleep(60);
     expect(agent.resolvedAsks[0]?.outcome.answers?.[0]?.otherText).toBe('用 Redis');
-    expect(replies.some(text => text.includes('已回答全部问题'))).toBe(true);
+    expect(replies.some((text) => text.includes('已回答全部问题'))).toBe(true);
   });
 
   test('确认已失效时提示失效，且不重新点亮正在输入', async () => {
@@ -1066,16 +1218,24 @@ describe('gateway interaction', () => {
     agent.injectConfirm = { toolName: 'write', question: '写入文件？' };
     const replies: string[] = [];
     const typing: boolean[] = [];
-    const gateway = buildGateway(agent, state, tempDir(), replies, () => bot, async () => undefined, typing);
+    const gateway = buildGateway(
+      agent,
+      state,
+      tempDir(),
+      replies,
+      () => bot,
+      async () => undefined,
+      typing,
+    );
 
     gateway.handle(bot, inbound({ text: '开始' }));
     await Bun.sleep(40);
-    expect(replies.some(text => text.includes('[1]'))).toBe(true);
+    expect(replies.some((text) => text.includes('[1]'))).toBe(true);
 
     gateway.handle(bot, inbound({ text: '[1]' }));
     await Bun.sleep(60);
     expect(agent.resolvedConfirms.length).toBe(1);
-    expect(replies.some(text => text.includes('该确认已失效'))).toBe(true);
+    expect(replies.some((text) => text.includes('该确认已失效'))).toBe(true);
     expect(typing.at(-1)).toBe(false);
   });
 
@@ -1088,11 +1248,19 @@ describe('gateway interaction', () => {
     agent.onRun = () => {
       throw new Error('boom');
     };
-    const gateway = buildGateway(agent, state, tempDir(), replies, () => bot, async () => undefined, typing);
+    const gateway = buildGateway(
+      agent,
+      state,
+      tempDir(),
+      replies,
+      () => bot,
+      async () => undefined,
+      typing,
+    );
 
     gateway.handle(bot, inbound({ text: '开始' }));
     await Bun.sleep(60);
-    expect(replies.some(text => text.includes('执行失败：boom'))).toBe(true);
+    expect(replies.some((text) => text.includes('执行失败：boom'))).toBe(true);
     expect(typing.at(-1)).toBe(false);
   });
 });
@@ -1144,10 +1312,17 @@ describe('controller save', () => {
 
 describe('qq auth error', () => {
   test('仅把授权失效识别为需要重新扫码', () => {
-    expect(isQqAuthorizationError(new Error('Failed to get access_token: {"code":100016,"message":"invalid appid or secret"}')))
-      .toBe(true);
+    expect(
+      isQqAuthorizationError(
+        new Error(
+          'Failed to get access_token: {"code":100016,"message":"invalid appid or secret"}',
+        ),
+      ),
+    ).toBe(true);
     expect(isQqAuthorizationError(new Error('invalid appid or secret'))).toBe(true);
     expect(isQqAuthorizationError(new Error('token expired'))).toBe(true);
-    expect(isQqAuthorizationError(new Error('Network error [getGatewayUrl]: fetch failed'))).toBe(false);
+    expect(isQqAuthorizationError(new Error('Network error [getGatewayUrl]: fetch failed'))).toBe(
+      false,
+    );
   });
 });

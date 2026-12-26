@@ -9,18 +9,18 @@
 
 import { t } from '../../core/i18n';
 import { ServiceNames } from '../../core/types';
-import type { ToolResult } from '../tools/types';
-import { errorResult } from '../tools/types';
 import type { AutomationService } from '../automation';
 import { SYSTEM_SCOPE } from '../filesys/roots';
+import type { ToolResult } from '../tools/types';
+import { errorResult } from '../tools/types';
 import type { ExposureDeps } from './expose';
 import {
   buildWorkspaceList,
   CwdRejectedError,
-  McpTaskRegistry,
-  resolveTaskCwd,
+  type McpTaskRegistry,
   type McpTaskStatus,
   type McpTaskView,
+  resolveTaskCwd,
   type WorkspaceEntry,
 } from './task-registry';
 
@@ -46,7 +46,13 @@ function readString(args: Record<string, unknown>, key: string): string | undefi
   return trimmed === '' ? undefined : trimmed;
 }
 
-function readInt(args: Record<string, unknown>, key: string, fallback: number, min: number, max: number): number {
+function readInt(
+  args: Record<string, unknown>,
+  key: string,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
   const v = args[key];
   const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : NaN;
   if (!Number.isFinite(n)) return fallback;
@@ -96,7 +102,10 @@ function baseCwdOf(deps: ExposureDeps): string {
  * cwd 解析（派发任务与自动化创建共用）：
  * 直接走导出的纯函数 resolveTaskCwd —— 不依赖注册表实例，规则只有一处实现。
  */
-function resolveCwdArg(deps: ExposureDeps, raw?: string): { ok: true; cwd: string } | { ok: false; error: string } {
+function resolveCwdArg(
+  deps: ExposureDeps,
+  raw?: string,
+): { ok: true; cwd: string } | { ok: false; error: string } {
   try {
     return { ok: true, cwd: resolveTaskCwd(raw ?? '', baseCwdOf(deps)) };
   } catch (err) {
@@ -175,7 +184,9 @@ function renderTaskView(view: McpTaskView): string {
       } else {
         const dur = step.durationMs !== undefined ? ` (${step.durationMs}ms)` : '';
         const res = step.resultSummary !== undefined ? step.resultSummary : '(running)';
-        lines.push(`  - ${fmtTime(step.at)} tool ${step.tool}${dur} args=${step.argsSummary ?? '{}'} -> ${res}${step.isError ? ' [error]' : ''}`);
+        lines.push(
+          `  - ${fmtTime(step.at)} tool ${step.tool}${dur} args=${step.argsSummary ?? '{}'} -> ${res}${step.isError ? ' [error]' : ''}`,
+        );
       }
     }
   }
@@ -213,24 +224,37 @@ export function createAgentTools(_registry: McpTaskRegistry | null): AgentTool[]
     inputSchema: {
       type: 'object',
       properties: {
-        prompt: { type: 'string', description: 'Self-contained task description. MOSS sees only this text.' },
+        prompt: {
+          type: 'string',
+          description: 'Self-contained task description. MOSS sees only this text.',
+        },
         cwd: {
           type: 'string',
           description:
             'REQUIRED. Working directory: absolute path of an existing local directory, or "__system__" for full-disk access ' +
-            '(MOSS\'s own ~/.moss data directory stays blocked). See moss_list_workspaces for saved directories.',
+            "(MOSS's own ~/.moss data directory stays blocked). See moss_list_workspaces for saved directories.",
         },
-        title: { type: 'string', description: 'Short task title shown in the MOSS UI (defaults to the prompt). Displayed as "[MCP] …".' },
-        agentId: { type: 'string', description: 'MOSS agent profile id to run with (e.g. agent_explorer / agent_coder). Optional.' },
+        title: {
+          type: 'string',
+          description:
+            'Short task title shown in the MOSS UI (defaults to the prompt). Displayed as "[MCP] …".',
+        },
+        agentId: {
+          type: 'string',
+          description:
+            'MOSS agent profile id to run with (e.g. agent_explorer / agent_coder). Optional.',
+        },
         model: { type: 'string', description: 'Override the model name for this task. Optional.' },
         sessionId: {
           type: 'string',
-          description: 'Reuse an existing MOSS session to continue a previous conversation instead of creating a new one.',
+          description:
+            'Reuse an existing MOSS session to continue a previous conversation instead of creating a new one.',
         },
         permissionMode: {
           type: 'string',
           enum: ['ask', 'auto', 'skip'],
-          description: 'Permission mode: "auto" (default) auto-approves low risk and rejects high risk; "skip" grants full access.',
+          description:
+            'Permission mode: "auto" (default) auto-approves low risk and rejects high risk; "skip" grants full access.',
         },
       },
       required: ['prompt', 'cwd'],
@@ -239,16 +263,26 @@ export function createAgentTools(_registry: McpTaskRegistry | null): AgentTool[]
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
     async execute(args, deps) {
       const reg = needRegistry(deps);
-      if (!reg) return errorResult('task registry not ready (MCP module still initializing) — retry shortly');
+      if (!reg)
+        return errorResult(
+          'task registry not ready (MCP module still initializing) — retry shortly',
+        );
       const prompt = readString(args, 'prompt');
       if (!prompt) return errorResult('prompt is required');
       const cwdInput = readString(args, 'cwd');
       if (!cwdInput) {
-        return errorResult('cwd is required: pass an existing local directory (or "__system__"); use moss_list_workspaces to see saved directories');
+        return errorResult(
+          'cwd is required: pass an existing local directory (or "__system__"); use moss_list_workspaces to see saved directories',
+        );
       }
       // 显式传入的 permissionMode 必须合法：静默降级会让调用方以为拿到了 'skip'
       const permissionMode = readString(args, 'permissionMode');
-      if (permissionMode !== undefined && permissionMode !== 'ask' && permissionMode !== 'auto' && permissionMode !== 'skip') {
+      if (
+        permissionMode !== undefined &&
+        permissionMode !== 'ask' &&
+        permissionMode !== 'auto' &&
+        permissionMode !== 'skip'
+      ) {
         return errorResult(`invalid permissionMode "${permissionMode}" (expect ask|auto|skip)`);
       }
       try {
@@ -256,9 +290,13 @@ export function createAgentTools(_registry: McpTaskRegistry | null): AgentTool[]
           prompt,
           cwd: cwdInput,
           ...(readString(args, 'title') ? { title: readString(args, 'title') as string } : {}),
-          ...(readString(args, 'agentId') ? { agentId: readString(args, 'agentId') as string } : {}),
+          ...(readString(args, 'agentId')
+            ? { agentId: readString(args, 'agentId') as string }
+            : {}),
           ...(readString(args, 'model') ? { model: readString(args, 'model') as string } : {}),
-          ...(readString(args, 'sessionId') ? { sessionId: readString(args, 'sessionId') as string } : {}),
+          ...(readString(args, 'sessionId')
+            ? { sessionId: readString(args, 'sessionId') as string }
+            : {}),
           ...(permissionMode ? { permissionMode } : {}),
         });
         const payload = {
@@ -288,9 +326,9 @@ export function createAgentTools(_registry: McpTaskRegistry | null): AgentTool[]
     name: 'moss_list_workspaces',
     description:
       'List the working directories MOSS has saved, so you can pick a "cwd" for moss_dispatch_task / moss_automation (which both REQUIRE cwd). ' +
-      'Returns the configured default working directory, MOSS\'s authorized roots, and directories used by previous dispatches in this MOSS process. ' +
+      "Returns the configured default working directory, MOSS's authorized roots, and directories used by previous dispatches in this MOSS process. " +
       'This list is a convenience, not a restriction: you may pass ANY existing local directory as cwd, or "__system__" for full-disk access ' +
-      '(MOSS\'s own ~/.moss data directory is always blocked).',
+      "(MOSS's own ~/.moss data directory is always blocked).",
     inputSchema: {
       type: 'object',
       properties: {},
@@ -349,8 +387,14 @@ export function createAgentTools(_registry: McpTaskRegistry | null): AgentTool[]
     inputSchema: {
       type: 'object',
       properties: {
-        taskId: { type: 'string', description: 'Task id returned by moss_dispatch_task (same as the MOSS session id).' },
-        trajectorySteps: { type: 'integer', description: 'How many recent trajectory steps to include (1-30, default 8).' },
+        taskId: {
+          type: 'string',
+          description: 'Task id returned by moss_dispatch_task (same as the MOSS session id).',
+        },
+        trajectorySteps: {
+          type: 'integer',
+          description: 'How many recent trajectory steps to include (1-30, default 8).',
+        },
       },
       required: ['taskId'],
       additionalProperties: false,
@@ -358,7 +402,10 @@ export function createAgentTools(_registry: McpTaskRegistry | null): AgentTool[]
     annotations: { readOnlyHint: true, idempotentHint: true },
     async execute(args, deps) {
       const reg = needRegistry(deps);
-      if (!reg) return errorResult('task registry not ready (MCP module still initializing) — retry shortly');
+      if (!reg)
+        return errorResult(
+          'task registry not ready (MCP module still initializing) — retry shortly',
+        );
       const taskId = readString(args, 'taskId');
       if (!taskId) return errorResult('taskId is required');
       const trajectorySteps = readInt(args, 'trajectorySteps', 8, 1, 30);
@@ -386,14 +433,19 @@ export function createAgentTools(_registry: McpTaskRegistry | null): AgentTool[]
       'Poll moss_task_status until the status changes.',
     inputSchema: {
       type: 'object',
-      properties: { taskId: { type: 'string', description: 'Task id returned by moss_dispatch_task.' } },
+      properties: {
+        taskId: { type: 'string', description: 'Task id returned by moss_dispatch_task.' },
+      },
       required: ['taskId'],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     async execute(args, deps) {
       const reg = needRegistry(deps);
-      if (!reg) return errorResult('task registry not ready (MCP module still initializing) — retry shortly');
+      if (!reg)
+        return errorResult(
+          'task registry not ready (MCP module still initializing) — retry shortly',
+        );
       const taskId = readString(args, 'taskId');
       if (!taskId) return errorResult('taskId is required');
       try {
@@ -406,7 +458,10 @@ export function createAgentTools(_registry: McpTaskRegistry | null): AgentTool[]
           );
         }
         const payload = { taskId, status: outcome.status, note: outcome.note };
-        return structured({ metadata: { structured: payload } }, `cancel requested\n${JSON.stringify(payload, null, 2)}`);
+        return structured(
+          { metadata: { structured: payload } },
+          `cancel requested\n${JSON.stringify(payload, null, 2)}`,
+        );
       } catch (err) {
         return errorResult(err instanceof Error ? err.message : String(err));
       }
@@ -433,7 +488,10 @@ export function createAgentTools(_registry: McpTaskRegistry | null): AgentTool[]
     annotations: { readOnlyHint: true, idempotentHint: true },
     async execute(args, deps) {
       const reg = needRegistry(deps);
-      if (!reg) return errorResult('task registry not ready (MCP module still initializing) — retry shortly');
+      if (!reg)
+        return errorResult(
+          'task registry not ready (MCP module still initializing) — retry shortly',
+        );
       const limit = readInt(args, 'limit', 20, 1, 50);
       const status = readString(args, 'status') as McpTaskStatus | undefined;
       const allowed: McpTaskStatus[] = ['running', 'aborting', 'done', 'error', 'aborted'];
@@ -442,7 +500,7 @@ export function createAgentTools(_registry: McpTaskRegistry | null): AgentTool[]
       }
       try {
         const now = Date.now();
-        const items = reg.list({ limit, ...(status ? { status } : {}) }).map(record => ({
+        const items = reg.list({ limit, ...(status ? { status } : {}) }).map((record) => ({
           taskId: record.taskId,
           sessionId: record.sessionId,
           title: record.title,
@@ -472,17 +530,37 @@ export function createAgentTools(_registry: McpTaskRegistry | null): AgentTool[]
       properties: {
         action: {
           type: 'string',
-          enum: ['create', 'list', 'get', 'update', 'delete', 'trigger', 'pause', 'resume', 'history'],
+          enum: [
+            'create',
+            'list',
+            'get',
+            'update',
+            'delete',
+            'trigger',
+            'pause',
+            'resume',
+            'history',
+          ],
           description: 'Operation to perform.',
         },
         id: { type: 'string', description: 'Automation id (required except for create/list).' },
         title: { type: 'string', description: 'Automation title (create: required).' },
         description: { type: 'string', description: 'Optional description.' },
         icon: { type: 'string', description: 'Optional icon name.' },
-        scheduleType: { type: 'string', enum: ['cron', 'once'], description: 'Schedule kind (default cron).' },
-        cron: { type: 'string', description: 'Cron expression when scheduleType=cron, e.g. "0 9 * * 1-5".' },
+        scheduleType: {
+          type: 'string',
+          enum: ['cron', 'once'],
+          description: 'Schedule kind (default cron).',
+        },
+        cron: {
+          type: 'string',
+          description: 'Cron expression when scheduleType=cron, e.g. "0 9 * * 1-5".',
+        },
         runAt: { type: 'string', description: 'ISO timestamp when scheduleType=once.' },
-        prompt: { type: 'string', description: 'Prompt MOSS runs on each trigger (create: required).' },
+        prompt: {
+          type: 'string',
+          description: 'Prompt MOSS runs on each trigger (create: required).',
+        },
         cwd: { type: 'string', description: 'Working directory the automation runs in.' },
         agentId: { type: 'string', description: 'MOSS agent profile id to run with.' },
         enabled: { type: 'boolean', description: 'Whether the automation is scheduled at all.' },
@@ -502,7 +580,9 @@ export function createAgentTools(_registry: McpTaskRegistry | null): AgentTool[]
       let cwdInput = readString(args, 'cwd');
       if (action === 'create') {
         if (!cwdInput) {
-          return errorResult('cwd is required: pass an existing local directory (or "__system__"); use moss_list_workspaces to see saved directories');
+          return errorResult(
+            'cwd is required: pass an existing local directory (or "__system__"); use moss_list_workspaces to see saved directories',
+          );
         }
         const resolved = resolveCwdArg(deps, cwdInput);
         if (!resolved.ok) return errorResult(resolved.error);
@@ -525,17 +605,25 @@ export function createAgentTools(_registry: McpTaskRegistry | null): AgentTool[]
               title,
               prompt,
               cwd: cwdInput,
-              ...(readString(args, 'description') ? { description: readString(args, 'description') as string } : {}),
+              ...(readString(args, 'description')
+                ? { description: readString(args, 'description') as string }
+                : {}),
               ...(readString(args, 'icon') ? { icon: readString(args, 'icon') as string } : {}),
-              ...(readString(args, 'agentId') ? { agentId: readString(args, 'agentId') as string } : {}),
-              ...(readString(args, 'scheduleType') === 'cron' || readString(args, 'scheduleType') === 'once'
+              ...(readString(args, 'agentId')
+                ? { agentId: readString(args, 'agentId') as string }
+                : {}),
+              ...(readString(args, 'scheduleType') === 'cron' ||
+              readString(args, 'scheduleType') === 'once'
                 ? { scheduleType: readString(args, 'scheduleType') as 'cron' | 'once' }
                 : {}),
               ...(readString(args, 'cron') ? { cron: readString(args, 'cron') as string } : {}),
               ...(readString(args, 'runAt') ? { runAt: readString(args, 'runAt') as string } : {}),
             });
             const payload = { action, id: item.id, item };
-            return structured({ metadata: { structured: payload } }, `${t('tools.automationCreated')}:\n${JSON.stringify(item, null, 2)}`);
+            return structured(
+              { metadata: { structured: payload } },
+              `${t('tools.automationCreated')}:\n${JSON.stringify(item, null, 2)}`,
+            );
           }
           case 'update': {
             const id = readString(args, 'id');
@@ -558,18 +646,25 @@ export function createAgentTools(_registry: McpTaskRegistry | null): AgentTool[]
               if (value !== undefined && value !== null && value !== '') patch[key] = value;
             }
             if (cwdInput) patch.cwd = cwdInput;
-            if (Object.keys(patch).length === 0) return errorResult(t('tools.automationIdRequired'));
+            if (Object.keys(patch).length === 0)
+              return errorResult(t('tools.automationIdRequired'));
             const item = svc.update(id, patch);
             if (!item) return errorResult(t('tools.automationNotFound', { id }));
             const payload = { action, id: item.id, item };
-            return structured({ metadata: { structured: payload } }, `${t('tools.automationUpdated')}:\n${JSON.stringify(item, null, 2)}`);
+            return structured(
+              { metadata: { structured: payload } },
+              `${t('tools.automationUpdated')}:\n${JSON.stringify(item, null, 2)}`,
+            );
           }
           case 'delete': {
             const id = readString(args, 'id');
             if (!id) return errorResult(t('tools.automationIdRequired'));
             const ok = svc.remove(id);
             if (!ok) return errorResult(t('tools.automationNotFound', { id }));
-            return structured({ metadata: { structured: { action, id } } }, t('tools.automationDeleted', { id }));
+            return structured(
+              { metadata: { structured: { action, id } } },
+              t('tools.automationDeleted', { id }),
+            );
           }
           case 'list': {
             const items = svc.list();
@@ -597,21 +692,30 @@ export function createAgentTools(_registry: McpTaskRegistry | null): AgentTool[]
             const id = readString(args, 'id');
             if (!id) return errorResult(t('tools.automationIdRequired'));
             const { runId } = svc.trigger(id);
-            return structured({ metadata: { structured: { action, id, runId } } }, t('tools.automationTriggered', { runId }));
+            return structured(
+              { metadata: { structured: { action, id, runId } } },
+              t('tools.automationTriggered', { runId }),
+            );
           }
           case 'pause': {
             const id = readString(args, 'id');
             if (!id) return errorResult(t('tools.automationIdRequired'));
             const ok = svc.pause(id);
             if (!ok) return errorResult(t('tools.automationNotFound', { id }));
-            return structured({ metadata: { structured: { action, id } } }, t('tools.automationPaused', { id }));
+            return structured(
+              { metadata: { structured: { action, id } } },
+              t('tools.automationPaused', { id }),
+            );
           }
           case 'resume': {
             const id = readString(args, 'id');
             if (!id) return errorResult(t('tools.automationIdRequired'));
             const ok = svc.resume(id);
             if (!ok) return errorResult(t('tools.automationNotFound', { id }));
-            return structured({ metadata: { structured: { action, id } } }, t('tools.automationResumed', { id }));
+            return structured(
+              { metadata: { structured: { action, id } } },
+              t('tools.automationResumed', { id }),
+            );
           }
           case 'history': {
             const id = readString(args, 'id');
@@ -648,7 +752,10 @@ export function createAgentTools(_registry: McpTaskRegistry | null): AgentTool[]
     annotations: { readOnlyHint: true, idempotentHint: true },
     async execute(args, deps) {
       const reg = needRegistry(deps);
-      if (!reg) return errorResult('task registry not ready (MCP module still initializing) — retry shortly');
+      if (!reg)
+        return errorResult(
+          'task registry not ready (MCP module still initializing) — retry shortly',
+        );
       const limit = readInt(args, 'limit', 20, 1, 50);
       try {
         const { items, note } = reg.listSessions(limit);
@@ -669,9 +776,18 @@ export function createAgentTools(_registry: McpTaskRegistry | null): AgentTool[]
     inputSchema: {
       type: 'object',
       properties: {
-        sessionId: { type: 'string', description: 'MOSS session id (same value as the taskId from moss_dispatch_task).' },
-        limit: { type: 'integer', description: 'How many of the newest messages to return (1-50, default 20).' },
-        includeToolResults: { type: 'boolean', description: 'Include raw tool result messages (default false).' },
+        sessionId: {
+          type: 'string',
+          description: 'MOSS session id (same value as the taskId from moss_dispatch_task).',
+        },
+        limit: {
+          type: 'integer',
+          description: 'How many of the newest messages to return (1-50, default 20).',
+        },
+        includeToolResults: {
+          type: 'boolean',
+          description: 'Include raw tool result messages (default false).',
+        },
       },
       required: ['sessionId'],
       additionalProperties: false,
@@ -679,14 +795,22 @@ export function createAgentTools(_registry: McpTaskRegistry | null): AgentTool[]
     annotations: { readOnlyHint: true, idempotentHint: true },
     async execute(args, deps) {
       const reg = needRegistry(deps);
-      if (!reg) return errorResult('task registry not ready (MCP module still initializing) — retry shortly');
+      if (!reg)
+        return errorResult(
+          'task registry not ready (MCP module still initializing) — retry shortly',
+        );
       const sessionId = readString(args, 'sessionId');
       if (!sessionId) return errorResult('sessionId is required');
       const limit = readInt(args, 'limit', 20, 1, 50);
       const includeToolResults = readBool(args, 'includeToolResults', false);
       try {
         const { items, note } = reg.readSession(sessionId, limit, includeToolResults);
-        const payload = { sessionId, count: items.length, messages: items, ...(note ? { note } : {}) };
+        const payload = {
+          sessionId,
+          count: items.length,
+          messages: items,
+          ...(note ? { note } : {}),
+        };
         return structured({ metadata: { structured: payload } }, JSON.stringify(payload, null, 2));
       } catch (err) {
         return errorResult(err instanceof Error ? err.message : String(err));

@@ -1,5 +1,5 @@
 // src/modules/llm/providers/gemini.ts
-// Gemini generateContent API provider。
+// Gemini generateContent API 提供方。
 // 端点：/v1beta/models/{model}:generateContent
 // 鉴权：x-goog-api-key
 // 思考：generationConfig.thinkingConfig.thinkingBudget（整数或 -1 动态）+ includeThoughts
@@ -10,13 +10,13 @@ import type {
   ModelConfig,
   ProviderFormat,
   StreamDelta,
+  ThinkingConfig,
   UnifiedImage,
   UnifiedMessage,
   UnifiedRequest,
   UnifiedResponse,
   UnifiedToolCall,
   UnifiedUsage,
-  ThinkingConfig,
 } from '../types';
 
 export class GeminiProvider implements LLMProvider {
@@ -64,7 +64,7 @@ export class GeminiProvider implements LLMProvider {
     if (req.tools && req.tools.length > 0) {
       body.tools = [
         {
-          functionDeclarations: req.tools.map(t => ({
+          functionDeclarations: req.tools.map((t) => ({
             name: t.function.name,
             description: t.function.description,
             parameters: t.function.parameters,
@@ -72,9 +72,12 @@ export class GeminiProvider implements LLMProvider {
         },
       ];
       if (req.toolChoice) {
-        if (req.toolChoice === 'auto') body.toolConfig = { functionCallingConfig: { mode: 'AUTO' } };
-        else if (req.toolChoice === 'required') body.toolConfig = { functionCallingConfig: { mode: 'ANY' } };
-        else if (req.toolChoice === 'none') body.toolConfig = { functionCallingConfig: { mode: 'NONE' } };
+        if (req.toolChoice === 'auto')
+          body.toolConfig = { functionCallingConfig: { mode: 'AUTO' } };
+        else if (req.toolChoice === 'required')
+          body.toolConfig = { functionCallingConfig: { mode: 'ANY' } };
+        else if (req.toolChoice === 'none')
+          body.toolConfig = { functionCallingConfig: { mode: 'NONE' } };
       }
     }
 
@@ -115,11 +118,14 @@ export class GeminiProvider implements LLMProvider {
       total_tokens: data.usageMetadata?.totalTokenCount ?? 0,
       reasoning_tokens: undefined,
       // promptTokenCount 已含 cachedContentTokenCount 部分
-      cached_tokens: (
-        data.usageMetadata as { cachedContentTokenCount?: number } | undefined
-      )?.cachedContentTokenCount,
+      cached_tokens: (data.usageMetadata as { cachedContentTokenCount?: number } | undefined)
+        ?.cachedContentTokenCount,
     };
-    if (typeof data.usageMetadata === 'object' && data.usageMetadata !== null && 'thoughtsTokenCount' in data.usageMetadata) {
+    if (
+      typeof data.usageMetadata === 'object' &&
+      data.usageMetadata !== null &&
+      'thoughtsTokenCount' in data.usageMetadata
+    ) {
       const thoughts = (data.usageMetadata as { thoughtsTokenCount?: number }).thoughtsTokenCount;
       if (thoughts !== undefined) usage.reasoning_tokens = thoughts;
     }
@@ -173,9 +179,8 @@ export class GeminiProvider implements LLMProvider {
           prompt_tokens: data.usageMetadata.promptTokenCount ?? 0,
           completion_tokens: data.usageMetadata.candidatesTokenCount ?? 0,
           total_tokens: data.usageMetadata.totalTokenCount ?? 0,
-          cached_tokens: (
-            data.usageMetadata as { cachedContentTokenCount?: number }
-          ).cachedContentTokenCount,
+          cached_tokens: (data.usageMetadata as { cachedContentTokenCount?: number })
+            .cachedContentTokenCount,
         },
       });
     }
@@ -205,7 +210,7 @@ export class GeminiProvider implements LLMProvider {
 // 思考参数转换
 // ============================================================================
 
-export function toGeminiThinking(t: ThinkingConfig): Record<string, unknown> {
+function toGeminiThinking(t: ThinkingConfig): Record<string, unknown> {
   if (!t.enabled) return { thinkingConfig: { thinkingBudget: 0 } };
   if (t.budgetTokens) {
     return {
@@ -291,10 +296,7 @@ function mapFinishReason(r: string | undefined): 'stop' | 'tool_use' | 'length' 
   return 'stop';
 }
 
-function mergeThinking(
-  cfgThinking: ThinkingConfig,
-  reqThinking?: ThinkingConfig,
-): ThinkingConfig {
+function mergeThinking(cfgThinking: ThinkingConfig, reqThinking?: ThinkingConfig): ThinkingConfig {
   if (!reqThinking) return cfgThinking;
   return {
     enabled: reqThinking.enabled,

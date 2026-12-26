@@ -10,6 +10,7 @@
 
 import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+
 import type { Environment, Logger } from '../../core/types';
 import { CdpConnection } from './cdp';
 import type { BrowserDirs, ChromeExecutable } from './paths';
@@ -35,7 +36,7 @@ interface InjectionResult {
   exceptionDetails?: { text?: string };
 }
 
-export interface BuiltinChromeDeps {
+interface BuiltinChromeDeps {
   env: Environment;
   logger: Logger;
   dirs: BrowserDirs;
@@ -100,11 +101,7 @@ export class BuiltinChromeManager {
       ? this.executable
         ? { executable: this.executable, source: this.source }
         : null
-      : resolveBrowserExecutable(
-          this.deps.env,
-          this.deps.dirs,
-          this.deps.getOptions().browserPath,
-        );
+      : resolveBrowserExecutable(this.deps.env, this.deps.dirs, this.deps.getOptions().browserPath);
     return {
       running,
       executable: available?.executable ?? null,
@@ -124,7 +121,10 @@ export class BuiltinChromeManager {
     resolved: ChromeExecutable,
   ): Promise<{ status: BrowserBuiltinStatus; extensionId: string | null }> {
     if (this.running && this.cdp && !this.cdp.isClosed) {
-      return { status: this.getStatus(), extensionId: this.extensionLoaded ? this.extensionId : null };
+      return {
+        status: this.getStatus(),
+        extensionId: this.extensionLoaded ? this.extensionId : null,
+      };
     }
     await this.close();
     this.lastError = null;
@@ -168,7 +168,9 @@ export class BuiltinChromeManager {
     const deadline = Date.now() + LAUNCH_TIMEOUT_MS;
     while (Date.now() < deadline) {
       if (existsSync(portFile)) {
-        const text = await Bun.file(portFile).text().catch(() => '');
+        const text = await Bun.file(portFile)
+          .text()
+          .catch(() => '');
         const lines = text.split(/\r?\n/).filter(Boolean);
         if (lines.length >= 2) {
           port = Number(lines[0]);
@@ -259,7 +261,9 @@ export class BuiltinChromeManager {
   }
 
   /** 查找 MOSS 扩展的 Service Worker target，并通过 Runtime.evaluate 确认 manifest.name */
-  private async findExtension(timeoutMs: number): Promise<{ extensionId: string; sessionId: string } | null> {
+  private async findExtension(
+    timeoutMs: number,
+  ): Promise<{ extensionId: string; sessionId: string } | null> {
     const cdp = this.cdp;
     if (!cdp) return null;
     const deadline = Date.now() + timeoutMs;
@@ -273,7 +277,8 @@ export class BuiltinChromeManager {
       }
       for (const target of targets) {
         if (target.type !== 'service_worker' || typeof target.targetId !== 'string') continue;
-        if (typeof target.url !== 'string' || !target.url.startsWith('chrome-extension://')) continue;
+        if (typeof target.url !== 'string' || !target.url.startsWith('chrome-extension://'))
+          continue;
         if (!target.url.endsWith('/background.js')) continue;
         try {
           const sessionId = await cdp.attach(target.targetId, 2000);
@@ -305,7 +310,11 @@ export class BuiltinChromeManager {
   }
 
   /** 注入桥接端口/token，然后 reload 扩展使配置生效 */
-  private async injectBridgeSettings(port: number, token: string, sessionId: string): Promise<void> {
+  private async injectBridgeSettings(
+    port: number,
+    token: string,
+    sessionId: string,
+  ): Promise<void> {
     const cdp = this.cdp;
     if (!cdp) return;
     const settings = JSON.stringify({
@@ -391,7 +400,10 @@ export class BuiltinChromeManager {
           (target): target is TargetInfo & { targetId: string } =>
             target.type === 'page' && typeof target.targetId === 'string',
         )
-        .map((target) => ({ targetId: target.targetId, url: typeof target.url === 'string' ? target.url : '' }));
+        .map((target) => ({
+          targetId: target.targetId,
+          url: typeof target.url === 'string' ? target.url : '',
+        }));
     } catch {
       return [];
     }

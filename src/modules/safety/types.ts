@@ -55,7 +55,7 @@ export interface SafetyRules {
 }
 
 /** 自动审查灵敏度（越高越严格：危险系数达到阈值即拒绝） */
-export type SafetySensitivity = 'low' | 'medium' | 'high';
+type SafetySensitivity = 'low' | 'medium' | 'high';
 
 /** 自动审查配置（auto 档的第二模型审查） */
 export interface SafetyReviewConfig {

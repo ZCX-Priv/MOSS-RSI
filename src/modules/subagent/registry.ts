@@ -2,17 +2,13 @@
 // Agent 注册表：默认 Agent + 四个内置模板 + 用户自定义 Agent。
 // 持久化：~/.moss/agents.json（旧 ~/.moss/agenteam.json 启动时安全迁移）。
 
-import { t } from '../../core/i18n';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+
+import { t } from '../../core/i18n';
 import type { Environment, Logger } from '../../core/types';
 import { buildTemplateAgents } from './templates';
-import type {
-  AgentDetail,
-  AgentItem,
-  AgentRegistry,
-  AgentsStoreData,
-} from './types';
+import type { AgentDetail, AgentItem, AgentRegistry, AgentsStoreData } from './types';
 
 export class AgentRegistryImpl implements AgentRegistry {
   private readonly storePath: string;
@@ -66,7 +62,7 @@ export class AgentRegistryImpl implements AgentRegistry {
       const parsed = JSON.parse(raw) as AgentsStoreData;
       if (!parsed.agents || !Array.isArray(parsed.agents)) return defaultData;
       // 确保内置 Agent 存在
-      if (!parsed.agents.find(a => a.id === 'agent')) {
+      if (!parsed.agents.find((a) => a.id === 'agent')) {
         parsed.agents.unshift(defaultData.agents[0]);
       }
       // 合并内置模板 agent：内置模板不可 UI 编辑，启动时无条件刷新为最新模板定义
@@ -112,7 +108,7 @@ export class AgentRegistryImpl implements AgentRegistry {
   }
 
   list(): AgentItem[] {
-    return this.data.agents.map(a => ({
+    return this.data.agents.map((a) => ({
       id: a.id,
       name: a.name,
       description: a.description,
@@ -123,7 +119,7 @@ export class AgentRegistryImpl implements AgentRegistry {
   }
 
   get(id: string): AgentDetail | null {
-    const a = this.data.agents.find(x => x.id === id);
+    const a = this.data.agents.find((x) => x.id === id);
     return a ? { ...a, default: a.id === this.data.defaultAgentId } : null;
   }
 
@@ -165,7 +161,7 @@ export class AgentRegistryImpl implements AgentRegistry {
   }
 
   update(id: string, patch: Partial<AgentDetail>): AgentDetail | null {
-    const idx = this.data.agents.findIndex(a => a.id === id);
+    const idx = this.data.agents.findIndex((a) => a.id === id);
     if (idx < 0) return null;
     const existing = this.data.agents[idx];
     if (existing.builtIn && patch.builtIn === false) {
@@ -176,11 +172,14 @@ export class AgentRegistryImpl implements AgentRegistry {
     const { id: _omitId, builtIn: _omitBuiltIn, default: _omitDefault, ...allowedPatch } = patch;
     this.data.agents[idx] = { ...existing, ...allowedPatch };
     this.save();
-    return { ...this.data.agents[idx], default: this.data.agents[idx].id === this.data.defaultAgentId };
+    return {
+      ...this.data.agents[idx],
+      default: this.data.agents[idx].id === this.data.defaultAgentId,
+    };
   }
 
   remove(id: string): boolean {
-    const idx = this.data.agents.findIndex(a => a.id === id);
+    const idx = this.data.agents.findIndex((a) => a.id === id);
     if (idx < 0) return false;
     if (this.data.agents[idx].builtIn) return false;
     if (this.data.defaultAgentId === id) return false; // 默认 Agent 不允许删除
@@ -191,7 +190,7 @@ export class AgentRegistryImpl implements AgentRegistry {
   }
 
   getDefault(): AgentDetail {
-    const a = this.data.agents.find(x => x.id === this.data.defaultAgentId);
+    const a = this.data.agents.find((x) => x.id === this.data.defaultAgentId);
     if (a) return { ...a, default: true };
     // 兜底：返回第一个
     const first = this.data.agents[0];
@@ -201,7 +200,7 @@ export class AgentRegistryImpl implements AgentRegistry {
   }
 
   setDefault(id: string): boolean {
-    const exists = this.data.agents.some(a => a.id === id);
+    const exists = this.data.agents.some((a) => a.id === id);
     if (!exists) return false;
     this.data.defaultAgentId = id;
     this.save();

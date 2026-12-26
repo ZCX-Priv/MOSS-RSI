@@ -1,11 +1,11 @@
-// tools/web/search/enrich.ts
+// src/modules/tools/web/search/enrich.ts
 // default provider 的正文增强：抓取当前页头部结果，抽一段与 query 相关、可读的摘录。
 // 只做 HTTP；抓取失败/内容低质/页面与标题不符时保留清洗后的摘要，不阻塞搜索。
 
 import { runFetch } from '../fetcher';
 import { selectExcerpt } from '../readable';
-import type { SearchItem } from './types';
 import { queryCoverage, queryTokens, titleSimilarity } from './clean';
+import type { SearchItem } from './types';
 
 const CACHE_TTL_MS = 30 * 60_000;
 const CACHE_MAX_ENTRIES = 64;
@@ -43,7 +43,7 @@ function putCached(url: string, content: CachedContent): void {
   }
 }
 
-export interface EnrichOptions {
+interface EnrichOptions {
   query: string;
   maxChars: number;
   /** 绝对截止时间（Date.now() 毫秒），超过即停止 */
@@ -52,7 +52,7 @@ export interface EnrichOptions {
   proxyUrl?: string;
 }
 
-export interface EnrichResult {
+interface EnrichResult {
   items: SearchItem[];
   enriched: number;
   failed: number;
@@ -120,8 +120,12 @@ function applyContent(
  * 对当前页头部结果做正文增强（并发 3、单页 8s、总预算 15s）。
  * 返回新数组，未增强的条目原样保留。
  */
-export async function enrichItems(items: SearchItem[], options: EnrichOptions): Promise<EnrichResult> {
-  if (items.length === 0) return { items, enriched: 0, failed: 0, lowQuality: 0, mismatch: 0, warnings: [] };
+export async function enrichItems(
+  items: SearchItem[],
+  options: EnrichOptions,
+): Promise<EnrichResult> {
+  if (items.length === 0)
+    return { items, enriched: 0, failed: 0, lowQuality: 0, mismatch: 0, warnings: [] };
 
   const deadlineAt = Math.min(options.deadlineAt, Date.now() + TOTAL_BUDGET_MS);
   const output = [...items];
@@ -146,8 +150,10 @@ export async function enrichItems(items: SearchItem[], options: EnrichOptions): 
 
   const warnings: string[] = [];
   if (counters.failed > 0) warnings.push(`${counters.failed} 条结果正文抓取失败，已使用搜索摘要`);
-  if (counters.lowQuality > 0) warnings.push(`${counters.lowQuality} 条结果正文过短，已使用搜索摘要`);
-  if (counters.mismatch > 0) warnings.push(`${counters.mismatch} 条结果页面内容与标题不符，已丢弃正文`);
+  if (counters.lowQuality > 0)
+    warnings.push(`${counters.lowQuality} 条结果正文过短，已使用搜索摘要`);
+  if (counters.mismatch > 0)
+    warnings.push(`${counters.mismatch} 条结果页面内容与标题不符，已丢弃正文`);
 
   return { items: output, ...counters, warnings };
 }

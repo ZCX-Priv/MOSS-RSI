@@ -1,4 +1,4 @@
-// tools/web/fetcher.ts
+// src/modules/tools/web/fetcher.ts
 // 本地网页抓取（Bun 运行时适配）。
 // 安全设计（SSRF 防护，这是承重面：agent 会毫不犹豫地抓取网页里出现的 URL）：
 //   - 协议仅 http/https；拒绝 URL 内嵌凭证
@@ -13,12 +13,10 @@
 
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
+
 import iconv from 'iconv-lite';
-import {
-  extractVisibleTextFromHtml,
-  extractLinks,
-  normalizeWhitespace,
-} from './html-extract';
+
+import { extractLinks, extractVisibleTextFromHtml, normalizeWhitespace } from './html-extract';
 import { extractReadableText, looksLikeChallengePage } from './readable';
 
 /** DNS 查找函数签名（注入便于单测 mock） */
@@ -28,7 +26,7 @@ export type LookupFn = (
 ) => Promise<Array<{ address: string; family: number }>>;
 
 /** fetcher 错误码（index.ts 映射 i18n 消息） */
-export type FetchErrorCode =
+type FetchErrorCode =
   | 'invalid-url'
   | 'unsafe-target'
   | 'timeout'
@@ -51,7 +49,7 @@ export class FetchError extends Error {
   }
 }
 
-export interface FetchOptions {
+interface FetchOptions {
   url: string;
   /** 整体超时（含 DNS、所有重定向跳、body 读取），默认 20000ms */
   timeoutMs?: number;
@@ -67,7 +65,7 @@ export interface FetchOptions {
   proxyUrl?: string;
 }
 
-export interface FetchResult {
+interface FetchResult {
   requestUrl: string;
   finalUrl: string;
   status: number;
@@ -126,11 +124,15 @@ const BLOCKED_HOSTNAMES = new Set([
   'metadata.azure.internal',
 ]);
 
-export function isBlockedHostname(hostname: string): boolean {
+function isBlockedHostname(hostname: string): boolean {
   const normalized = hostname.trim().toLowerCase();
   if (!normalized) return true;
   if (BLOCKED_HOSTNAMES.has(normalized)) return true;
-  return normalized.endsWith('.localhost') || normalized.endsWith('.local') || normalized.endsWith('.internal');
+  return (
+    normalized.endsWith('.localhost') ||
+    normalized.endsWith('.local') ||
+    normalized.endsWith('.internal')
+  );
 }
 
 /** 判定 IP 是否私有/保留段（IPv4 与 IPv6，含 IPv4-mapped 与展开运算） */
@@ -197,9 +199,7 @@ export async function runFetch(options: FetchOptions): Promise<FetchResult> {
 
   // 整体 deadline：DNS、每一跳重定向、body 读取共用一个超时（外层 signal 同样透传）
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
-  const signal = options.signal
-    ? AbortSignal.any([options.signal, timeoutSignal])
-    : timeoutSignal;
+  const signal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
 
   let currentUrl = requestUrl;
   const redirectChain: string[] = [];
@@ -215,10 +215,16 @@ export async function runFetch(options: FetchOptions): Promise<FetchResult> {
       if (isRedirectStatus(response.status)) {
         const location = response.headers.get('location');
         if (!location) {
-          throw new FetchError('network', `Redirect response (${response.status}) missing location header.`);
+          throw new FetchError(
+            'network',
+            `Redirect response (${response.status}) missing location header.`,
+          );
         }
         if (hop === MAX_REDIRECTS) {
-          throw new FetchError('too-many-redirects', `Too many redirects. Max redirects: ${MAX_REDIRECTS}.`);
+          throw new FetchError(
+            'too-many-redirects',
+            `Too many redirects. Max redirects: ${MAX_REDIRECTS}.`,
+          );
         }
         const nextUrl = new URL(location, currentUrl);
         redirectChain.push(currentUrl.toString());
@@ -238,7 +244,8 @@ export async function runFetch(options: FetchOptions): Promise<FetchResult> {
       const decoded = decodeBody(body, contentTypeHeader);
 
       const normalizedContentType = contentTypeHeader.split(';')[0]?.trim().toLowerCase() || '';
-      const isHtml = normalizedContentType.includes('html') || normalizedContentType.includes('xhtml');
+      const isHtml =
+        normalizedContentType.includes('html') || normalizedContentType.includes('xhtml');
 
       // 反爬挑战页不能当正文返回：显式报 blocked，避免 Agent 拿到「精心构造的垃圾」
       if (isHtml && looksLikeChallengePage(decoded, response.status)) {
@@ -249,10 +256,10 @@ export async function runFetch(options: FetchOptions): Promise<FetchResult> {
       const fallback = isHtml
         ? extractVisibleTextFromHtml(decoded)
         : { title: null, text: normalizeWhitespace(decoded) };
-      const extraction = readable && readable.text
-        ? { title: readable.title, text: readable.text }
-        : fallback;
-      const quality: 'high' | 'low' = readable?.quality ?? (extraction.text.length >= 300 ? 'high' : 'low');
+      const extraction =
+        readable && readable.text ? { title: readable.title, text: readable.text } : fallback;
+      const quality: 'high' | 'low' =
+        readable?.quality ?? (extraction.text.length >= 300 ? 'high' : 'low');
 
       // 提取链接需要原始 HTML（只对 HTML 做）
       const links = isHtml ? extractLinks(decoded, currentUrl.toString()) : [];
@@ -270,7 +277,9 @@ export async function runFetch(options: FetchOptions): Promise<FetchResult> {
           'Very little text came back. The page is probably rendered by JavaScript, which this fetcher does not run.',
         );
       } else if (quality === 'low') {
-        warnings.push('Page text looks noisy (navigation/ads dominate); treat the extracted text with caution.');
+        warnings.push(
+          'Page text looks noisy (navigation/ads dominate); treat the extracted text with caution.',
+        );
       }
 
       return {
@@ -437,7 +446,10 @@ function sniffMetaCharset(buffer: Buffer): string | null {
   if (direct) {
     return (direct[1] ?? direct[2] ?? direct[3] ?? '').trim().toLowerCase();
   }
-  const equiv = /<meta\s+http-equiv\s*=\s*(?:"content-type"|'content-type')[^>]*content\s*=\s*(?:"([^"]+)"|'([^']+)')/i.exec(head);
+  const equiv =
+    /<meta\s+http-equiv\s*=\s*(?:"content-type"|'content-type')[^>]*content\s*=\s*(?:"([^"]+)"|'([^']+)')/i.exec(
+      head,
+    );
   if (equiv) {
     const content = equiv[1] ?? equiv[2] ?? '';
     const matched = /charset=([^;]+)/i.exec(content);
@@ -506,16 +518,16 @@ function isPrivateIPv4(ipAddress: string): boolean {
   }
   const value = ipv4ToNumber(ipAddress);
   return (
-    inRange(value, '0.0.0.0', '0.255.255.255') ||           // 本网络
-    inRange(value, '10.0.0.0', '10.255.255.255') ||          // RFC1918
-    inRange(value, '100.64.0.0', '100.127.255.255') ||       // CGNAT
-    inRange(value, '127.0.0.0', '127.255.255.255') ||        // 回环
-    inRange(value, '169.254.0.0', '169.254.255.255') ||      // 链路本地（含云元数据）
-    inRange(value, '172.16.0.0', '172.31.255.255') ||        // RFC1918
-    inRange(value, '192.0.0.0', '192.0.0.255') ||            // IETF 协议分配
-    inRange(value, '192.168.0.0', '192.168.255.255') ||      // RFC1918
-    inRange(value, '198.18.0.0', '198.19.255.255') ||        // 基准测试（代理 fake-IP 常用段）
-    inRange(value, '224.0.0.0', '255.255.255.255')           // 组播 + 保留
+    inRange(value, '0.0.0.0', '0.255.255.255') || // 本网络
+    inRange(value, '10.0.0.0', '10.255.255.255') || // RFC1918
+    inRange(value, '100.64.0.0', '100.127.255.255') || // CGNAT
+    inRange(value, '127.0.0.0', '127.255.255.255') || // 回环
+    inRange(value, '169.254.0.0', '169.254.255.255') || // 链路本地（含云元数据）
+    inRange(value, '172.16.0.0', '172.31.255.255') || // RFC1918
+    inRange(value, '192.0.0.0', '192.0.0.255') || // IETF 协议分配
+    inRange(value, '192.168.0.0', '192.168.255.255') || // RFC1918
+    inRange(value, '198.18.0.0', '198.19.255.255') || // 基准测试（代理 fake-IP 常用段）
+    inRange(value, '224.0.0.0', '255.255.255.255') // 组播 + 保留
   );
 }
 
@@ -549,12 +561,12 @@ function isPrivateIPv6(ipAddress: string): boolean {
   }
 
   return (
-    inIpv6Range(value, '::', 128) ||            // 未指定地址
-    inIpv6Range(value, '::1', 128) ||           // 回环
-    inIpv6Range(value, 'fc00::', 7) ||          // ULA
-    inIpv6Range(value, 'fe80::', 10) ||         // 链路本地
-    inIpv6Range(value, 'ff00::', 8) ||          // 组播
-    inIpv6Range(value, '2001:db8::', 32)        // 文档保留段
+    inIpv6Range(value, '::', 128) || // 未指定地址
+    inIpv6Range(value, '::1', 128) || // 回环
+    inIpv6Range(value, 'fc00::', 7) || // ULA
+    inIpv6Range(value, 'fe80::', 10) || // 链路本地
+    inIpv6Range(value, 'ff00::', 8) || // 组播
+    inIpv6Range(value, '2001:db8::', 32) // 文档保留段
   );
 }
 

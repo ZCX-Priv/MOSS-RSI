@@ -4,8 +4,10 @@
 // - matchPathRules：文件路径 glob 匹配（复用 Bun.Glob，与 glob 工具同源）
 // - buildRuleInjectionMessage：paths 规则触发时的会话锚定消息
 
-import { Glob } from 'bun';
 import { isAbsolute, relative, sep } from 'node:path';
+
+import { Glob } from 'bun';
+
 import type { Environment } from '../../core/types';
 import { loadPromptFileOrNull, renderTemplate } from '../context/prompt-loader';
 import type { ScopedRuleRecord } from './types';
@@ -17,11 +19,14 @@ export const ACTIVE_RULES_MSG_NAME = 'active-rules';
 export const USER_RULES_SECTION_ID = 'user-rules';
 
 /** always 规则段文本（模板缺失或无规则返回 null——不注入空段） */
-export function buildRulesSection(env: Environment, alwaysRules: readonly ScopedRuleRecord[]): string | null {
+export function buildRulesSection(
+  env: Environment,
+  alwaysRules: readonly ScopedRuleRecord[],
+): string | null {
   if (alwaysRules.length === 0) return null;
   const template = loadPromptFileOrNull(env, 'rules/section.md');
   if (!template) return null;
-  const parts = alwaysRules.map(r => {
+  const parts = alwaysRules.map((r) => {
     const header = r.description ? `## ${r.name}（${r.description}）` : `## ${r.name}`;
     return `${header}\n\n${r.content.trim()}`;
   });

@@ -5,10 +5,11 @@
 
 import { statSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
-import type { RouteHandler } from '../types';
+
 import type { ServiceRegistry } from '../../../core/types';
 import { ServiceNames } from '../../../core/types';
 import type { SafetyRules, SafetyService } from '../../contracts';
+import type { RouteHandler } from '../types';
 
 /** 规则条数与长度上限（防止项目规则文件被写爆） */
 const MAX_RULES_PER_LIST = 200;
@@ -72,7 +73,10 @@ export function createUpdateProjectRulesHandler(services: ServiceRegistry): Rout
     }
     const rules = normalizeRules(body.rules);
     if (!rules) {
-      return { status: 400, body: { error: 'invalid rules: string arrays required (max 200 items, 500 chars each)' } };
+      return {
+        status: 400,
+        body: { error: 'invalid rules: string arrays required (max 200 items, 500 chars each)' },
+      };
     }
     const ok = await safety.saveProjectRules(cwd, rules);
     if (!ok) {

@@ -2,12 +2,19 @@
 // 备份包加解密往返与容错。
 
 import { describe, expect, it } from 'bun:test';
+
 import { decryptBackup, encryptBackup, isEncryptedBackup, unwrapBackup } from './crypto';
 import { MigrationError } from './errors';
 
 const PASSWORD = 'correct-horse-battery';
 /** 模拟 zip 字节（PK 头 + 若干数据） */
-const PAYLOAD = new Uint8Array([0x50, 0x4b, 0x03, 0x04, ...Array.from({ length: 200 }, (_, i) => (i * 7) % 256)]);
+const PAYLOAD = new Uint8Array([
+  0x50,
+  0x4b,
+  0x03,
+  0x04,
+  ...Array.from({ length: 200 }, (_, i) => (i * 7) % 256),
+]);
 
 describe('备份包加密', () => {
   it('加密后可解密还原原字节', () => {

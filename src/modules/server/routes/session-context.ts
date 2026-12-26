@@ -6,13 +6,13 @@
 //   - totalTokens：会话消息历史 tokens（粗略 1 char ≈ 0.5 token）+ 上下文文件 tokens。
 //   - maxTokens：读 appConfig.agent.maxTokens。
 
-import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
-import type { ServiceRegistry, ConfigService } from '../../../core/types';
-import type { AgentEngine } from '../../contracts';
-import type { ContextFile } from '../../agent/session';
 import { ErrorCode } from '../../../core/error-codes';
+import type { ConfigService, ServiceRegistry } from '../../../core/types';
+import type { ContextFile } from '../../agent/session';
+import type { AgentEngine } from '../../contracts';
+import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
 
-export interface SessionContextResponse {
+interface SessionContextResponse {
   sessionId: string;
   files: ContextFile[];
   totalTokens: number;

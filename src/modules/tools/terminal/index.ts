@@ -1,4 +1,4 @@
-// tools/terminal/index.ts
+// src/modules/tools/terminal/index.ts
 // terminal 工具 execute 逻辑：缺省在会话「默认终端」内执行命令（持久终端，复用状态）；
 // 另有 create/send/read/list/kill/restart 显式动作。
 // - 缺省（exec）：复用同一持久终端执行命令（cwd/环境变量等状态在命令间保持），终端在终端页可见。
@@ -10,9 +10,10 @@
 //     file-history（缓存命中可 undo）+ terminal-changed 事件
 // 元数据见同目录 tool.json。
 
+import { statSync } from 'node:fs';
+
 import { t } from '../../../core/i18n';
 import { ServiceNames } from '../../../core/types';
-import { statSync } from 'node:fs';
 import type { FilesysService, TerminalChangeReport, TerminalService } from '../../contracts';
 import { SYSTEM_SCOPE, systemRoot } from '../../filesys/roots';
 import { resolveInterpreter } from '../../terminal/interpreter';
@@ -54,7 +55,9 @@ function errText(err: unknown): string {
 
 /** 终端状态展示串 */
 function statusLabel(info: TerminalInfo): string {
-  return info.running ? t('tools.terminalStatusRunning') : t('tools.terminalStatusExited', { code: info.exitCode ?? 0 });
+  return info.running
+    ? t('tools.terminalStatusRunning')
+    : t('tools.terminalStatusExited', { code: info.exitCode ?? 0 });
 }
 
 /** 发给模型的精简摘要上限（完整输出落盘，可按 ref 读取） */
@@ -132,7 +135,11 @@ export default {
 };
 
 /** cwd 解析：filesys roots 机制；System 作用域未指定时默认系统盘根 */
-function resolveCwd(cwd: string | undefined, ctx: ToolContext, filesys: FilesysService): string | null {
+function resolveCwd(
+  cwd: string | undefined,
+  ctx: ToolContext,
+  filesys: FilesysService,
+): string | null {
   return cwd
     ? filesys.resolve(cwd, ctx.cwd)
     : !ctx.cwd || ctx.cwd === SYSTEM_SCOPE
@@ -161,7 +168,11 @@ function resolveCwdOrError(
 }
 
 /** 缺省动作：在会话默认终端内执行命令（复用持久终端，状态保持） */
-async function handleRun(p: TerminalParams, ctx: ToolContext, filesys: FilesysService): Promise<ToolResult> {
+async function handleRun(
+  p: TerminalParams,
+  ctx: ToolContext,
+  filesys: FilesysService,
+): Promise<ToolResult> {
   const command = p.command;
   if (!command || !command.trim()) {
     return textResult(`Error: ${t('tools.terminalCommandRequired')}`, true);
@@ -214,7 +225,10 @@ async function handleRun(p: TerminalParams, ctx: ToolContext, filesys: FilesysSe
     }
     const workspaceNote = await finishSnapshot(filesys, snap, ctx);
 
-    const header = t('tools.terminalRunHeader', { title: info.title, status: statusLabel(res.info) });
+    const header = t('tools.terminalRunHeader', {
+      title: info.title,
+      status: statusLabel(res.info),
+    });
     const stateNote = runStateNote(res, timeoutMs);
     const out = digestParts(
       res.output.trim() ? res.output : t('tools.terminalEmpty'),
@@ -252,7 +266,11 @@ async function handleRun(p: TerminalParams, ctx: ToolContext, filesys: FilesysSe
  * raw 模式：非 PTY 一次性执行。
  * 输出不经过终端模拟器，因此不会出现 80 列硬折行；metadata.value 给 PTC 完整 stdout/stderr。
  */
-async function handleRawRun(p: TerminalParams, ctx: ToolContext, filesys: FilesysService): Promise<ToolResult> {
+async function handleRawRun(
+  p: TerminalParams,
+  ctx: ToolContext,
+  filesys: FilesysService,
+): Promise<ToolResult> {
   const command = p.command;
   if (!command || !command.trim()) {
     return textResult(`Error: ${t('tools.terminalCommandRequired')}`, true);
@@ -313,7 +331,8 @@ async function handleRawRun(p: TerminalParams, ctx: ToolContext, filesys: Filesy
   if (res.truncated) notes.push(t('tools.terminalRawTruncated'));
   const stderrSection = errDigest ? `\n--- stderr ---\n${errDigest}` : '';
 
-  const isError = res.exitCode === null ? res.timedOut || res.aborted || res.truncated : res.exitCode !== 0;
+  const isError =
+    res.exitCode === null ? res.timedOut || res.aborted || res.truncated : res.exitCode !== 0;
   return textResult(
     `${header}\n${body}${stderrSection}${notes.length > 0 ? `\n${notes.join('\n')}` : ''}${workspaceNote}`,
     isError,
@@ -377,7 +396,11 @@ async function handlePersistent(
       });
       svc.focus(info.id);
       return textResult(
-        t('tools.terminalRestartResult', { id: info.id, label: info.interpreterLabel, cwd: info.cwd }),
+        t('tools.terminalRestartResult', {
+          id: info.id,
+          label: info.interpreterLabel,
+          cwd: info.cwd,
+        }),
         false,
         { terminalId: info.id },
       );
@@ -402,8 +425,7 @@ async function handlePersistent(
       const omitted = digest.stats.omittedLines;
       const ref = omitted > 0 ? await svc.saveOutput(terminalId, snap) : null;
       const body = digest.text.trim() ? digest.text : t('tools.terminalEmpty');
-      const note =
-        omitted > 0 ? `\n${t('tools.terminalDigestOmitted', { lines: omitted })}` : '';
+      const note = omitted > 0 ? `\n${t('tools.terminalDigestOmitted', { lines: omitted })}` : '';
       const refNote = ref
         ? `\n${t('tools.terminalFullOutputRef', { lines: digest.stats.totalLines, path: ref })}`
         : '';
@@ -431,7 +453,11 @@ async function handlePersistent(
       });
       svc.focus(info.id);
       return textResult(
-        t('tools.terminalCreateResult', { id: info.id, label: info.interpreterLabel, cwd: info.cwd }),
+        t('tools.terminalCreateResult', {
+          id: info.id,
+          label: info.interpreterLabel,
+          cwd: info.cwd,
+        }),
         false,
         { terminalId: info.id, interpreter: info.interpreterLabel, pty: info.pty },
       );
@@ -484,10 +510,7 @@ async function handlePersistent(
       },
     );
   } catch (err) {
-    return textResult(
-      `Error: ${t('tools.terminalActionFailed', { message: errText(err) })}`,
-      true,
-    );
+    return textResult(`Error: ${t('tools.terminalActionFailed', { message: errText(err) })}`, true);
   }
 }
 
@@ -507,7 +530,9 @@ async function finishSnapshot(
   const count = changes.created.length + changes.modified.length + changes.deleted.length;
   if (count === 0) return '';
   const brief = (items: string[], label: string): string =>
-    items.length === 0 ? '' : `\n  ${label} (${items.length}): ${items.slice(0, 5).join(', ')}${items.length > 5 ? ', ...' : ''}`;
+    items.length === 0
+      ? ''
+      : `\n  ${label} (${items.length}): ${items.slice(0, 5).join(', ')}${items.length > 5 ? ', ...' : ''}`;
   return (
     `\n${t('tools.terminalWorkspaceChanges')}` +
     brief(changes.created, t('tools.terminalChangeCreated')) +

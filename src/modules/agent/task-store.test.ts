@@ -1,13 +1,16 @@
+// src/modules/agent/task-store.test.ts
 // task-store 测试 —— 前端预分配会话 id（乐观导航）的关键行为：
 //   1. 传入 id 时沿用该 id 作为 task.id 与 sessionId（task.id 即 sessionId）
 //   2. 传入的 id 已被占用时幂等返回已有任务，绝不覆盖已有任务
 //   3. 未传 id 时生成随机 UUID（原有行为不变）
 
-import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Logger, Environment } from '../../core/types';
+
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+
+import type { Environment, Logger } from '../../core/types';
 import { TaskStore } from './task-store';
 
 const logger: Logger = {

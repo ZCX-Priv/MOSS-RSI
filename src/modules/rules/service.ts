@@ -5,6 +5,8 @@
 import type { ConfigService, Environment, Logger } from '../../core/types';
 import type { ContextSessionLike } from '../context/types';
 import { DEFAULT_RULES_CONFIG } from '../context/types';
+import { buildRuleInjectionMessage, matchPathRules } from './inject';
+import { invalidateRuleCache, loadCompiledRuleSet } from './loader';
 import {
   clearRules,
   deleteRuleAnywhere,
@@ -14,8 +16,6 @@ import {
   projectRulesDir,
   upsertRule,
 } from './storage';
-import { invalidateRuleCache, loadCompiledRuleSet } from './loader';
-import { buildRuleInjectionMessage, matchPathRules } from './inject';
 import type { CompiledRuleSet, RuleScope, RuleUpsertInput, ScopedRuleRecord } from './types';
 
 export interface RulesEngineServiceDeps {
@@ -137,12 +137,7 @@ export class RulesEngineServiceImpl {
    * @param scope 作用域（决定写入目录）
    * @param oldId 编辑旧规则 id（内容变化时删除旧哈希文件）
    */
-  upsert(
-    cwd: string,
-    scope: RuleScope,
-    input: RuleUpsertInput,
-    oldId?: string,
-  ): ScopedRuleRecord {
+  upsert(cwd: string, scope: RuleScope, input: RuleUpsertInput, oldId?: string): ScopedRuleRecord {
     if (!input.name || !input.content) {
       throw new Error('name and content are required');
     }

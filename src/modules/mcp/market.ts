@@ -18,8 +18,8 @@ import {
 import {
   applyHeaderTemplates,
   createMarketProviders,
-  McpMarketError,
   type McpMarketDetail,
+  McpMarketError,
   type McpMarketInstallOption,
   type McpMarketProvider,
   type McpMarketQueryResult,
@@ -182,7 +182,8 @@ export class McpMarketServiceImpl implements McpMarketService {
 
   private provider(source: McpMarketSource): McpMarketProvider {
     const provider = this.providers.get(source);
-    if (!provider) throw new McpMarketError('SOURCE_INVALID', `market source not registered: ${source}`);
+    if (!provider)
+      throw new McpMarketError('SOURCE_INVALID', `market source not registered: ${source}`);
     return provider;
   }
 
@@ -297,11 +298,10 @@ export class McpMarketServiceImpl implements McpMarketService {
         existing.market?.source === detail.source && existing.market.id === detail.id;
       if (!sameMarket) {
         const taken = new Set(servers.map((server) => server.name));
-        throw new McpMarketError(
-          'NAME_CONFLICT',
-          t('mcp.marketNameConflict', { name }),
-          { name, suggestedName: suggestServerName(name, taken) },
-        );
+        throw new McpMarketError('NAME_CONFLICT', t('mcp.marketNameConflict', { name }), {
+          name,
+          suggestedName: suggestServerName(name, taken),
+        });
       }
       updated = true;
     }
@@ -380,14 +380,20 @@ export class McpMarketServiceImpl implements McpMarketService {
   private selectOption(detail: McpMarketDetail, optionIndex?: number): McpMarketInstallOption {
     const options = detail.installOptions;
     if (options.length === 0) {
-      throw new McpMarketError('NO_INSTALL_OPTION', t('mcp.marketNoInstallOption'), { id: detail.id });
+      throw new McpMarketError('NO_INSTALL_OPTION', t('mcp.marketNoInstallOption'), {
+        id: detail.id,
+      });
     }
     if (optionIndex !== undefined) {
       const option = options.find((item) => item.index === optionIndex);
       if (!option) {
-        throw new McpMarketError('OPTION_INVALID', t('mcp.marketOptionInvalid', { index: optionIndex }), {
-          optionIndex,
-        });
+        throw new McpMarketError(
+          'OPTION_INVALID',
+          t('mcp.marketOptionInvalid', { index: optionIndex }),
+          {
+            optionIndex,
+          },
+        );
       }
       if (!option.supported) {
         throw new McpMarketError(
@@ -401,11 +407,9 @@ export class McpMarketServiceImpl implements McpMarketService {
     const supported = options.find((item) => item.supported);
     if (!supported) {
       const reason = options.find((item) => item.unsupportedReason)?.unsupportedReason;
-      throw new McpMarketError(
-        'NO_INSTALL_OPTION',
-        reason || t('mcp.marketNoInstallOption'),
-        { id: detail.id },
-      );
+      throw new McpMarketError('NO_INSTALL_OPTION', reason || t('mcp.marketNoInstallOption'), {
+        id: detail.id,
+      });
     }
     return supported;
   }
@@ -424,7 +428,7 @@ export class McpMarketServiceImpl implements McpMarketService {
       }
       const raw: unknown = (provided as Record<string, unknown>)[field.name];
       const rawText =
-        typeof raw === 'string' ? raw : raw === undefined ? field.default ?? '' : String(raw);
+        typeof raw === 'string' ? raw : raw === undefined ? (field.default ?? '') : String(raw);
       const value = rawText.trim();
       if (!value) {
         if (field.required) missing.push(field.name);
@@ -440,9 +444,13 @@ export class McpMarketServiceImpl implements McpMarketService {
       values[field.name] = value;
     }
     if (missing.length > 0) {
-      throw new McpMarketError('ENV_REQUIRED', t('mcp.marketEnvRequired', { names: missing.join(', ') }), {
-        missing,
-      });
+      throw new McpMarketError(
+        'ENV_REQUIRED',
+        t('mcp.marketEnvRequired', { names: missing.join(', ') }),
+        {
+          missing,
+        },
+      );
     }
     return values;
   }
@@ -539,9 +547,12 @@ export class McpMarketServiceImpl implements McpMarketService {
     if (manual.transport === 'stdio') {
       const command = typeof manual.command === 'string' ? manual.command.trim() : '';
       if (!command || command.length > 500) {
-        throw new McpMarketError('OPTION_INVALID', t('mcp.marketManualInvalid', {
-          message: 'command is required',
-        }));
+        throw new McpMarketError(
+          'OPTION_INVALID',
+          t('mcp.marketManualInvalid', {
+            message: 'command is required',
+          }),
+        );
       }
       const args = Array.isArray(manual.args)
         ? manual.args
@@ -558,9 +569,12 @@ export class McpMarketServiceImpl implements McpMarketService {
         manual.env !== undefined &&
         (typeof manual.env !== 'object' || manual.env === null || Array.isArray(manual.env))
       ) {
-        throw new McpMarketError('OPTION_INVALID', t('mcp.marketManualInvalid', {
-          message: 'env must be an object',
-        }));
+        throw new McpMarketError(
+          'OPTION_INVALID',
+          t('mcp.marketManualInvalid', {
+            message: 'env must be an object',
+          }),
+        );
       }
       for (const [key, value] of Object.entries(manual.env ?? {})) {
         if (
@@ -569,9 +583,12 @@ export class McpMarketServiceImpl implements McpMarketService {
           value.includes('\n') ||
           value.includes('\r')
         ) {
-          throw new McpMarketError('OPTION_INVALID', t('mcp.marketManualInvalid', {
-            message: `invalid env: ${key}`,
-          }));
+          throw new McpMarketError(
+            'OPTION_INVALID',
+            t('mcp.marketManualInvalid', {
+              message: `invalid env: ${key}`,
+            }),
+          );
         }
       }
       const env = sanitizeManualEnv(manual.env);
@@ -585,31 +602,45 @@ export class McpMarketServiceImpl implements McpMarketService {
     }
 
     if (manual.transport !== 'http' && manual.transport !== 'sse') {
-      throw new McpMarketError('OPTION_INVALID', t('mcp.marketManualInvalid', {
-        message: 'transport must be stdio, http or sse',
-      }));
+      throw new McpMarketError(
+        'OPTION_INVALID',
+        t('mcp.marketManualInvalid', {
+          message: 'transport must be stdio, http or sse',
+        }),
+      );
     }
     const urlRaw = typeof manual.url === 'string' ? manual.url.trim() : '';
     let url: URL;
     try {
       url = new URL(urlRaw);
     } catch {
-      throw new McpMarketError('OPTION_INVALID', t('mcp.marketManualInvalid', {
-        message: 'invalid url',
-      }));
+      throw new McpMarketError(
+        'OPTION_INVALID',
+        t('mcp.marketManualInvalid', {
+          message: 'invalid url',
+        }),
+      );
     }
     if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-      throw new McpMarketError('OPTION_INVALID', t('mcp.marketManualInvalid', {
-        message: `unsupported protocol: ${url.protocol}`,
-      }));
+      throw new McpMarketError(
+        'OPTION_INVALID',
+        t('mcp.marketManualInvalid', {
+          message: `unsupported protocol: ${url.protocol}`,
+        }),
+      );
     }
     if (
       manual.headers !== undefined &&
-      (typeof manual.headers !== 'object' || manual.headers === null || Array.isArray(manual.headers))
+      (typeof manual.headers !== 'object' ||
+        manual.headers === null ||
+        Array.isArray(manual.headers))
     ) {
-      throw new McpMarketError('OPTION_INVALID', t('mcp.marketManualInvalid', {
-        message: 'headers must be an object',
-      }));
+      throw new McpMarketError(
+        'OPTION_INVALID',
+        t('mcp.marketManualInvalid', {
+          message: 'headers must be an object',
+        }),
+      );
     }
     for (const [key, value] of Object.entries(manual.headers ?? {})) {
       if (
@@ -618,9 +649,12 @@ export class McpMarketServiceImpl implements McpMarketService {
         value.includes('\n') ||
         value.includes('\r')
       ) {
-        throw new McpMarketError('OPTION_INVALID', t('mcp.marketManualInvalid', {
-          message: `invalid header: ${key}`,
-        }));
+        throw new McpMarketError(
+          'OPTION_INVALID',
+          t('mcp.marketManualInvalid', {
+            message: `invalid header: ${key}`,
+          }),
+        );
       }
     }
     const headers = sanitizeManualHeaders(manual.headers);

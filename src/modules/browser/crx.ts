@@ -3,9 +3,11 @@
 // 仅用于本机自托管更新源（本地桥接服务），不依赖 Chrome 的 pack_extension。
 
 import { createHash, sign } from 'node:crypto';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+
 import JSZip from 'jszip';
+
 import type { ExtensionKeyMaterial } from './extension-key';
 
 /** protobuf varint 编码 */
@@ -47,7 +49,7 @@ function collectFiles(root: string, prefix = ''): string[] {
   return out.sort();
 }
 
-export interface CrxBuildResult {
+interface CrxBuildResult {
   crx: Uint8Array;
   extensionId: string;
   version: string;
@@ -75,15 +77,17 @@ export async function packCrx(
   });
 
   // SignedData { bytes crx_id = 1; }
-  const crxId = createHash('sha256')
-    .update(key.publicKeyDer)
-    .digest()
-    .subarray(0, 16);
+  const crxId = createHash('sha256').update(key.publicKeyDer).digest().subarray(0, 16);
   const signedHeaderData = pbBytes(1, crxId);
 
   // 签名载荷：magic + signed_header_size(uint32 LE) + signed_header_data + zip
   const magic = Buffer.from('CRX3 SignedData\x00', 'binary');
-  const payload = Buffer.concat([magic, u32le(signedHeaderData.length), signedHeaderData, zipBuffer]);
+  const payload = Buffer.concat([
+    magic,
+    u32le(signedHeaderData.length),
+    signedHeaderData,
+    zipBuffer,
+  ]);
   const signature = sign('sha256', payload, key.privateKeyPem);
 
   // AsymmetricKeyProof { bytes public_key = 1; bytes signature = 2; }

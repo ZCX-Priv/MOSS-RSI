@@ -2,23 +2,24 @@
 // 规则引擎核心逻辑单元测试：内容哈希、双作用域 CRUD、always/paths 编译合并、
 // paths glob 匹配（直接用 bun:test 运行时内置的 Bun.Glob，不再 mock）。
 
-import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
-import { mkdtempSync, rmSync, existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+
+import type { Environment } from '../../core/types';
+import { buildRulesSection, matchPathRules } from './inject';
+import { invalidateRuleCache, loadCompiledRuleSet } from './loader';
 import {
   computeRuleId,
-  globalRulesDir,
-  projectRulesDir,
-  listRules,
-  upsertRule,
   deleteRule,
   getRule,
+  globalRulesDir,
+  listRules,
+  projectRulesDir,
+  upsertRule,
 } from './storage';
-import { loadCompiledRuleSet, invalidateRuleCache } from './loader';
-import { buildRulesSection, matchPathRules } from './inject';
-import type { Environment } from '../../core/types';
 import type { ScopedRuleRecord } from './types';
 
 describe('rules storage（哈希 JSON + 双作用域）', () => {
@@ -123,10 +124,10 @@ describe('rules loader（双作用域合并编译）', () => {
 
     // 项目级 shared-name 覆盖全局（同名只保留项目级）
     expect(set.alwaysRules).toHaveLength(2);
-    const shared = set.alwaysRules.find(r => r.name === 'shared-name');
+    const shared = set.alwaysRules.find((r) => r.name === 'shared-name');
     expect(shared?.content).toBe('P-NEW');
     expect(shared?.scope).toBe('project');
-    expect(set.alwaysRules.find(r => r.name === 'global-always')?.scope).toBe('global');
+    expect(set.alwaysRules.find((r) => r.name === 'global-always')?.scope).toBe('global');
 
     expect(set.pathRules).toHaveLength(2);
     expect(set.fingerprint).toMatch(/^[0-9a-f]{16}$/);
@@ -151,12 +152,28 @@ describe('buildRulesSection（always 段文本）', () => {
     expect(buildRulesSection(env, [])).toBeNull();
     const text = buildRulesSection(env, [
       {
-        id: 'a', name: 'R1', description: 'd1', content: 'BODY-1', paths: [], enabled: true,
-        priority: 0, createdAt: '', updatedAt: '', scope: 'global',
+        id: 'a',
+        name: 'R1',
+        description: 'd1',
+        content: 'BODY-1',
+        paths: [],
+        enabled: true,
+        priority: 0,
+        createdAt: '',
+        updatedAt: '',
+        scope: 'global',
       },
       {
-        id: 'b', name: 'R2', description: '', content: 'BODY-2', paths: [], enabled: true,
-        priority: 0, createdAt: '', updatedAt: '', scope: 'project',
+        id: 'b',
+        name: 'R2',
+        description: '',
+        content: 'BODY-2',
+        paths: [],
+        enabled: true,
+        priority: 0,
+        createdAt: '',
+        updatedAt: '',
+        scope: 'project',
       },
     ]);
     expect(text).toContain('# 用户规则');
@@ -169,8 +186,16 @@ describe('buildRulesSection（always 段文本）', () => {
 
 describe('matchPathRules（paths glob 匹配：相对/绝对双口径）', () => {
   const mkRule = (name: string, paths: string[]): ScopedRuleRecord => ({
-    id: name, name, description: '', content: '', paths, enabled: true,
-    priority: 0, createdAt: '', updatedAt: '', scope: 'project',
+    id: name,
+    name,
+    description: '',
+    content: '',
+    paths,
+    enabled: true,
+    priority: 0,
+    createdAt: '',
+    updatedAt: '',
+    scope: 'project',
   });
 
   test('相对路径命中 ** 递归模式', () => {
@@ -188,14 +213,11 @@ describe('matchPathRules（paths glob 匹配：相对/绝对双口径）', () =>
   });
 
   test('多模式任一命中即匹配；多规则各命中各的', () => {
-    const rules = [
-      mkRule('r1', ['**/*.test.ts', '**/*.spec.ts']),
-      mkRule('r2', ['docs/**']),
-    ];
+    const rules = [mkRule('r1', ['**/*.test.ts', '**/*.spec.ts']), mkRule('r2', ['docs/**'])];
     const hits1 = matchPathRules(rules, 'src/a.test.ts', 'C:/p');
-    expect(hits1.map(h => h.name)).toEqual(['r1']);
+    expect(hits1.map((h) => h.name)).toEqual(['r1']);
     const hits2 = matchPathRules(rules, 'docs/readme.md', 'C:/p');
-    expect(hits2.map(h => h.name)).toEqual(['r2']);
+    expect(hits2.map((h) => h.name)).toEqual(['r2']);
     expect(matchPathRules(rules, 'src/main.ts', 'C:/p')).toHaveLength(0);
   });
 });

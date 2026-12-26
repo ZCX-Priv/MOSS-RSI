@@ -1,7 +1,8 @@
 // src/modules/agent/history-page.test.ts
 // 历史分页切片边界单测：首屏最新 N 条 / 上滑更早 / 尾部补齐 / 边界（0、整除、越界、空会话）
 
-import { describe, it, expect } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
+
 import { computeHistorySlice, describeSlice } from './history-page';
 
 describe('computeHistorySlice', () => {
@@ -48,7 +49,10 @@ describe('computeHistorySlice', () => {
   });
 
   it('after 优先于 before（两者同时给出时以 after 为准）', () => {
-    expect(computeHistorySlice(100, { limit: 10, after: 50, before: 20 })).toEqual({ start: 51, end: 61 });
+    expect(computeHistorySlice(100, { limit: 10, after: 50, before: 20 })).toEqual({
+      start: 51,
+      end: 61,
+    });
   });
 
   it('非法 limit（0 / 负数 / NaN）按全量处理', () => {

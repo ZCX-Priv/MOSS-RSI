@@ -4,7 +4,7 @@
 // 匹配策略：命令小写化 → 复合拆段（&& ; | 换行）→ 逐段正则匹配；误报从严（fail-closed）。
 
 import { isPathInside } from '../../utils/fs';
-import { splitCommandSegments, extractTargetPaths } from './rules';
+import { extractTargetPaths, splitCommandSegments } from './rules';
 
 /** 危险级别 */
 export type DangerLevel = 'block' | 'caution';
@@ -28,29 +28,69 @@ const BLOCK_PATTERNS: DangerousPattern[] = [
   { level: 'block', label: 'bcdedit (引导配置)', re: /(^|\s)bcdedit(\s|$)/ },
   { level: 'block', label: 'bootrec (引导修复)', re: /(^|\s)bootrec(\s|$)/ },
   { level: 'block', label: 'fdisk (分区表操作)', re: /(^|\s)fdisk(\s|$)/ },
-  { level: 'block', label: 'reg delete/add (注册表)', re: /(^|\s)reg(\s+(delete|add|import|restore)\b)/ },
-  { level: 'block', label: 'rm -rf 根/家目录 (危险移除)', re: /(^|\s)rm\s+(-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r)\s+(\/|~|\*|"\/)/ },
-  { level: 'block', label: 'del /f /s /q (Windows 强删)', re: /(^|\s)(del|erase)\s+("[^"]*"|\S+)\s*\/[a-z]*f/ },
-  { level: 'block', label: 'rd /s / q (Windows 递归删目录)', re: /(^|\s)(rd|rmdir)\s+("[^"]*"|\S+)\s*\/[a-z]*s/ },
-  { level: 'block', label: 'Remove-Item -Recurse -Force', re: /remove-item\s+[^|;]*(-recurse[^|;]*-force|-force[^|;]*-recurse)/ },
+  {
+    level: 'block',
+    label: 'reg delete/add (注册表)',
+    re: /(^|\s)reg(\s+(delete|add|import|restore)\b)/,
+  },
+  {
+    level: 'block',
+    label: 'rm -rf 根/家目录 (危险移除)',
+    re: /(^|\s)rm\s+(-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r)\s+(\/|~|\*|"\/)/,
+  },
+  {
+    level: 'block',
+    label: 'del /f /s /q (Windows 强删)',
+    re: /(^|\s)(del|erase)\s+("[^"]*"|\S+)\s*\/[a-z]*f/,
+  },
+  {
+    level: 'block',
+    label: 'rd /s / q (Windows 递归删目录)',
+    re: /(^|\s)(rd|rmdir)\s+("[^"]*"|\S+)\s*\/[a-z]*s/,
+  },
+  {
+    level: 'block',
+    label: 'Remove-Item -Recurse -Force',
+    re: /remove-item\s+[^|;]*(-recurse[^|;]*-force|-force[^|;]*-recurse)/,
+  },
   { level: 'block', label: 'runas (提权执行)', re: /(^|\s)runas(\s|$)/ },
-  { level: 'block', label: 'Start-Process -Verb RunAs (提权)', re: /start-process\s+[^|;]*-verb\s+runas/ },
+  {
+    level: 'block',
+    label: 'Start-Process -Verb RunAs (提权)',
+    re: /start-process\s+[^|;]*-verb\s+runas/,
+  },
   {
     level: 'block',
     label: '下载管道执行 (curl/wget | 终端解释器)',
     re: /(curl|wget)[^|;&]*\|\s*(sudo\s+)?(sh|bash|zsh|dash|ksh|powershell|pwsh|cmd)(\s|$)/,
   },
-  { level: 'block', label: 'iex / Invoke-Expression (动态执行)', re: /(^|[(\s])(iex|invoke-expression)\s*[((]/ },
-  { level: 'block', label: 'powershell EncodedCommand (混淆执行)', re: /powershell[^|;&]*-enc(odedcommand)?\s+/ },
+  {
+    level: 'block',
+    label: 'iex / Invoke-Expression (动态执行)',
+    re: /(^|[(\s])(iex|invoke-expression)\s*[((]/,
+  },
+  {
+    level: 'block',
+    label: 'powershell EncodedCommand (混淆执行)',
+    re: /powershell[^|;&]*-enc(odedcommand)?\s+/,
+  },
 ];
 
 /**
  * CAUTION 级：不可逆 VCS/发布操作 —— 弹确认（cautionPolicy 可配为 deny）。
  */
 const CAUTION_PATTERNS: DangerousPattern[] = [
-  { level: 'caution', label: 'git push --force (强制推送)', re: /git\s+push[^|;&]*\s(--force|-f)(\s|$)/ },
+  {
+    level: 'caution',
+    label: 'git push --force (强制推送)',
+    re: /git\s+push[^|;&]*\s(--force|-f)(\s|$)/,
+  },
   { level: 'caution', label: 'git reset --hard (硬重置)', re: /git\s+reset\s+--hard(\s|$)/ },
-  { level: 'caution', label: 'git clean -fd (清理未跟踪)', re: /git\s+clean[^|;&]*\s-[a-z]*f[a-z]*d|git\s+clean[^|;&]*\s-[a-z]*d[a-z]*f/ },
+  {
+    level: 'caution',
+    label: 'git clean -fd (清理未跟踪)',
+    re: /git\s+clean[^|;&]*\s-[a-z]*f[a-z]*d|git\s+clean[^|;&]*\s-[a-z]*d[a-z]*f/,
+  },
   { level: 'caution', label: 'npm publish (发布包)', re: /(^|\s)npm\s+publish(\s|$)/ },
   { level: 'caution', label: 'chmod -R 777 (开放全部权限)', re: /chmod\s+(-r\s+)?777(\s|$)/ },
 ];
@@ -115,11 +155,7 @@ export function matchProtectedPath(
 }
 
 /** 硬保护路径（代码内置，防 AI 自我提权；skip 模式下不生效——用户明确授权） */
-export function isHardProtectedPath(
-  params: unknown,
-  home: string,
-  configDir: string,
-): boolean {
+export function isHardProtectedPath(params: unknown, home: string, configDir: string): boolean {
   const targets = extractTargetPaths(params);
   const cfg = normalizeSep(configDir);
   for (const target of targets) {
@@ -138,7 +174,11 @@ const MOSS_ALLOWED_SUBDIRS = ['agent', 'mcps', 'skills'];
  * home/dataDir 绝对路径形态），且目标不在 agent/mcps/skills 白名单内 → 返回命中片段（DENY）。
  * 检测所有匹配：一条命令中任一路径非法即整体拒绝。
  */
-export function matchMossTerminalAccess(command: string, home: string, dataDir: string): string | null {
+export function matchMossTerminalAccess(
+  command: string,
+  home: string,
+  dataDir: string,
+): string | null {
   const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   // 分隔符弹性：路径中的 / 在正则中同时匹配 / 与 \（Windows 命令两种写法都常见）
   const sepFlex = (p: string) => esc(p).replace(/\//g, '[/\\\\]');
@@ -153,7 +193,11 @@ export function matchMossTerminalAccess(command: string, home: string, dataDir: 
   for (const m of command.matchAll(re)) {
     const sub = m[2];
     if (sub) {
-      const first = sub.replace(/^[/\\]+/, '').split(/[/\\]+/)[0]?.toLowerCase() ?? '';
+      const first =
+        sub
+          .replace(/^[/\\]+/, '')
+          .split(/[/\\]+/)[0]
+          ?.toLowerCase() ?? '';
       if (MOSS_ALLOWED_SUBDIRS.includes(first)) continue;
     }
     hit = m[0];
@@ -165,7 +209,11 @@ export function matchMossTerminalAccess(command: string, home: string, dataDir: 
     for (const m of command.matchAll(re2)) {
       const sub = m[1];
       if (sub) {
-        const first = sub.replace(/^[/\\]+/, '').split(/[/\\]+/)[0]?.toLowerCase() ?? '';
+        const first =
+          sub
+            .replace(/^[/\\]+/, '')
+            .split(/[/\\]+/)[0]
+            ?.toLowerCase() ?? '';
         if (MOSS_ALLOWED_SUBDIRS.includes(first)) continue;
       }
       hit = m[0];

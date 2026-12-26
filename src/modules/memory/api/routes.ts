@@ -9,11 +9,11 @@
 //   DELETE /api/memory?cwd=&scope=all|global|project  批量清空记忆
 //   POST   /api/memory/distill          手动蒸馏（body: { sessionId, cwd }）
 
-import type { HttpRequest, HttpResponse, RouteHandler } from '../../server/types';
 import { ServiceNames } from '../../../core/types';
+import type { HttpRequest, HttpResponse, RouteHandler } from '../../server/types';
 import type { MemoryEngineServiceImpl } from '../service';
-import { MEMORY_HALLS } from '../types';
 import type { MemoryHall, MemoryOrigin, MemoryScope } from '../types';
+import { MEMORY_HALLS } from '../types';
 
 type ServicesLike = { tryResolve: <T>(name: string) => T | null };
 
@@ -87,9 +87,10 @@ export function createListMemoryHandler(services: ServicesLike): RouteHandler {
     if (q !== '') {
       // BM25 检索优先（带相关度分数供 UI 展示）；无结果回退关键词包含
       const searched = engine.searchScored(cwd, q, metaFilter, limit);
-      items = searched.length > 0
-        ? searched.map((hit) => ({ ...hit, score: Math.round(hit.score * 1000) / 1000 }))
-        : engine.searchContains(cwd, q, metaFilter).slice(0, limit);
+      items =
+        searched.length > 0
+          ? searched.map((hit) => ({ ...hit, score: Math.round(hit.score * 1000) / 1000 }))
+          : engine.searchContains(cwd, q, metaFilter).slice(0, limit);
     } else {
       // 无查询：枚举全量记忆（全局 ∪ 项目），按元数据过滤后 updatedAt 降序
       items = engine.listMemories(cwd, metaFilter, limit);
@@ -107,12 +108,16 @@ export function createCreateMemoryHandler(services: ServicesLike): RouteHandler 
     const insight = typeof body.insight === 'string' ? body.insight : '';
     const hall = parseHall(body.hall);
     if (!room || !insight || !hall) {
-      return { status: 400, body: { error: `room, insight and hall (one of ${MEMORY_HALLS.join(', ')}) are required` } };
+      return {
+        status: 400,
+        body: { error: `room, insight and hall (one of ${MEMORY_HALLS.join(', ')}) are required` },
+      };
     }
     try {
       const cwd = cwdFromQuery(req);
       const record = engine.save(cwd, {
-        wing: typeof body.wing === 'string' && body.wing !== '' ? body.wing : engine.currentWing(cwd),
+        wing:
+          typeof body.wing === 'string' && body.wing !== '' ? body.wing : engine.currentWing(cwd),
         room,
         hall,
         verbatim: typeof body.verbatim === 'string' ? body.verbatim : insight,

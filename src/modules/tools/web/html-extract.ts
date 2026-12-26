@@ -1,4 +1,4 @@
-// tools/web/html-extract.ts
+// src/modules/tools/web/html-extract.ts
 // HTML → 可见文本/标题/链接 提取（纯函数无依赖）。
 // 设计要点：
 //   - 剥离 script/style 等隐藏元素用扫描而非正则：嵌套量词正则在 2MB 畸形页面上
@@ -9,13 +9,13 @@
 //     索引漂移会把 script 内容泄漏进可见文本。
 
 /** HTML 提取结果 */
-export interface HtmlExtractionResult {
+interface HtmlExtractionResult {
   title: string | null;
   text: string;
 }
 
 /** 页内链接（绝对化、去重、文档序） */
-export interface ExtractedLink {
+interface ExtractedLink {
   text: string;
   url: string;
 }
@@ -217,8 +217,7 @@ export function normalizeWhitespace(text: string): string {
  */
 export function extractLinks(html: string, baseUrl: string): ExtractedLink[] {
   const links: ExtractedLink[] = [];
-  const baseTag =
-    /<base\b[^>]*\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i.exec(html);
+  const baseTag = /<base\b[^>]*\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i.exec(html);
   let resolvedBase = baseUrl;
   if (baseTag) {
     try {
@@ -247,9 +246,7 @@ export function extractLinks(html: string, baseUrl: string): ExtractedLink[] {
     if (!/^https?:/i.test(absolute) || seen.has(absolute)) {
       continue;
     }
-    const text = normalizeWhitespace(
-      decodeHtmlEntities((match[4] ?? '').replace(/<[^>]+>/g, ' ')),
-    )
+    const text = normalizeWhitespace(decodeHtmlEntities((match[4] ?? '').replace(/<[^>]+>/g, ' ')))
       .trim()
       .slice(0, 100);
     if (!text) {

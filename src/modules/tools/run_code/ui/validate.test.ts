@@ -2,6 +2,7 @@
 // UISpec 净化边界：Grid/动态绑定/本地动作序列可用，危险表达式与非法结构被拒。
 
 import { describe, expect, test } from 'bun:test';
+
 import { createUiBuilder } from './builder';
 import { isSafeExprSource } from './spec';
 import { validateUISpec } from './validate';
@@ -126,11 +127,7 @@ describe('validateUISpec', () => {
         ui.button({
           label: 'step',
           value: 'up',
-          onClick: ui.seq(
-            ui.apply('status', 'status + 1'),
-            ui.set('dir'),
-            ui.reset(),
-          ),
+          onClick: ui.seq(ui.apply('status', 'status + 1'), ui.set('dir'), ui.reset()),
         }),
       ]),
     );
@@ -169,7 +166,10 @@ describe('validateUISpec', () => {
   test('Embed 接受 html/tsx 字面量规格', () => {
     const html = validateUISpec({
       version: 1,
-      root: { type: 'Embed', props: { mode: 'html', source: '<!doctype html><p>hi</p>', height: 360 } },
+      root: {
+        type: 'Embed',
+        props: { mode: 'html', source: '<!doctype html><p>hi</p>', height: 360 },
+      },
       state: {},
     });
     expect(html.fatal).toBe(false);
@@ -178,7 +178,10 @@ describe('validateUISpec', () => {
 
     const tsx = validateUISpec({
       version: 1,
-      root: { type: 'Embed', props: { mode: 'tsx', source: 'export default function App(){return null;}' } },
+      root: {
+        type: 'Embed',
+        props: { mode: 'tsx', source: 'export default function App(){return null;}' },
+      },
       state: {},
     });
     expect(tsx.fatal).toBe(false);
@@ -186,7 +189,11 @@ describe('validateUISpec', () => {
   });
 
   test('Embed 缺少 source 时致命失败', () => {
-    const result = validateUISpec({ version: 1, root: { type: 'Embed', props: { mode: 'tsx' } }, state: {} });
+    const result = validateUISpec({
+      version: 1,
+      root: { type: 'Embed', props: { mode: 'tsx' } },
+      state: {},
+    });
     expect(result.fatal).toBe(true);
     expect(result.spec).toBeUndefined();
     expect(result.diagnostics.some((d) => d.code === 'missing_prop')).toBe(true);

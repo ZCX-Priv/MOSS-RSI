@@ -4,10 +4,10 @@
 // POST /api/sessions/:id/truncate        —— 执行撤回（body: { messageTimestamp, content }）
 // POST /api/sessions/:id/truncate-restore —— 恢复最近一次撤回（redo）
 
-import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
+import { ErrorCode } from '../../../core/error-codes';
 import type { ServiceRegistry } from '../../../core/types';
 import type { AgentEngine } from '../../contracts';
-import { ErrorCode } from '../../../core/error-codes';
+import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
 
 type AgentEngineWithTruncate = AgentEngine & {
   previewTruncate?: (sessionId: string, messageTimestamp: string, content: string) => unknown;
@@ -50,7 +50,7 @@ export function createTruncatePreviewHandler(services: ServiceRegistry): RouteHa
     if (!preview) {
       return { status: 404, body: { error: 'target message not found' } };
     }
-    return { status: 200, body: { sessionId, ...preview as object } };
+    return { status: 200, body: { sessionId, ...(preview as object) } };
   };
 }
 
@@ -65,7 +65,11 @@ export function createTruncateHandler(services: ServiceRegistry): RouteHandler {
     if (!engine?.truncateFrom) {
       return { status: 503, body: { error: ErrorCode.AGENT_ENGINE_UNAVAILABLE } };
     }
-    const body = (req.body ?? {}) as { messageTimestamp?: string; content?: string; rollbackFiles?: boolean };
+    const body = (req.body ?? {}) as {
+      messageTimestamp?: string;
+      content?: string;
+      rollbackFiles?: boolean;
+    };
     if (!body.messageTimestamp || typeof body.content !== 'string') {
       return { status: 400, body: { error: 'messageTimestamp and content are required' } };
     }
@@ -76,7 +80,7 @@ export function createTruncateHandler(services: ServiceRegistry): RouteHandler {
     if (!result) {
       return { status: 404, body: { error: 'target message not found' } };
     }
-    return { status: 200, body: { sessionId, ...result as object } };
+    return { status: 200, body: { sessionId, ...(result as object) } };
   };
 }
 
@@ -95,7 +99,7 @@ export function createTruncateRestoreHandler(services: ServiceRegistry): RouteHa
     if (!result) {
       return { status: 404, body: { error: 'no truncation to restore' } };
     }
-    return { status: 200, body: { sessionId, ...result as object } };
+    return { status: 200, body: { sessionId, ...(result as object) } };
   };
 }
 

@@ -2,12 +2,12 @@
 // 会话管理路由：GET /api/session（列出）、GET /api/session/:id（历史，支持分页）、
 //                GET /api/session/:id/state（状态快照）、DELETE /api/session/:id
 
-import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
+import { ErrorCode } from '../../../core/error-codes';
 import type { ServiceRegistry } from '../../../core/types';
 import { ServiceNames } from '../../../core/types';
 import type { AgentEngine } from '../../contracts';
 import type { AskQuestion } from '../../tools/types';
-import { ErrorCode } from '../../../core/error-codes';
+import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
 import { lightenHistoryMessages } from './history-light';
 
 /** 引擎扩展面（可选能力；未实现时安全降级） */
@@ -115,11 +115,7 @@ export function createTranslateThinkingHandler(services: ServiceRegistry): Route
     }
     const engine = services.tryResolve<
       AgentEngine & {
-        translateThinking?: (
-          sid: string,
-          key: string,
-          index?: number,
-        ) => Promise<unknown>;
+        translateThinking?: (sid: string, key: string, index?: number) => Promise<unknown>;
       }
     >('agent.engine');
     if (!engine?.translateThinking) {
@@ -130,9 +126,7 @@ export function createTranslateThinkingHandler(services: ServiceRegistry): Route
         ? Math.floor(body.index)
         : undefined;
     const result = (await engine.translateThinking(sessionId, messageId, index)) as
-      | { started: true }
-      | { cached: true; translation: string; lang: string }
-      | { error: string };
+      { started: true } | { cached: true; translation: string; lang: string } | { error: string };
     if ('error' in result) {
       const status = result.error === 'not-found' ? 404 : 400;
       return { status, body: { error: result.error } };
@@ -150,11 +144,15 @@ export function createDeleteSessionHandler(services: ServiceRegistry): RouteHand
     if (!sessionId) {
       return { status: 400, body: { error: ErrorCode.SESSION_ID_REQUIRED } };
     }
-    const agent = services.tryResolve<AgentEngine & { deleteSession?: (id: string) => void }>('agent.engine');
+    const agent = services.tryResolve<AgentEngine & { deleteSession?: (id: string) => void }>(
+      'agent.engine',
+    );
     agent?.deleteSession?.(sessionId);
     // 联动清理该会话的持久终端（终端本体在后端进程内存，避免删除会话后残留）
     try {
-      const terminals = services.tryResolve<{ disposeSession?: (sid: string) => void }>(ServiceNames.TERMINAL);
+      const terminals = services.tryResolve<{ disposeSession?: (sid: string) => void }>(
+        ServiceNames.TERMINAL,
+      );
       terminals?.disposeSession?.(sessionId);
     } catch {
       // 终端服务未注册：忽略

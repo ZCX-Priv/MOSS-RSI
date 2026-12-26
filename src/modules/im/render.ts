@@ -4,7 +4,7 @@
 import type { ImChannelId } from './types';
 
 /** 各渠道单条消息字符上限（留出余量，避免平台硬截断） */
-export const CHANNEL_TEXT_LIMIT: Record<ImChannelId, number> = {
+const CHANNEL_TEXT_LIMIT: Record<ImChannelId, number> = {
   'qq-official': 2000,
   'wechat-ilink': 1800,
 };
@@ -14,9 +14,7 @@ export const CHANNEL_TEXT_LIMIT: Record<ImChannelId, number> = {
  * 不能对代码内容跑 Markdown 正则（会把 `foo_bar`、`a*b` 之类误删）。
  */
 function stripCodeFence(fence: string): string {
-  return fence
-    .replace(/^```[^\n]*\n?/, '')
-    .replace(/\n?```\s*$/, '');
+  return fence.replace(/^```[^\n]*\n?/, '').replace(/\n?```\s*$/, '');
 }
 
 /** 行内 Markdown → 纯文本（保守：只处理成对强调，避免破坏标识符） */
@@ -115,7 +113,11 @@ export function splitText(text: string, limit: number): string[] {
 }
 
 /** 按渠道能力准备待发送分段 */
-export function prepareOutbound(channel: ImChannelId, markdown: string, supportsMarkdown: boolean): string[] {
+export function prepareOutbound(
+  channel: ImChannelId,
+  markdown: string,
+  supportsMarkdown: boolean,
+): string[] {
   const text = supportsMarkdown ? markdown.trim() : toPlainText(markdown);
   return splitText(text, CHANNEL_TEXT_LIMIT[channel]);
 }

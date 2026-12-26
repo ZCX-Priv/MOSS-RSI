@@ -5,21 +5,30 @@
 //       scheduleType='once' 一次性定时任务（runAt 到点执行一次，之后标记 completed 保留）。
 // 触发：调用 agent.engine.run({临时 sessionId, userMessage: prompt})，通过 server.instance.broadcastWS 推送事件
 
-import { t } from '../../core/i18n';
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+
 import cronParser from 'cron-parser';
-import type { Module, ModuleContext, Environment, Logger, ServiceRegistry, EventBus } from '../../core/types';
+
+import { t } from '../../core/i18n';
+import type {
+  Environment,
+  EventBus,
+  Logger,
+  Module,
+  ModuleContext,
+  ServiceRegistry,
+} from '../../core/types';
 import { ServiceNames } from '../../core/types';
 import type { AgentEngine, AgentEvent } from '../contracts';
 import type { ServerInstanceLike } from '../contracts';
 import { SYSTEM_SCOPE } from '../filesys/roots';
 
 // ============================================================================
-// 类型定义（与前端 webui/src/types/api.ts 对齐）
+// 类型定义（与前端 UI/WebUI/src/types/api.ts 对齐）
 // ============================================================================
 
-export interface AutomationItem {
+interface AutomationItem {
   id: string;
   title: string;
   description?: string;
@@ -44,7 +53,7 @@ export interface AutomationItem {
   createdAt: string;
 }
 
-export interface AutomationRun {
+interface AutomationRun {
   id: string;
   automationId: string;
   /** 本次运行创建的真实任务 id（task.id 即 sessionId；前端跳转 /task/:taskId 用） */
@@ -111,11 +120,14 @@ class AutomationServiceImpl implements AutomationService {
   /** 调度定时器索引：automationId -> timer */
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   /** 正在运行的 automation：runId -> { automationId, startedAt, controller } */
-  private readonly running = new Map<string, {
-    automationId: string;
-    startedAt: string;
-    controller: AbortController;
-  }>();
+  private readonly running = new Map<
+    string,
+    {
+      automationId: string;
+      startedAt: string;
+      controller: AbortController;
+    }
+  >();
 
   constructor(deps: {
     env: Environment;
@@ -139,7 +151,7 @@ class AutomationServiceImpl implements AutomationService {
       this.scheduleNext(a);
     }
     this.logger.info(t('automation.schedulerStarted'), {
-      scheduled: this.data.automations.filter(a => a.enabled && !a.paused && !a.completed).length,
+      scheduled: this.data.automations.filter((a) => a.enabled && !a.paused && !a.completed).length,
     });
   }
 
@@ -245,11 +257,11 @@ class AutomationServiceImpl implements AutomationService {
   // ========================================================================
 
   list(): AutomationItem[] {
-    return this.data.automations.map(a => ({ ...a }));
+    return this.data.automations.map((a) => ({ ...a }));
   }
 
   get(id: string): AutomationItem | null {
-    const a = this.data.automations.find(x => x.id === id);
+    const a = this.data.automations.find((x) => x.id === id);
     return a ? { ...a } : null;
   }
 
@@ -315,7 +327,7 @@ class AutomationServiceImpl implements AutomationService {
   }
 
   update(id: string, patch: Partial<AutomationItem>): AutomationItem | null {
-    const idx = this.data.automations.findIndex(a => a.id === id);
+    const idx = this.data.automations.findIndex((a) => a.id === id);
     if (idx < 0) return null;
     const current = this.data.automations[idx];
 
@@ -380,7 +392,7 @@ class AutomationServiceImpl implements AutomationService {
   }
 
   remove(id: string): boolean {
-    const idx = this.data.automations.findIndex(a => a.id === id);
+    const idx = this.data.automations.findIndex((a) => a.id === id);
     if (idx < 0) return false;
     this.cancelSchedule(id);
     this.data.automations.splice(idx, 1);
@@ -395,7 +407,7 @@ class AutomationServiceImpl implements AutomationService {
   // ========================================================================
 
   trigger(id: string): { runId: string } {
-    const item = this.data.automations.find(a => a.id === id);
+    const item = this.data.automations.find((a) => a.id === id);
     if (!item) {
       throw new Error(t('automation.notFoundThrow', { id }));
     }
@@ -406,7 +418,7 @@ class AutomationServiceImpl implements AutomationService {
   }
 
   pause(id: string): boolean {
-    const idx = this.data.automations.findIndex(a => a.id === id);
+    const idx = this.data.automations.findIndex((a) => a.id === id);
     if (idx < 0) return false;
     if (this.data.automations[idx].paused) return true;
     this.data.automations[idx].paused = true;
@@ -417,7 +429,7 @@ class AutomationServiceImpl implements AutomationService {
   }
 
   resume(id: string): boolean {
-    const idx = this.data.automations.findIndex(a => a.id === id);
+    const idx = this.data.automations.findIndex((a) => a.id === id);
     if (idx < 0) return false;
     if (!this.data.automations[idx].paused) return true;
     this.data.automations[idx].paused = false;
@@ -430,7 +442,7 @@ class AutomationServiceImpl implements AutomationService {
   }
 
   getHistory(id: string): AutomationRun[] {
-    return (this.history.history[id] ?? []).map(r => ({ ...r }));
+    return (this.history.history[id] ?? []).map((r) => ({ ...r }));
   }
 
   // ========================================================================
@@ -486,7 +498,7 @@ class AutomationServiceImpl implements AutomationService {
 
     const delay = next.getTime() - Date.now();
     // 更新 nextRunAt
-    const idx = this.data.automations.findIndex(a => a.id === item.id);
+    const idx = this.data.automations.findIndex((a) => a.id === item.id);
     if (idx >= 0) {
       this.data.automations[idx].nextRunAt = next.toISOString();
       this.save();
@@ -495,24 +507,31 @@ class AutomationServiceImpl implements AutomationService {
     // setTimeout 上限约为 24.8 天，超大 delay 需分段
     const MAX_TIMEOUT = 2_000_000_000;
     const scheduleFn = () => {
-      const timer = setTimeout(() => {
-        this.timers.delete(item.id);
-        // once 任务由调度器触发，执行后标记完成（手动 trigger 不标记）
-        const markCompleted = item.scheduleType === 'once';
-        void this.executeRun(item, `run_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, { markCompleted })
-          .catch(err => {
-            this.logger.error(t('automation.runFailed', { id: item.id }), {
-              error: err instanceof Error ? err.message : String(err),
+      const timer = setTimeout(
+        () => {
+          this.timers.delete(item.id);
+          // once 任务由调度器触发，执行后标记完成（手动 trigger 不标记）
+          const markCompleted = item.scheduleType === 'once';
+          void this.executeRun(
+            item,
+            `run_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+            { markCompleted },
+          )
+            .catch((err) => {
+              this.logger.error(t('automation.runFailed', { id: item.id }), {
+                error: err instanceof Error ? err.message : String(err),
+              });
+            })
+            .finally(() => {
+              // 调度下一次（once 任务已标记 completed，scheduleNext 内部跳过）
+              const current = this.data.automations.find((a) => a.id === item.id);
+              if (current && current.enabled && !current.paused) {
+                this.scheduleNext(current);
+              }
             });
-          })
-          .finally(() => {
-            // 调度下一次（once 任务已标记 completed，scheduleNext 内部跳过）
-            const current = this.data.automations.find(a => a.id === item.id);
-            if (current && current.enabled && !current.paused) {
-              this.scheduleNext(current);
-            }
-          });
-      }, Math.min(delay, MAX_TIMEOUT));
+        },
+        Math.min(delay, MAX_TIMEOUT),
+      );
       this.timers.set(item.id, timer);
     };
 
@@ -520,7 +539,7 @@ class AutomationServiceImpl implements AutomationService {
       // 分段等待：先等待 MAX_TIMEOUT，再重新计算
       const timer = setTimeout(() => {
         this.timers.delete(item.id);
-        const current = this.data.automations.find(a => a.id === item.id);
+        const current = this.data.automations.find((a) => a.id === item.id);
         if (current && current.enabled && !current.paused) {
           this.scheduleNext(current);
         }
@@ -533,7 +552,7 @@ class AutomationServiceImpl implements AutomationService {
 
   /** once 任务标记完成：completed=true、清除 nextRunAt 并落盘 */
   private markCompleted(id: string): void {
-    const idx = this.data.automations.findIndex(a => a.id === id);
+    const idx = this.data.automations.findIndex((a) => a.id === id);
     if (idx < 0) return;
     if (this.data.automations[idx].completed) return;
     this.data.automations[idx].completed = true;
@@ -563,7 +582,7 @@ class AutomationServiceImpl implements AutomationService {
     let registeredSessionId: string | undefined;
 
     // 更新 lastRunAt
-    const idx = this.data.automations.findIndex(a => a.id === item.id);
+    const idx = this.data.automations.findIndex((a) => a.id === item.id);
     if (idx >= 0) {
       this.data.automations[idx].lastRunAt = startedAt;
       this.save();
@@ -608,18 +627,24 @@ class AutomationServiceImpl implements AutomationService {
       // 按工作目录派生文件夹分组（与前端发消息的分组规则一致）：本机 → "本机"组；路径 → 目录名组；
       // 大小写不敏感查找，无则新建 folder 分组（空组由 task-store 自动销毁）
       const scopeCwd = item.cwd || SYSTEM_SCOPE;
-      const groupName = scopeCwd === SYSTEM_SCOPE
-        ? t('automation.systemGroup')
-        : (scopeCwd.split(/[\\/]/).filter(Boolean).pop() ?? scopeCwd);
-      let group = agent.listTaskGroups().find(g =>
+      const groupName =
         scopeCwd === SYSTEM_SCOPE
-          ? ['本机', 'system'].includes(g.name.toLowerCase())
-          : g.name.toLowerCase() === groupName.toLowerCase(),
-      );
+          ? t('automation.systemGroup')
+          : (scopeCwd.split(/[\\/]/).filter(Boolean).pop() ?? scopeCwd);
+      let group = agent
+        .listTaskGroups()
+        .find((g) =>
+          scopeCwd === SYSTEM_SCOPE
+            ? ['本机', 'system'].includes(g.name.toLowerCase())
+            : g.name.toLowerCase() === groupName.toLowerCase(),
+        );
       if (!group) group = agent.createTaskGroup(groupName, 'folder');
 
       // 创建真实任务（侧边栏可见，task.id 即 sessionId）
-      const task = agent.createTask(`[自动化] ${item.title} · ${formatRunStamp(new Date())}`, group.id);
+      const task = agent.createTask(
+        `[自动化] ${item.title} · ${formatRunStamp(new Date())}`,
+        group.id,
+      );
       this.updateHistoryRun(item.id, runId, { taskId: task.id });
 
       const sessionId = task.sessionId ?? task.id;
@@ -635,7 +660,9 @@ class AutomationServiceImpl implements AutomationService {
         type: 'automation.started',
         payload: { automationId: item.id, runId, startedAt, taskId: task.id },
       });
-      this.eventBus.broadcast('automation:started', { automationId: item.id, runId }).catch(() => {});
+      this.eventBus
+        .broadcast('automation:started', { automationId: item.id, runId })
+        .catch(() => {});
 
       this.logger.info(t('automation.runStarted', { id: item.id, runId }));
 
@@ -653,9 +680,13 @@ class AutomationServiceImpl implements AutomationService {
 
       const finishedAt = new Date().toISOString();
       const status: AutomationRun['status'] =
-        result.finishReason === 'error' ? 'failed' :
-        result.finishReason === 'aborted' ? 'failed' :
-        result.finishReason === 'length' ? 'timeout' : 'success';
+        result.finishReason === 'error'
+          ? 'failed'
+          : result.finishReason === 'aborted'
+            ? 'failed'
+            : result.finishReason === 'length'
+              ? 'timeout'
+              : 'success';
 
       this.updateHistoryRun(item.id, runId, {
         finishedAt,
@@ -677,11 +708,13 @@ class AutomationServiceImpl implements AutomationService {
           taskId,
         },
       });
-      this.eventBus.broadcast('automation:finished', {
-        automationId: item.id,
-        runId,
-        status,
-      }).catch(() => {});
+      this.eventBus
+        .broadcast('automation:finished', {
+          automationId: item.id,
+          runId,
+          status,
+        })
+        .catch(() => {});
 
       this.logger.info(t('automation.runFinished', { id: item.id, runId }), {
         status,
@@ -707,7 +740,9 @@ class AutomationServiceImpl implements AutomationService {
           taskId,
         },
       });
-      this.logger.error(t('automation.runFailedWithRun', { id: item.id, runId }), { error: errorMsg });
+      this.logger.error(t('automation.runFailedWithRun', { id: item.id, runId }), {
+        error: errorMsg,
+      });
     } finally {
       this.running.delete(runId);
       // 注销外部活跃 run（run 结束后 session.subscribe/task.switch 不再报告 running）
@@ -733,10 +768,14 @@ class AutomationServiceImpl implements AutomationService {
     this.saveHistory();
   }
 
-  private updateHistoryRun(automationId: string, runId: string, patch: Partial<AutomationRun>): void {
+  private updateHistoryRun(
+    automationId: string,
+    runId: string,
+    patch: Partial<AutomationRun>,
+  ): void {
     const list = this.history.history[automationId];
     if (!list) return;
-    const idx = list.findIndex(r => r.id === runId);
+    const idx = list.findIndex((r) => r.id === runId);
     if (idx < 0) return;
     list[idx] = { ...list[idx], ...patch };
     this.saveHistory();

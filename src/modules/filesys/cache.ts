@@ -5,7 +5,7 @@
 
 import type { FileContentKind } from '../../utils/fs';
 
-export interface FileCacheEntry {
+interface FileCacheEntry {
   mtimeMs: number;
   size: number;
   /** 原始字节（含 BOM）；超过 maxFileBytes 的大文件为 null（派生值算完即弃） */
@@ -15,14 +15,14 @@ export interface FileCacheEntry {
   kind: FileContentKind;
 }
 
-export interface CacheLimits {
+interface CacheLimits {
   maxBytes: number;
   maxEntries: number;
   maxFileBytes: number;
 }
 
 /** 待写入缓存的派生数据（rawBuffer 是否入缓存由 maxFileBytes 决定） */
-export interface CacheUpsertInput {
+interface CacheUpsertInput {
   rawBuffer: Buffer;
   sha256: string;
   kind: FileContentKind;

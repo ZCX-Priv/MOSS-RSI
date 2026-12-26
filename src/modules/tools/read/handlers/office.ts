@@ -1,4 +1,4 @@
-// read/handlers/office.ts
+// src/modules/tools/read/handlers/office.ts
 // Office/文档处理分派：
 // - Word OOXML（docx/docm/dotx）：mammoth 提取纯文本（按内容解析，同族格式均支持）
 // - Word OLE 旧版（doc）：word-extractor 提取正文/脚注/页眉页脚
@@ -10,10 +10,10 @@
 // - Word 6/95 等旧格式：word-extractor 抛错时自动退回 OLE 文本提取，绝不报错
 // 所有库均通过 await import() 动态懒加载，避免未安装时启动失败。
 
-import { readFileSync, openSync, readSync, closeSync } from 'node:fs';
-import { extname, basename } from 'node:path';
+import { closeSync, openSync, readFileSync, readSync } from 'node:fs';
+import { basename, extname } from 'node:path';
+
 import type { ToolResult } from '../../types';
-import { extractOleText } from './ole';
 import type { ArtifactDir } from '../shared/analysis-dir';
 import {
   countArtifactAssets,
@@ -26,6 +26,7 @@ import {
   type OfficeContainerKind,
   type OfficeParserFileType,
 } from './office-markdown';
+import { extractOleText } from './ole';
 
 /** mammoth.extractRawText 返回结构 */
 interface MammothResult {
@@ -46,7 +47,10 @@ interface XlsxWorkbook {
 
 /** xlsx 模块类型（@e965/xlsx 的 ESM 构建不内置 fs，改用 read + 自读字节） */
 interface XlsxModule {
-  read(data: Uint8Array, options?: { type?: 'buffer' | 'array'; cellDates?: boolean }): XlsxWorkbook;
+  read(
+    data: Uint8Array,
+    options?: { type?: 'buffer' | 'array'; cellDates?: boolean },
+  ): XlsxWorkbook;
   utils: {
     sheet_to_csv(sheet: unknown, options?: { blankrows?: boolean }): string;
   };
@@ -61,12 +65,29 @@ const WORD_OOXML_EXTS = new Set(['.docx', '.docm', '.dotx']);
 const WORD_OLE_EXTS = new Set(['.doc', '.dot']);
 
 /** Excel 家族扩展名（SheetJS 原生支持读 OOXML、二进制 .xlsb(BIFF12)、旧版 BIFF .xls、模板 .xlt，以及 ODS） */
-const EXCEL_EXTS = new Set(['.xlsx', '.xlsm', '.xltx', '.xltm', '.xls', '.xlsb', '.xlt', '.ods', '.ots']);
+const EXCEL_EXTS = new Set([
+  '.xlsx',
+  '.xlsm',
+  '.xltx',
+  '.xltm',
+  '.xls',
+  '.xlsb',
+  '.xlt',
+  '.ods',
+  '.ots',
+]);
 
 /** officeparser 处理的扩展名（PPT OOXML / OpenDocument 文本与演示（.ods/.ots 已由 SheetJS 处理）/ RTF） */
 const OFFICEPARSER_EXTS = new Set([
-  '.pptx', '.pptm', '.potx', '.ppsx',
-  '.odt', '.odp', '.ott', '.otp', '.rtf',
+  '.pptx',
+  '.pptm',
+  '.potx',
+  '.ppsx',
+  '.odt',
+  '.odp',
+  '.ott',
+  '.otp',
+  '.rtf',
 ]);
 
 /** WPS 各族的扩展名（同一扩展名可能是 OOXML(ZIP) 或 OLE，按容器 magic 分派） */
@@ -89,7 +110,8 @@ function sniffContainer(path: string): 'zip' | 'ole' | 'other' {
     const head = Buffer.alloc(8);
     const n = readSync(fd, head, 0, 8, 0);
     if (n >= 4 && head[0] === 0x50 && head[1] === 0x4b) return 'zip';
-    if (n >= 4 && head[0] === 0xd0 && head[1] === 0xcf && head[2] === 0x11 && head[3] === 0xe0) return 'ole';
+    if (n >= 4 && head[0] === 0xd0 && head[1] === 0xcf && head[2] === 0x11 && head[3] === 0xe0)
+      return 'ole';
   } catch {
     // 读取失败按 other 处理
   } finally {
@@ -230,14 +252,17 @@ function resolveModernSpec(path: string, ext: string): ModernSpec | null {
   const isZip = (): boolean => sniffContainer(path) === 'zip';
   // Word OOXML（含宏/模板同族）
   if (WORD_OOXML_EXTS.has(ext)) return { fileTypeHint: 'docx', containerKind: 'word' };
-  if (WPS_WORD_EXTS.has(ext)) return isZip() ? { fileTypeHint: 'docx', containerKind: 'word' } : null;
+  if (WPS_WORD_EXTS.has(ext))
+    return isZip() ? { fileTypeHint: 'docx', containerKind: 'word' } : null;
   // Excel OOXML
   if (EXCEL_OOXML_EXTS.has(ext)) return { fileTypeHint: 'xlsx', containerKind: 'excel' };
-  if (WPS_EXCEL_EXTS.has(ext)) return isZip() ? { fileTypeHint: 'xlsx', containerKind: 'excel' } : null;
+  if (WPS_EXCEL_EXTS.has(ext))
+    return isZip() ? { fileTypeHint: 'xlsx', containerKind: 'excel' } : null;
   // PowerPoint OOXML（.ppt/.pot 被改名为 OOXML 时同族处理）
   if (PPT_OOXML_EXTS.has(ext)) return { fileTypeHint: 'pptx', containerKind: 'ppt' };
   if (WPS_PPT_EXTS.has(ext)) return isZip() ? { fileTypeHint: 'pptx', containerKind: 'ppt' } : null;
-  if (ext === '.ppt' || ext === '.pot') return isZip() ? { fileTypeHint: 'pptx', containerKind: 'ppt' } : null;
+  if (ext === '.ppt' || ext === '.pot')
+    return isZip() ? { fileTypeHint: 'pptx', containerKind: 'ppt' } : null;
   // OpenDocument
   if (ODT_EXTS.has(ext)) return { fileTypeHint: 'odt', containerKind: 'odf' };
   if (ODS_EXTS.has(ext)) return { fileTypeHint: 'ods', containerKind: 'odf' };
@@ -295,7 +320,12 @@ async function readOfficePlain(path: string): Promise<ToolResult> {
     };
   } catch (err) {
     return {
-      content: [{ type: 'text', text: `Error reading office file: ${err instanceof Error ? err.message : String(err)}` }],
+      content: [
+        {
+          type: 'text',
+          text: `Error reading office file: ${err instanceof Error ? err.message : String(err)}`,
+        },
+      ],
       isError: true,
     };
   }

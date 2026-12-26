@@ -1,12 +1,14 @@
 // src/modules/agent/tool-journal.test.ts
 // 工具结果恢复日志：同步追加、坏行容错、崩溃恢复优先级、摘要场景保留原文。
 
-import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Logger, Environment } from '../../core/types';
-import { SessionStore, type Session } from './session';
+
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+
+import type { Environment, Logger } from '../../core/types';
+import { type Session, SessionStore } from './session';
 import {
   appendToolResultJournal,
   readToolResultJournal,
@@ -144,11 +146,11 @@ describe('tool-result-journal', () => {
 
     const store = makeStore();
     const session = store.get('s1') as Session;
-    const toolMessages = session.messages.filter(m => m.role === 'tool');
+    const toolMessages = session.messages.filter((m) => m.role === 'tool');
 
-    const t1 = toolMessages.find(m => m.toolCallId === 't1');
-    const t2 = toolMessages.find(m => m.toolCallId === 't2');
-    const t3 = toolMessages.find(m => m.toolCallId === 't3');
+    const t1 = toolMessages.find((m) => m.toolCallId === 't1');
+    const t2 = toolMessages.find((m) => m.toolCallId === 't2');
+    const t3 = toolMessages.find((m) => m.toolCallId === 't3');
 
     expect(t1?.content).toBe('REAL RESULT 1');
     expect(t1?.metadata?.recoveredFromJournal).toBe(true);
@@ -156,7 +158,7 @@ describe('tool-result-journal', () => {
     expect(t3?.isError).toBe(true);
     expect(t3?.metadata?.healed).toBe(true);
     // 三条结果都紧跟 assistant（顺序 t1,t2,t3）
-    expect(toolMessages.map(m => m.toolCallId)).toEqual(['t1', 't2', 't3']);
+    expect(toolMessages.map((m) => m.toolCallId)).toEqual(['t1', 't2', 't3']);
     store.dispose();
   });
 

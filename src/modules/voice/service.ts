@@ -11,8 +11,9 @@
 
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+
 import type { Logger, ModuleContext } from '../../core/types';
-import { VOICE_MODEL_CATALOG, defaultModelId, findModelDef, modelSizeBytes } from './catalog';
+import { defaultModelId, findModelDef, modelSizeBytes, VOICE_MODEL_CATALOG } from './catalog';
 import { downloadAndExtract, downloadVadModel } from './downloader';
 import {
   createLocalSession,
@@ -65,7 +66,7 @@ function detectPlatform(): { platform: string; supported: boolean } {
   return { platform, supported: !isTermux && SUPPORTED_PLATFORMS.has(platform) };
 }
 
-export interface VoiceServiceDeps {
+interface VoiceServiceDeps {
   logger: WarnLogger;
   config: ConfigApi;
   /** 数据根目录（~/.moss），模型解压到 <dataDir>/models/asr/<rootDir> */
@@ -443,7 +444,10 @@ export class VoiceServiceImpl implements VoiceService {
       for (let attempt = 1; attempt <= 2; attempt += 1) {
         try {
           await prewarmLocalEngine(init);
-          this.deps.logger.info('voice engine prewarmed', { id, elapsedMs: Date.now() - startedAt });
+          this.deps.logger.info('voice engine prewarmed', {
+            id,
+            elapsedMs: Date.now() - startedAt,
+          });
           return;
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
@@ -489,7 +493,9 @@ export class VoiceServiceImpl implements VoiceService {
       this.runtime = runtime;
     }
     if (!runtime) {
-      throw new Error('本地语音运行时不可用：sherpa-onnx-node 未加载（请确认依赖已安装且平台受支持）');
+      throw new Error(
+        '本地语音运行时不可用：sherpa-onnx-node 未加载（请确认依赖已安装且平台受支持）',
+      );
     }
 
     const vadModel = await this.vadModelForSession();
@@ -517,9 +523,7 @@ export class VoiceServiceImpl implements VoiceService {
 
     const reason = lastError instanceof Error ? lastError.message : String(lastError ?? '');
     throw new Error(
-      reason
-        ? `本地语音引擎不可用：${reason}`
-        : '本地语音引擎不可用：未找到已安装的模型',
+      reason ? `本地语音引擎不可用：${reason}` : '本地语音引擎不可用：未找到已安装的模型',
     );
   }
 }

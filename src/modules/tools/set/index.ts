@@ -9,28 +9,33 @@
 //  - 所有错误以 ToolResult.isError 返回；写操作的权限分级在 safety/policy.ts 中按 action 判定。
 // 元数据见同目录 tool.json。
 
-import { t } from '../../../core/i18n';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+
+import { t } from '../../../core/i18n';
+import { flattenModels } from '../../../core/provider-utils';
 import type { ConfigService, Environment } from '../../../core/types';
 import { ServiceNames } from '../../../core/types';
-import { flattenModels } from '../../../core/provider-utils';
+import type { AgentEngine } from '../../contracts';
+import type { HooksEngineServiceImpl } from '../../hooks/service';
+import type { HookEvent, HookScope, ScopedHookRecord } from '../../hooks/types';
+import { HOOK_EVENTS } from '../../hooks/types';
+import type { ArchivePatch, ModelArchiveService } from '../../model-archive/types';
+import type { RulesEngineServiceImpl } from '../../rules/service';
+import type { RuleScope, ScopedRuleRecord } from '../../rules/types';
+import type { PermissionMode } from '../../safety/types';
 import type { ToolContext, ToolResult } from '../types';
 import type { CommandRegistry } from '../use_command/registry';
 import { COMMAND_NAME_RE, parseCommandFile } from '../use_command/registry';
-import type { RulesEngineServiceImpl } from '../../rules/service';
-import type { HooksEngineServiceImpl } from '../../hooks/service';
-import type { RuleScope, ScopedRuleRecord } from '../../rules/types';
-import type { HookEvent, HookScope, ScopedHookRecord } from '../../hooks/types';
-import { HOOK_EVENTS } from '../../hooks/types';
-import type { AgentEngine } from '../../contracts';
-import type { PermissionMode } from '../../safety/types';
-import type { ArchivePatch, ModelArchiveService } from '../../model-archive/types';
 
 type SetKind = 'rule' | 'hook' | 'command' | 'mode' | 'model';
 type SetAction = 'list' | 'create' | 'update' | 'delete' | 'set';
 
-const PERMISSION_MODES: ReadonlySet<PermissionMode> = new Set<PermissionMode>(['ask', 'auto', 'skip']);
+const PERMISSION_MODES: ReadonlySet<PermissionMode> = new Set<PermissionMode>([
+  'ask',
+  'auto',
+  'skip',
+]);
 
 interface SetParams {
   kind?: string;
@@ -104,7 +109,13 @@ function parseKind(value: unknown): SetKind {
 }
 
 function parseAction(value: unknown): SetAction {
-  if (value === 'list' || value === 'create' || value === 'update' || value === 'delete' || value === 'set') {
+  if (
+    value === 'list' ||
+    value === 'create' ||
+    value === 'update' ||
+    value === 'delete' ||
+    value === 'set'
+  ) {
     return value;
   }
   throw new SetError(t('tools.setActionInvalid'));
@@ -148,11 +159,7 @@ function resolveHooksEngine(ctx: ToolContext): HooksEngineServiceImpl {
 }
 
 /** command 启停写入 config（缺省即启用；这里只处理显式 enabled） */
-async function applyEnabled(
-  ctx: ToolContext,
-  name: string,
-  enabled: boolean,
-): Promise<void> {
+async function applyEnabled(ctx: ToolContext, name: string, enabled: boolean): Promise<void> {
   const config = ctx.services.tryResolve<ConfigService>(ServiceNames.CONFIG_SERVICE);
   if (!config) throw new SetError(t('tools.setConfigUnavailable'));
   await config.updateAppConfig({ commands: { [name]: { enabled } } });
@@ -177,7 +184,7 @@ function buildCommandMarkdown(data: {
 }
 
 // ============================================================================
-// rule
+// 规则
 // ============================================================================
 
 function allRules(
@@ -191,11 +198,7 @@ function allRules(
   return [...list.project, ...list.global];
 }
 
-function locateRule(
-  engine: RulesEngineServiceImpl,
-  cwd: string,
-  p: SetParams,
-): ScopedRuleRecord {
+function locateRule(engine: RulesEngineServiceImpl, cwd: string, p: SetParams): ScopedRuleRecord {
   const scoped = p.scope === 'project' || p.scope === 'global' ? (p.scope as RuleScope) : undefined;
   const candidates = allRules(engine, cwd, scoped);
   const id = typeof p.id === 'string' ? p.id.trim() : '';
@@ -206,7 +209,8 @@ function locateRule(
   }
   const name = requireName(p);
   const matches = candidates.filter((r) => r.name === name);
-  if (matches.length === 0) throw new SetError(t('tools.setTargetNotFound', { kind: 'rule', name }));
+  if (matches.length === 0)
+    throw new SetError(t('tools.setTargetNotFound', { kind: 'rule', name }));
   if (matches.length > 1) throw new SetError(t('tools.setAmbiguousTarget', { kind: 'rule', name }));
   return matches[0];
 }
@@ -291,7 +295,7 @@ function deleteRule(p: SetParams, ctx: ToolContext): ToolResult {
 }
 
 // ============================================================================
-// hook
+// 钩子
 // ============================================================================
 
 function allHooks(
@@ -305,11 +309,7 @@ function allHooks(
   return [...list.project, ...list.global];
 }
 
-function locateHook(
-  engine: HooksEngineServiceImpl,
-  cwd: string,
-  p: SetParams,
-): ScopedHookRecord {
+function locateHook(engine: HooksEngineServiceImpl, cwd: string, p: SetParams): ScopedHookRecord {
   const scoped = p.scope === 'project' || p.scope === 'global' ? (p.scope as HookScope) : undefined;
   const candidates = allHooks(engine, cwd, scoped);
   const id = typeof p.id === 'string' ? p.id.trim() : '';
@@ -320,7 +320,8 @@ function locateHook(
   }
   const name = requireName(p);
   const matches = candidates.filter((h) => h.name === name);
-  if (matches.length === 0) throw new SetError(t('tools.setTargetNotFound', { kind: 'hook', name }));
+  if (matches.length === 0)
+    throw new SetError(t('tools.setTargetNotFound', { kind: 'hook', name }));
   if (matches.length > 1) throw new SetError(t('tools.setAmbiguousTarget', { kind: 'hook', name }));
   return matches[0];
 }
@@ -332,7 +333,11 @@ function parseHookEvent(value: unknown): HookEvent {
   throw new SetError(t('tools.setHookEventInvalid', { events: HOOK_EVENTS.join(', ') }));
 }
 
-function validateHookTarget(type: 'terminal' | 'module', command: string, modulePath: string): void {
+function validateHookTarget(
+  type: 'terminal' | 'module',
+  command: string,
+  modulePath: string,
+): void {
   if (type === 'terminal' && !command) throw new SetError(t('tools.setHookCommandRequired'));
   if (type === 'module' && !modulePath) throw new SetError(t('tools.setHookModuleRequired'));
 }
@@ -426,7 +431,7 @@ function deleteHook(p: SetParams, ctx: ToolContext): ToolResult {
 }
 
 // ============================================================================
-// command
+// 命令
 // ============================================================================
 
 function listCommands(p: SetParams, ctx: ToolContext): ToolResult {
@@ -583,13 +588,7 @@ function listModelArchives(p: SetParams, ctx: ToolContext): ToolResult {
   const archives = new Map(service.list().map((a) => [a.modelId, a]));
   const filter = (p.modelId || p.model || p.name || '').trim();
   const rows = models
-    .filter(
-      (m) =>
-        !filter ||
-        m.id === filter ||
-        m.model === filter ||
-        m.name === filter,
-    )
+    .filter((m) => !filter || m.id === filter || m.model === filter || m.name === filter)
     .map((m) => {
       const archive = archives.get(m.id);
       const built = !!archive && archive.markdown.trim().length > 0;
@@ -738,7 +737,9 @@ async function dispatch(p: SetParams, ctx: ToolContext, env: Environment): Promi
  * 工厂导出：需要 env（资源文件目录）与 ctx.services（注册表/引擎）。
  * 写操作后显式刷新注册表；enabled 变更写入 config。
  */
-export default function createExecute(env: Environment): { execute: (params: unknown, ctx: ToolContext) => Promise<ToolResult> } {
+export default function createExecute(env: Environment): {
+  execute: (params: unknown, ctx: ToolContext) => Promise<ToolResult>;
+} {
   return {
     async execute(params: unknown, ctx: ToolContext): Promise<ToolResult> {
       const p = (params ?? {}) as SetParams;

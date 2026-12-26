@@ -1,25 +1,30 @@
 // src/cli/commands.ts
 // CLI 命令路由：start/stop/status/restart/mcp/update/version
 
-import { Microkernel } from '../core/kernel';
+import { join } from 'node:path';
+
 import { detectEnvironment } from '../core/env';
+import { t } from '../core/i18n';
+import { Microkernel } from '../core/kernel';
+import { type LogLevel, ServiceNames } from '../core/types';
+import { startMcpStdio } from '../modules/mcp/stdio';
+import type { ServerInstance } from '../modules/server/types';
 import {
-  readPidFile,
-  removePidFile,
+  acquireInstanceLock,
+  InstanceLockError,
+  type InstanceLockHandle,
+} from '../utils/instance-lock';
+import {
+  currentProcessIdentity,
   inspectPid,
   killProcess,
-  writePidFile,
-  currentProcessIdentity,
   type PidInspection,
+  readPidFile,
+  removePidFile,
+  writePidFile,
 } from '../utils/pid';
-import { ServiceNames, type LogLevel } from '../core/types';
-import type { ServerInstance } from '../modules/server/types';
-import { startMcpStdio } from '../modules/mcp/stdio';
-import { t } from '../core/i18n';
-import { join } from 'node:path';
-import { acquireInstanceLock, InstanceLockError, type InstanceLockHandle } from '../utils/instance-lock';
 
-export interface ParsedArgs {
+interface ParsedArgs {
   command: string;
   foreground: boolean;
   logLevel?: LogLevel;
@@ -159,7 +164,9 @@ async function startForeground(parsed: ParsedArgs): Promise<number> {
       console.error('请先执行 moss stop，或使用不同的 MOSS_DATA_DIR 启动独立实例。');
       return 1;
     }
-    console.error(t('cli.failedToStart', { error: err instanceof Error ? err.message : String(err) }));
+    console.error(
+      t('cli.failedToStart', { error: err instanceof Error ? err.message : String(err) }),
+    );
     return 1;
   }
 
@@ -207,7 +214,9 @@ async function startForeground(parsed: ParsedArgs): Promise<number> {
       // 永不 resolve，由信号处理退出
     });
   } catch (err) {
-    console.error(t('cli.failedToStart', { error: err instanceof Error ? err.message : String(err) }));
+    console.error(
+      t('cli.failedToStart', { error: err instanceof Error ? err.message : String(err) }),
+    );
     await kernel.stop().catch(() => {});
     lock.release();
     return 1;
@@ -218,10 +227,8 @@ async function startDaemon(): Promise<number> {
   const env = detectEnvironment();
   // 用 Bun.spawn detached 模式启动子进程
   // 子进程执行 moss start --foreground
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const BunAny = Bun as any;
   const args = [process.argv[1], 'start', '--foreground'];
-  const subprocess = BunAny.spawn({
+  const subprocess = Bun.spawn({
     cmd: [process.execPath, ...args],
     cwd: process.cwd(),
     stdio: ['ignore', 'ignore', 'ignore'],
@@ -384,9 +391,7 @@ async function cmdVersion(): Promise<number> {
   // 从 package.json 读取版本
   try {
     const env = detectEnvironment();
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const path = require('node:path');
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const fs = require('node:fs');
     const pkgPath = path.join(env.packageRoot, 'package.json');
     const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
@@ -395,7 +400,9 @@ async function cmdVersion(): Promise<number> {
     console.log(t('cli.versionPlatform', { platform: env.platform, arch: env.arch }));
     return 0;
   } catch (err) {
-    console.error(t('cli.failedToReadVersion', { error: err instanceof Error ? err.message : String(err) }));
+    console.error(
+      t('cli.failedToReadVersion', { error: err instanceof Error ? err.message : String(err) }),
+    );
     return 1;
   }
 }
@@ -475,5 +482,5 @@ function printHelp(): void {
 }
 
 function sleep(ms: number): Promise<void> {
-  return new Promise(r => setTimeout(r, ms));
+  return new Promise((r) => setTimeout(r, ms));
 }

@@ -9,13 +9,13 @@
 // - limit + before：index < before 的区间（取靠后 limit 条，上滑加载更早）
 // - limit + after：index > after 的区间（尾部补齐，断线/完成恢复）
 
-export interface HistorySliceOptions {
+interface HistorySliceOptions {
   limit?: number;
   before?: number;
   after?: number;
 }
 
-export interface HistorySlice {
+interface HistorySlice {
   /** 闭开区间起点 */
   start: number;
   /** 闭开区间终点 */
@@ -47,7 +47,10 @@ export function computeHistorySlice(total: number, opts?: HistorySliceOptions): 
  * 分页视图的元数据（与前端 historyMeta 对齐）。
  * newestIndex 在空会话时为 -1（表示「尚无任何消息」，前端据此判断是否需要拉取）。
  */
-export function describeSlice(total: number, slice: HistorySlice): {
+export function describeSlice(
+  total: number,
+  slice: HistorySlice,
+): {
   oldestIndex: number;
   newestIndex: number;
   hasMoreBefore: boolean;

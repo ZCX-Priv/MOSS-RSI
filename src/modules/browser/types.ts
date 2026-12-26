@@ -457,14 +457,7 @@ export interface NativeTabInfo {
 
 /** 自动安装器中单个浏览器的状态 */
 export type BrowserInstallerState =
-  | 'pending'
-  | 'installing'
-  | 'already'
-  | 'installed'
-  | 'reloaded'
-  | 'skipped'
-  | 'manual'
-  | 'failed';
+  'pending' | 'installing' | 'already' | 'installed' | 'reloaded' | 'skipped' | 'manual' | 'failed';
 
 export interface BrowserInstallerBrowser {
   id: string;
@@ -572,17 +565,38 @@ export interface BrowserService {
   hover(tab: string | undefined, options: BrowserHoverOptions): Promise<BrowserPageInfo>;
   typeText(tab: string | undefined, options: BrowserTypeOptions): Promise<BrowserPageInfo>;
   pressKey(tab: string | undefined, options: BrowserPressKeyOptions): Promise<BrowserPageInfo>;
-  keyDown(tab: string | undefined, key: string, options?: { frame?: string; modifiers?: string[] }): Promise<BrowserPageInfo>;
-  keyUp(tab: string | undefined, key: string, options?: { frame?: string; modifiers?: string[] }): Promise<BrowserPageInfo>;
+  keyDown(
+    tab: string | undefined,
+    key: string,
+    options?: { frame?: string; modifiers?: string[] },
+  ): Promise<BrowserPageInfo>;
+  keyUp(
+    tab: string | undefined,
+    key: string,
+    options?: { frame?: string; modifiers?: string[] },
+  ): Promise<BrowserPageInfo>;
   hold(tab: string | undefined, options: BrowserHoldOptions): Promise<BrowserPageInfo>;
   /** 单次调用内执行有先后顺序/等待的输入宏 */
-  macro(tab: string | undefined, steps: BrowserMacroStep[], options?: { verify?: boolean }): Promise<BrowserMacroResult>;
+  macro(
+    tab: string | undefined,
+    steps: BrowserMacroStep[],
+    options?: { verify?: boolean },
+  ): Promise<BrowserMacroResult>;
   selectOption(tab: string | undefined, options: BrowserSelectOptions): Promise<BrowserPageInfo>;
   scroll(tab: string | undefined, options: BrowserScrollOptions): Promise<BrowserPageInfo>;
   drag(tab: string | undefined, options: BrowserDragOptions): Promise<BrowserPageInfo>;
-  evaluate(tab: string | undefined, options: BrowserEvaluateOptions): Promise<{ result: string; type: string }>;
+  evaluate(
+    tab: string | undefined,
+    options: BrowserEvaluateOptions,
+  ): Promise<{ result: string; type: string }>;
   waitFor(tab: string | undefined, options: BrowserWaitOptions): Promise<BrowserPageInfo>;
-  waitStable(tab: string | undefined, options: BrowserFrameWaitOptions): Promise<BrowserFrameWaitResult>;
-  waitChange(tab: string | undefined, options: BrowserFrameWaitOptions): Promise<BrowserFrameWaitResult>;
+  waitStable(
+    tab: string | undefined,
+    options: BrowserFrameWaitOptions,
+  ): Promise<BrowserFrameWaitResult>;
+  waitChange(
+    tab: string | undefined,
+    options: BrowserFrameWaitOptions,
+  ): Promise<BrowserFrameWaitResult>;
   consoleLogs(tab: string | undefined, clear?: boolean): Promise<BrowserConsoleResult>;
 }

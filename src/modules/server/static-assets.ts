@@ -1,8 +1,9 @@
 // src/modules/server/static-assets.ts
-// 前端静态资源服务：从 dist/webui 读取，SPA fallback。
+// 前端静态资源服务：从 dist/webui 读取（SPA fallback），并为 /server-ui/ 托管 dist/server-ui。
 
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { join, extname, normalize } from 'node:path';
+import { extname, join, normalize, resolve, sep } from 'node:path';
+
 import type { Environment } from '../../core/types';
 
 const MIME: Record<string, string> = {
@@ -30,6 +31,9 @@ export class StaticAssets {
   private readonly root: string;
   private readonly indexHtml: string;
   private readonly exists: boolean;
+  private readonly serverUiRoot: string;
+  private readonly serverUiIndexHtml: string;
+  private readonly hasServerUi: boolean;
   /**
    * 响应内存缓存：filePath → 完整响应（status/headers/body）。
    * 构建产物不可变（hashed 文件名），首次读盘后驻留内存；
@@ -37,12 +41,18 @@ export class StaticAssets {
    * 单用户本地应用全量约 10~20MB，无上限缓存可接受；
    * 消除每请求 readFileSync 同步读盘对 Bun 单线程事件循环的阻塞。
    */
-  private readonly cache = new Map<string, { status: number; headers: Record<string, string>; body: Buffer }>();
+  private readonly cache = new Map<
+    string,
+    { status: number; headers: Record<string, string>; body: Buffer }
+  >();
 
   constructor(env: Environment) {
     this.root = join(env.packageRoot, 'dist', 'webui');
     this.indexHtml = join(this.root, 'index.html');
     this.exists = existsSync(this.root) && existsSync(this.indexHtml);
+    this.serverUiRoot = join(env.packageRoot, 'dist', 'server-ui');
+    this.serverUiIndexHtml = join(this.serverUiRoot, 'index.html');
+    this.hasServerUi = existsSync(this.serverUiRoot) && existsSync(this.serverUiIndexHtml);
   }
 
   isAvailable(): boolean {
@@ -53,9 +63,17 @@ export class StaticAssets {
    * 尝试返回静态资源。若路径是 /api 开头或文件不存在返回 null。
    * SPA fallback：未匹配文件时返回 index.html（仅对非资源请求）。
    */
-  tryServe(path: string): { status: number; headers: Record<string, string>; body: Buffer | string } | null {
-    if (!this.exists) return null;
+  tryServe(
+    path: string,
+  ): { status: number; headers: Record<string, string>; body: Buffer | string } | null {
     if (path.startsWith('/api/') || path.startsWith('/ws')) return null;
+
+    // ServerUI 面板：由后端托管在 /server-ui/（GUI 与 WebUI 模式共用同源 HTTP）
+    if (path === '/server-ui' || path.startsWith('/server-ui/')) {
+      return this.tryServeServerUi(path);
+    }
+
+    if (!this.exists) return null;
 
     // 防越权：移除 query，规范化
     const cleanPath = normalize(path).replace(/^(\.\.[/\\])+/, '');
@@ -78,7 +96,55 @@ export class StaticAssets {
     return null;
   }
 
-  private serveFile(filePath: string): { status: number; headers: Record<string, string>; body: Buffer } {
+  private tryServeServerUi(
+    path: string,
+  ): { status: number; headers: Record<string, string>; body: Buffer | string } | null {
+    if (!this.hasServerUi) return null;
+    let subPath = path.replace(/^\/server-ui/, '');
+    if (subPath === '' || subPath === '/') subPath = '/index.html';
+
+    const cleanPath = subPath.replace(/^[/\\]+/, '');
+    const rootResolved = resolve(this.serverUiRoot);
+    const fullPath = resolve(rootResolved, cleanPath);
+    if (fullPath !== rootResolved && !fullPath.startsWith(rootResolved + sep)) {
+      return { status: 403, headers: {}, body: 'Forbidden' };
+    }
+
+    if (existsSync(fullPath) && statSync(fullPath).isFile()) {
+      return this.serveServerUiFile(fullPath);
+    }
+
+    const ext = extname(cleanPath).toLowerCase();
+    if (ext === '' || ext === '.html') {
+      return this.serveServerUiFile(this.serverUiIndexHtml);
+    }
+    return null;
+  }
+
+  /** ServerUI 产物均为非 hash 文件：强制 no-cache（不进入内存缓存），保证更新即时生效。 */
+  private serveServerUiFile(filePath: string): {
+    status: number;
+    headers: Record<string, string>;
+    body: Buffer;
+  } {
+    const body = readFileSync(filePath);
+    const ext = extname(filePath).toLowerCase();
+    const mime = MIME[ext] ?? 'application/octet-stream';
+    return {
+      status: 200,
+      headers: {
+        'Content-Type': mime,
+        'Cache-Control': 'no-cache',
+      },
+      body,
+    };
+  }
+
+  private serveFile(filePath: string): {
+    status: number;
+    headers: Record<string, string>;
+    body: Buffer;
+  } {
     const cached = this.cache.get(filePath);
     if (cached) {
       // 返回副本语义不必要：body 为只读响应负载，多请求共享同一 Buffer 安全

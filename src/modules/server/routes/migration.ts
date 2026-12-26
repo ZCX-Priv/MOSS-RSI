@@ -4,12 +4,13 @@
 
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename } from 'node:path';
-import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
+
+import { ErrorCode } from '../../../core/error-codes';
 import type { ServiceRegistry } from '../../../core/types';
 import { ServiceNames } from '../../../core/types';
-import { ErrorCode } from '../../../core/error-codes';
-import { MigrationError } from '../../migration/errors';
 import type { MigrationService } from '../../migration';
+import { MigrationError } from '../../migration/errors';
+import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
 
 /** 解析迁移服务；未注册返回 null（模块启动窗口/被禁用） */
 function resolveService(services: ServiceRegistry): MigrationService | null {
@@ -27,7 +28,10 @@ function failure(err: unknown): HttpResponse {
   };
 }
 
-const UNAVAILABLE: HttpResponse = { status: 503, body: { error: ErrorCode.MIGRATION_SERVICE_UNAVAILABLE } };
+const UNAVAILABLE: HttpResponse = {
+  status: 503,
+  body: { error: ErrorCode.MIGRATION_SERVICE_UNAVAILABLE },
+};
 
 /** GET /api/migration/sources — 探测本机 Claude Code / Codex 数据源 */
 export function createMigrationSourcesHandler(services: ServiceRegistry): RouteHandler {
@@ -93,7 +97,11 @@ export function createBackupExportHandler(services: ServiceRegistry): RouteHandl
   return async (req: HttpRequest): Promise<HttpResponse> => {
     const service = resolveService(services);
     if (!service) return UNAVAILABLE;
-    const body = req.body as { targetPath?: unknown; password?: unknown; includeSecrets?: unknown } | null;
+    const body = req.body as {
+      targetPath?: unknown;
+      password?: unknown;
+      includeSecrets?: unknown;
+    } | null;
     if (typeof body?.targetPath !== 'string' || typeof body?.password !== 'string') {
       return { status: 400, body: { error: ErrorCode.MIGRATION_PATH_REQUIRED } };
     }

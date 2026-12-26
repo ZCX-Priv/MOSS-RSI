@@ -1,12 +1,18 @@
 // src/modules/context/compressor/compact-safety.test.ts
 // 压缩安全性：超时、瞬时重试、4xx 不重试、锚点丢失、失败不改会话。
 
-import { describe, it, expect } from 'bun:test';
-import { compactSession } from './index';
-import { DEFAULT_COMPACTION_CONFIG, type CompactionConfig, type ContextMessage, type ContextSessionLike } from '../types';
+import { describe, expect, it } from 'bun:test';
+
 import type { Environment, Logger } from '../../../core/types';
 import type { LLMRouter } from '../../contracts';
 import type { UnifiedRequest, UnifiedResponse, UnifiedUsage } from '../../llm/types';
+import {
+  type CompactionConfig,
+  type ContextMessage,
+  type ContextSessionLike,
+  DEFAULT_COMPACTION_CONFIG,
+} from '../types';
+import { compactSession } from './index';
 
 const logger: Logger = {
   debug: () => {},
@@ -42,7 +48,9 @@ function makeSession(count: number): ContextSessionLike {
   return { id: 's1', messages, updatedAt: new Date().toISOString() };
 }
 
-function makeLlm(complete: (req: UnifiedRequest, signal?: AbortSignal) => Promise<UnifiedResponse>): LLMRouter {
+function makeLlm(
+  complete: (req: UnifiedRequest, signal?: AbortSignal) => Promise<UnifiedResponse>,
+): LLMRouter {
   return { complete } as unknown as LLMRouter;
 }
 
@@ -50,7 +58,7 @@ function config(overrides: Partial<CompactionConfig> = {}): CompactionConfig {
   return { ...DEFAULT_COMPACTION_CONFIG, ...overrides };
 }
 
-function baseInput(session: ContextSessionLike, llm: LLMRouter, cfg: CompactionConfig) {
+function baseInput(_session: ContextSessionLike, llm: LLMRouter, cfg: CompactionConfig) {
   return {
     env,
     config: cfg,
@@ -103,9 +111,9 @@ describe('compactSession 安全性', () => {
     expect(calls).toBe(2);
     // 原文保留（10 条）+ 1 条 carrier 摘要消息
     expect(session.messages.length).toBe(11);
-    expect(session.messages.some(m => m.name === 'context-block')).toBe(true);
+    expect(session.messages.some((m) => m.name === 'context-block')).toBe(true);
     expect(outcome.foldedCount).toBeGreaterThan(0);
-    expect(session.messages.filter(m => m.foldedAt).length).toBe(outcome.foldedCount ?? 0);
+    expect(session.messages.filter((m) => m.foldedAt).length).toBe(outcome.foldedCount ?? 0);
     expect(session.contextBlocks).toHaveLength(1);
   });
 
@@ -137,7 +145,7 @@ describe('compactSession 安全性', () => {
 
     // refs 是稳定地址：删除一条消息不会导致范围整体失效（旧实现靠对象身份锚点会放弃）
     expect(outcome.record).not.toBeNull();
-    expect(session.messages.some(m => m.name === 'context-block')).toBe(true);
+    expect(session.messages.some((m) => m.name === 'context-block')).toBe(true);
     expect(session.contextBlocks).toHaveLength(1);
   });
 });

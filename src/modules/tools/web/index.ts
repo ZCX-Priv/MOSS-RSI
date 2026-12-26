@@ -1,4 +1,4 @@
-// tools/web/index.ts
+// src/modules/tools/web/index.ts
 // web 工具：mode=search 走 AI 原生元搜索引擎；mode=fetch 走加固后的正文抓取。
 //
 // search 契约：
@@ -8,10 +8,10 @@
 
 import { t } from '../../../core/i18n';
 import type { ToolContext, ToolResult } from '../types';
+import { FetchError, runFetch } from './fetcher';
+import { runSearch } from './search/orchestrator';
 import type { Freshness, ProviderName, SearchItem, SearchPage } from './search/types';
 import { SearchError } from './search/types';
-import { runSearch } from './search/orchestrator';
-import { runFetch, FetchError } from './fetcher';
 
 interface WebParams {
   mode?: 'search' | 'fetch';
@@ -39,7 +39,7 @@ const MAX_URL_CHARS = 500;
 const MAX_OUTPUT_CHARS = 16_000;
 
 /** 展示文本的降级级别：0=完整，1=去正文，2=短摘要，3=仅标题/URL/来源 */
-export type RenderLevel = 0 | 1 | 2 | 3;
+type RenderLevel = 0 | 1 | 2 | 3;
 
 export default {
   async execute(params: unknown, ctx: ToolContext): Promise<ToolResult> {
@@ -51,9 +51,7 @@ export default {
       };
     }
     const cfg = (ctx.toolConfig ?? {}) as WebToolConfig;
-    return p.mode === 'search'
-      ? executeSearch(p, cfg, ctx)
-      : executeFetch(p, cfg, ctx);
+    return p.mode === 'search' ? executeSearch(p, cfg, ctx) : executeFetch(p, cfg, ctx);
   },
 };
 
@@ -68,7 +66,7 @@ function normalizeProvider(value: string | undefined): ProviderName | null {
 }
 
 // ============================================================================
-// search
+// 搜索
 // ============================================================================
 
 async function executeSearch(
@@ -78,11 +76,16 @@ async function executeSearch(
 ): Promise<ToolResult> {
   if (!p.searchId?.trim()) {
     if (!p.query || typeof p.query !== 'string' || !p.query.trim()) {
-      return { content: [{ type: 'text', text: `Error: ${t('tools.webQueryRequired')}` }], isError: true };
+      return {
+        content: [{ type: 'text', text: `Error: ${t('tools.webQueryRequired')}` }],
+        isError: true,
+      };
     }
     if (p.query.length > MAX_QUERY_LENGTH) {
       return {
-        content: [{ type: 'text', text: `Error: ${t('tools.webQueryTooLong', { max: MAX_QUERY_LENGTH })}` }],
+        content: [
+          { type: 'text', text: `Error: ${t('tools.webQueryTooLong', { max: MAX_QUERY_LENGTH })}` },
+        ],
         isError: true,
       };
     }
@@ -126,9 +129,10 @@ function formatSearchResult(page: SearchPage): ToolResult {
   const from = page.items.length > 0 ? page.offset + 1 : 0;
   const to = page.offset + page.items.length;
   const range = `${from}-${to}/${page.totalAvailable}`;
-  const engineLabel = page.engines.succeeded.length > 0
-    ? page.engines.succeeded.join('+')
-    : page.engines.attempted.join('+');
+  const engineLabel =
+    page.engines.succeeded.length > 0
+      ? page.engines.succeeded.join('+')
+      : page.engines.attempted.join('+');
   const header = t('tools.webResultHeader', {
     provider: page.provider,
     range,
@@ -297,7 +301,10 @@ function formatSearchError(err: unknown): ToolResult {
   if (err instanceof SearchError) {
     if (err.code === 'all-failed') {
       const lines = err.failures
-        .map((failure) => `[${failure.engine}] ${failure.reason}${failure.cooldownMs ? `（冷却 ${Math.ceil(failure.cooldownMs / 1000)}s）` : ''}`)
+        .map(
+          (failure) =>
+            `[${failure.engine}] ${failure.reason}${failure.cooldownMs ? `（冷却 ${Math.ceil(failure.cooldownMs / 1000)}s）` : ''}`,
+        )
         .join('\n');
       return {
         content: [{ type: 'text', text: `Error: ${t('tools.webAllEnginesFailed')}\n${lines}` }],
@@ -316,7 +323,7 @@ function formatSearchError(err: unknown): ToolResult {
 }
 
 // ============================================================================
-// fetch
+// 获取
 // ============================================================================
 
 async function executeFetch(
@@ -325,7 +332,10 @@ async function executeFetch(
   ctx: ToolContext,
 ): Promise<ToolResult> {
   if (!p.url || typeof p.url !== 'string' || !p.url.trim()) {
-    return { content: [{ type: 'text', text: `Error: ${t('tools.webUrlRequired')}` }], isError: true };
+    return {
+      content: [{ type: 'text', text: `Error: ${t('tools.webUrlRequired')}` }],
+      isError: true,
+    };
   }
 
   const timeoutMs = clampInt(p.timeoutMs ?? cfg.timeoutMs ?? 20_000, 3_000, 60_000);
@@ -364,7 +374,10 @@ function formatFetchResult(result: Awaited<ReturnType<typeof runFetch>>): ToolRe
     sections.push('', t('tools.webLinksLabel'), linkLines.join('\n'));
   }
   if (result.warnings.length > 0) {
-    sections.push('', result.warnings.map((warning) => `${t('tools.webWarningLabel')}: ${warning}`).join('\n'));
+    sections.push(
+      '',
+      result.warnings.map((warning) => `${t('tools.webWarningLabel')}: ${warning}`).join('\n'),
+    );
   }
 
   return {
@@ -406,21 +419,50 @@ function formatFetchError(err: unknown, timeoutMs: number): ToolResult {
     const reason = [err.message, err.causeMessage].filter(Boolean).join(': ');
     switch (err.code) {
       case 'invalid-url':
-        return { content: [{ type: 'text', text: `Error: ${t('tools.webUrlInvalid', { reason })}` }], isError: true };
+        return {
+          content: [{ type: 'text', text: `Error: ${t('tools.webUrlInvalid', { reason })}` }],
+          isError: true,
+        };
       case 'unsafe-target':
-        return { content: [{ type: 'text', text: `Error: ${t('tools.webUnsafeUrl', { reason })}` }], isError: true };
+        return {
+          content: [{ type: 'text', text: `Error: ${t('tools.webUnsafeUrl', { reason })}` }],
+          isError: true,
+        };
       case 'timeout':
-        return { content: [{ type: 'text', text: `Error: ${t('tools.webTimeout', { ms: timeoutMs })}` }], isError: true };
+        return {
+          content: [{ type: 'text', text: `Error: ${t('tools.webTimeout', { ms: timeoutMs })}` }],
+          isError: true,
+        };
       case 'too-large':
-        return { content: [{ type: 'text', text: `Error: ${t('tools.webTooLarge')}` }], isError: true };
+        return {
+          content: [{ type: 'text', text: `Error: ${t('tools.webTooLarge')}` }],
+          isError: true,
+        };
       case 'unsupported-type':
-        return { content: [{ type: 'text', text: `Error: ${t('tools.webUnsupportedType', { reason: err.message })}` }], isError: true };
+        return {
+          content: [
+            {
+              type: 'text',
+              text: `Error: ${t('tools.webUnsupportedType', { reason: err.message })}`,
+            },
+          ],
+          isError: true,
+        };
       case 'too-many-redirects':
-        return { content: [{ type: 'text', text: `Error: ${t('tools.webTooManyRedirects')}` }], isError: true };
+        return {
+          content: [{ type: 'text', text: `Error: ${t('tools.webTooManyRedirects')}` }],
+          isError: true,
+        };
       case 'blocked':
-        return { content: [{ type: 'text', text: `Error: ${t('tools.webBlockedPage')}` }], isError: true };
+        return {
+          content: [{ type: 'text', text: `Error: ${t('tools.webBlockedPage')}` }],
+          isError: true,
+        };
       default:
-        return { content: [{ type: 'text', text: `Error: ${t('tools.webFetchFailed', { reason })}` }], isError: true };
+        return {
+          content: [{ type: 'text', text: `Error: ${t('tools.webFetchFailed', { reason })}` }],
+          isError: true,
+        };
     }
   }
   return {
@@ -430,7 +472,7 @@ function formatFetchError(err: unknown, timeoutMs: number): ToolResult {
 }
 
 // ============================================================================
-// helpers
+// 辅助函数
 // ============================================================================
 
 function clampInt(value: number, min: number, max: number): number {

@@ -10,7 +10,7 @@
 import { stripAnsi } from './clean-output';
 
 /** 精简选项 */
-export interface DigestOptions {
+interface DigestOptions {
   /** 命令退出码（0 且无错误信号时使用更激进的裁剪） */
   exitCode?: number;
   /** 摘要最大字符数（默认 60k） */
@@ -18,7 +18,7 @@ export interface DigestOptions {
 }
 
 /** 精简统计 */
-export interface DigestStats {
+interface DigestStats {
   /** 原始总行数 */
   totalLines: number;
   /** 原始总字符数 */
@@ -31,7 +31,7 @@ export interface DigestStats {
   collapsedLines: number;
 }
 
-export interface DigestResult {
+interface DigestResult {
   text: string;
   stats: DigestStats;
 }

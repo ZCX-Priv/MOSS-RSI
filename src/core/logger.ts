@@ -11,13 +11,14 @@ import {
   appendFileSync,
   existsSync,
   mkdirSync,
-  readFileSync,
   readdirSync,
+  readFileSync,
   statSync,
   unlinkSync,
 } from 'node:fs';
 import { appendFile } from 'node:fs/promises';
 import { join } from 'node:path';
+
 import type {
   Environment,
   LogFileInfo,
@@ -37,11 +38,11 @@ const LEVEL_ORDER: Record<LogLevel, number> = {
 };
 
 const LEVEL_COLORS: Record<LogLevel, string> = {
-  debug: '\x1b[90m',   // 灰
-  info: '\x1b[36m',    // 青
-  warn: '\x1b[33m',    // 黄
-  error: '\x1b[31m',   // 红
-  fatal: '\x1b[35m',   // 紫
+  debug: '\x1b[90m', // 灰
+  info: '\x1b[36m', // 青
+  warn: '\x1b[33m', // 黄
+  error: '\x1b[31m', // 红
+  fatal: '\x1b[35m', // 紫
 };
 const RESET = '\x1b[0m';
 
@@ -59,7 +60,8 @@ interface LogEntry {
  * 日志行解析：`<ts> <LEVEL padEnd5> [pid:<pid>] [<scope>] <message> [context-json]`。
  * pid 段是后加的，做可选匹配以兼容历史日志（多实例排查必须能区分进程）。
  */
-const LOG_LINE_RE = /^(\S+)\s+(DEBUG|INFO|WARN|ERROR|FATAL)\s*(?:\[pid:\d+\])?\s*\[([^\]]*)\]\s?(.*)$/;
+const LOG_LINE_RE =
+  /^(\S+)\s+(DEBUG|INFO|WARN|ERROR|FATAL)\s*(?:\[pid:\d+\])?\s*\[([^\]]*)\]\s?(.*)$/;
 /** 合法日志文件名：moss-YYYY-MM-DD.log 或 moss-YYYY-MM-DD-N.log */
 const LOG_FILE_RE = /^moss-\d{4}-\d{2}-\d{2}(?:-\d+)?\.log$/;
 
@@ -94,14 +96,14 @@ function localTimestamp(d: Date = new Date()): string {
 // FileLogWriter：同步追加 + 滚动 + 清理 + 查询
 // ============================================================================
 
-export interface LogPolicy {
+interface LogPolicy {
   /** 单文件大小上限（字节） */
   maxFileBytes: number;
   /** 过期保留天数 */
   retentionDays: number;
 }
 
-export class FileLogWriter {
+class FileLogWriter {
   private readonly logsDir: string;
   private policy: LogPolicy;
   private currentDate = '';
@@ -380,7 +382,7 @@ export class FileLogWriter {
  * - 非 TTY（后台守护进程 stdio=ignore）默认丢弃 info/debug，只保留 warn/error；
  * - MOSS_STARTUP_QUIET=1 时只输出 warn/error/fatal。
  */
-export class ConsoleSink {
+class ConsoleSink {
   private buffered = false;
   private buffer: string[] = [];
   private readonly nonTty: boolean;
@@ -585,12 +587,9 @@ let exitFlushRegisteredWriter: FileLogWriter | null = null;
 /**
  * 创建根日志器：控制台彩色输出 + 内存聚合异步追加文件（按天/大小滚动）。
  */
-export function createRootLogger(
-  env: Environment,
-  initialLevel: LogLevel = 'info',
-): RootLogger {
+export function createRootLogger(env: Environment, initialLevel: LogLevel = 'info'): RootLogger {
   const writer = new FileLogWriter(env.logsDir);
-  const colorize = env.isWindows ? process.stdout.isTTY ?? false : true;
+  const colorize = env.isWindows ? (process.stdout.isTTY ?? false) : true;
   const consoleSink = new ConsoleSink();
   const logger = new LoggerImpl(env, '', initialLevel, writer, colorize, consoleSink);
   if (exitFlushRegisteredWriter !== writer) {

@@ -1,14 +1,20 @@
 // src/modules/context/compressor/fold.test.ts
 // 折叠语义：原文保留、carrier 插入、检索命中、旧块合并。
 
-import { describe, it, expect } from 'bun:test';
-import { compactSession } from './index';
-import { searchContextMessages } from '../search';
-import { ensureMessageRefs } from '../context-refs';
-import { DEFAULT_COMPACTION_CONFIG, type CompactionConfig, type ContextMessage, type ContextSessionLike } from '../types';
+import { describe, expect, it } from 'bun:test';
+
 import type { Environment, Logger } from '../../../core/types';
 import type { LLMRouter } from '../../contracts';
 import type { UnifiedResponse, UnifiedUsage } from '../../llm/types';
+import { ensureMessageRefs } from '../context-refs';
+import { searchContextMessages } from '../search';
+import {
+  type CompactionConfig,
+  type ContextMessage,
+  type ContextSessionLike,
+  DEFAULT_COMPACTION_CONFIG,
+} from '../types';
+import { compactSession } from './index';
 
 const logger: Logger = {
   debug: () => {},
@@ -29,7 +35,9 @@ function okResponse(content: string): UnifiedResponse {
 }
 
 function makeLlm(): LLMRouter {
-  return { complete: async () => okResponse('## 持续事实与约束\n- 用户要求重构上下文引擎') } as unknown as LLMRouter;
+  return {
+    complete: async () => okResponse('## 持续事实与约束\n- 用户要求重构上下文引擎'),
+  } as unknown as LLMRouter;
 }
 
 function makeSession(count: number): ContextSessionLike {
@@ -50,7 +58,11 @@ function config(overrides: Partial<CompactionConfig> = {}): CompactionConfig {
   return { ...DEFAULT_COMPACTION_CONFIG, ...overrides };
 }
 
-function baseInput(session: ContextSessionLike, cfg: CompactionConfig, range?: { startRef: string; endRef: string }) {
+function baseInput(
+  _session: ContextSessionLike,
+  cfg: CompactionConfig,
+  range?: { startRef: string; endRef: string },
+) {
   return {
     env,
     config: cfg,
@@ -73,11 +85,11 @@ describe('折叠语义', () => {
     expect(outcome.record).not.toBeNull();
     expect(outcome.block).toBeDefined();
     // 原文一条未删
-    expect(session.messages.filter(m => m.content.includes('#0'))).toHaveLength(1);
+    expect(session.messages.filter((m) => m.content.includes('#0'))).toHaveLength(1);
     // 折叠标记 + carrier
-    const folded = session.messages.filter(m => m.foldedAt);
+    const folded = session.messages.filter((m) => m.foldedAt);
     expect(folded.length).toBeGreaterThan(0);
-    const carrier = session.messages.find(m => m.name === 'context-block');
+    const carrier = session.messages.find((m) => m.name === 'context-block');
     expect(carrier).toBeDefined();
     expect(carrier!.ref).toBeTruthy();
     expect(outcome.block!.carrierRef).toBe(carrier!.ref);
@@ -88,7 +100,10 @@ describe('折叠语义', () => {
   it('search 能命中已折叠原文（含 ref）', async () => {
     const session = makeSession(20);
     await compactSession(session, baseInput(session, config()));
-    const hits = searchContextMessages(session, 'secret-config', { includeTool: true, includeFolded: true });
+    const hits = searchContextMessages(session, 'secret-config', {
+      includeTool: true,
+      includeFolded: true,
+    });
     expect(hits.length).toBeGreaterThan(0);
     expect(hits[0].folded).toBe(true);
     expect(hits[0].ref).toMatch(/^m\d+$/);
@@ -110,9 +125,9 @@ describe('折叠语义', () => {
       });
     }
     ensureMessageRefs(session);
-    const carrier = session.messages.find(m => m.name === 'context-block');
+    const carrier = session.messages.find((m) => m.name === 'context-block');
     expect(carrier?.ref).toBeTruthy();
-    const later3 = session.messages.find(m => m.content.startsWith('later 3 '));
+    const later3 = session.messages.find((m) => m.content.startsWith('later 3 '));
     expect(later3?.ref).toBeTruthy();
     const range = { startRef: firstRefs[0], endRef: later3!.ref! };
     const outcome = await compactSession(

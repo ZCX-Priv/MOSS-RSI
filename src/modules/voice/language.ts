@@ -6,7 +6,7 @@
 // - 清理 Whisper/SenseVoice 在静音、音乐、噪声上产生的非语音标记；
 // - 规范化中英混排空格与重复标点，避免把识别噪声直接写进输入框。
 
-export type ScriptLanguage = 'zh' | 'ja' | 'ko' | 'latin' | 'other';
+type ScriptLanguage = 'zh' | 'ja' | 'ko' | 'latin' | 'other';
 
 /** 非语音标记（大小写不敏感；含 Whisper 常见幻觉标签） */
 const NON_SPEECH_MARKERS = [
@@ -112,22 +112,15 @@ export function normalizeAsrText(text: string): string {
   });
   out = out.replace(/\s+/g, ' ').trim();
   // 中文/日文/韩文与拉丁字母之间保留一个空格（便于阅读），CJK 之间去掉空格
-  out = out.replace(/([\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af])\s+(?=[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af])/g, '$1');
+  out = out.replace(
+    /([\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af])\s+(?=[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af])/g,
+    '$1',
+  );
   // 重复标点压缩：。。/，，/！！/？？ → 单个
   out = out.replace(/([。，、！？!?.,])\1+/g, '$1');
   // 行首尾多余标点/空白
   out = out.replace(/^[，。、；;,\s]+/, '').replace(/[，、；;,\s]+$/, '');
   return out.trim();
-}
-
-/** 是否为纯确认/寒暄（记忆蒸馏等场景过滤用） */
-export function isTrivialAcknowledgement(text: string): boolean {
-  const trimmed = text.trim();
-  return (
-    trimmed.length > 0 &&
-    trimmed.length <= 32 &&
-    /^(?:收到|明白|好的|了解|已收到|ok|got it)[。.!！]?$/i.test(trimmed)
-  );
 }
 
 function escapeRegExp(value: string): string {

@@ -1,9 +1,9 @@
 // src/modules/server/routes/config.ts
 // GET /api/config, PUT /api/config, GET /api/api-config, PUT /api/api-config
 
-import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
-import type { ConfigService } from '../../../core/types';
 import { ErrorCode } from '../../../core/error-codes';
+import type { ConfigService } from '../../../core/types';
+import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
 
 export function createGetAppConfigHandler(config: ConfigService): RouteHandler {
   return async (): Promise<HttpResponse> => {

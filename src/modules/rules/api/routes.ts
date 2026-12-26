@@ -6,8 +6,8 @@
 //   PATCH  /api/rules/:id           更新规则（body 含 cwd + scope + 字段；内容变化自动迁移哈希文件）
 //   DELETE /api/rules/:id?cwd=      删除规则
 
-import type { HttpRequest, HttpResponse, RouteHandler } from '../../server/types';
 import { ServiceNames } from '../../../core/types';
+import type { HttpRequest, HttpResponse, RouteHandler } from '../../server/types';
 import type { RulesEngineServiceImpl } from '../service';
 import type { RuleScope } from '../types';
 
@@ -113,14 +113,23 @@ export function createUpdateRuleHandler(services: ServicesLike): RouteHandler {
         cwd,
         parseScope(body.scope ?? existing.scope),
         {
-          name: typeof body.name === 'string' && body.name.trim() !== '' ? body.name.trim() : existing.name,
-          ...(typeof body.description === 'string' ? { description: body.description } : { description: existing.description }),
+          name:
+            typeof body.name === 'string' && body.name.trim() !== ''
+              ? body.name.trim()
+              : existing.name,
+          ...(typeof body.description === 'string'
+            ? { description: body.description }
+            : { description: existing.description }),
           content: typeof body.content === 'string' ? body.content : existing.content,
           ...(Array.isArray(body.paths)
             ? { paths: body.paths.filter((p): p is string => typeof p === 'string') }
             : { paths: existing.paths }),
-          ...(typeof body.enabled === 'boolean' ? { enabled: body.enabled } : { enabled: existing.enabled }),
-          ...(typeof body.priority === 'number' ? { priority: body.priority } : { priority: existing.priority }),
+          ...(typeof body.enabled === 'boolean'
+            ? { enabled: body.enabled }
+            : { enabled: existing.enabled }),
+          ...(typeof body.priority === 'number'
+            ? { priority: body.priority }
+            : { priority: existing.priority }),
         },
         id,
       );

@@ -71,7 +71,10 @@ export function createImRoutes(
       method: 'DELETE',
       pattern: '/api/im/bots/:botId',
       auth: true,
-      handler: async (_req: HttpRequest, params?: Record<string, string>): Promise<HttpResponse> => {
+      handler: async (
+        _req: HttpRequest,
+        params?: Record<string, string>,
+      ): Promise<HttpResponse> => {
         try {
           await controller.removeBot(botIdOf(params));
           return ok({ removed: true });
@@ -84,7 +87,10 @@ export function createImRoutes(
       method: 'POST',
       pattern: '/api/im/bots/:botId/enable',
       auth: true,
-      handler: async (_req: HttpRequest, params?: Record<string, string>): Promise<HttpResponse> => {
+      handler: async (
+        _req: HttpRequest,
+        params?: Record<string, string>,
+      ): Promise<HttpResponse> => {
         try {
           return ok(await controller.setEnabled(botIdOf(params), true));
         } catch (error) {
@@ -96,7 +102,10 @@ export function createImRoutes(
       method: 'POST',
       pattern: '/api/im/bots/:botId/disable',
       auth: true,
-      handler: async (_req: HttpRequest, params?: Record<string, string>): Promise<HttpResponse> => {
+      handler: async (
+        _req: HttpRequest,
+        params?: Record<string, string>,
+      ): Promise<HttpResponse> => {
         try {
           return ok(await controller.setEnabled(botIdOf(params), false));
         } catch (error) {
@@ -108,7 +117,10 @@ export function createImRoutes(
       method: 'POST',
       pattern: '/api/im/bots/:botId/reconnect',
       auth: true,
-      handler: async (_req: HttpRequest, params?: Record<string, string>): Promise<HttpResponse> => {
+      handler: async (
+        _req: HttpRequest,
+        params?: Record<string, string>,
+      ): Promise<HttpResponse> => {
         try {
           return ok(await controller.reconnect(botIdOf(params)));
         } catch (error) {
@@ -120,7 +132,10 @@ export function createImRoutes(
       method: 'POST',
       pattern: '/api/im/bots/:botId/test',
       auth: true,
-      handler: async (_req: HttpRequest, params?: Record<string, string>): Promise<HttpResponse> => {
+      handler: async (
+        _req: HttpRequest,
+        params?: Record<string, string>,
+      ): Promise<HttpResponse> => {
         try {
           await controller.test(botIdOf(params));
           return ok({ sent: true });
@@ -133,7 +148,10 @@ export function createImRoutes(
       method: 'POST',
       pattern: '/api/im/bots/:botId/pairing',
       auth: true,
-      handler: async (_req: HttpRequest, params?: Record<string, string>): Promise<HttpResponse> => {
+      handler: async (
+        _req: HttpRequest,
+        params?: Record<string, string>,
+      ): Promise<HttpResponse> => {
         try {
           return ok(await controller.rotatePairing(botIdOf(params)));
         } catch (error) {
@@ -159,7 +177,10 @@ export function createImRoutes(
       method: 'POST',
       pattern: '/api/im/provisioning/:channel/start',
       auth: true,
-      handler: async (_req: HttpRequest, params?: Record<string, string>): Promise<HttpResponse> => {
+      handler: async (
+        _req: HttpRequest,
+        params?: Record<string, string>,
+      ): Promise<HttpResponse> => {
         try {
           return ok(await provisioning.start(str(params?.channel)));
         } catch (error) {
@@ -171,7 +192,10 @@ export function createImRoutes(
       method: 'GET',
       pattern: '/api/im/provisioning/:loginId',
       auth: true,
-      handler: async (_req: HttpRequest, params?: Record<string, string>): Promise<HttpResponse> => {
+      handler: async (
+        _req: HttpRequest,
+        params?: Record<string, string>,
+      ): Promise<HttpResponse> => {
         try {
           const loginId = str(params?.loginId);
           const snapshot = provisioning.get(loginId);
@@ -198,7 +222,10 @@ export function createImRoutes(
       method: 'POST',
       pattern: '/api/im/provisioning/:loginId/cancel',
       auth: true,
-      handler: async (_req: HttpRequest, params?: Record<string, string>): Promise<HttpResponse> => {
+      handler: async (
+        _req: HttpRequest,
+        params?: Record<string, string>,
+      ): Promise<HttpResponse> => {
         try {
           return ok(await provisioning.cancel(str(params?.loginId)));
         } catch (error) {

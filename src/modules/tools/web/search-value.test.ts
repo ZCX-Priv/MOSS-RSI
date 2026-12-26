@@ -2,6 +2,7 @@
 // 搜索结构化值（PTC）与展示文本完整性测试。
 
 import { describe, expect, test } from 'bun:test';
+
 import { buildSearchValue, renderSearchText } from './index';
 import type { SearchItem, SearchPage } from './search/types';
 

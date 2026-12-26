@@ -1,13 +1,13 @@
-// modules/server/routes/preview-mime.ts
+// src/modules/server/routes/preview-mime.ts
 // 文件预览的「扩展名 → MIME」真源（纯模块：不 import 任何重依赖，便于脚本直接校验）。
 //
-// 背景（回归根因）：前端 webui/src/render/file/detector.ts 把大量代码/配置/标记类扩展名
+// 背景（回归根因）：前端 UI/WebUI/src/render/file/detector.ts 把大量代码/配置/标记类扩展名
 // 归为可预览类型，但后端白名单曾遗漏它们 → /api/filesystem/raw 返回 415「不支持」。
 // 因此这里显式补全全部文本类扩展名，并由一致性脚本（见验证步骤）断言
 // 「前端 KIND_EXTENSIONS 的每个扩展名都在 RAW_MIME_MAP 中」，从根上防止再次漂移。
 
 /** 文本类文件的统一 MIME */
-export const MIME_BY_TEXT = 'text/plain; charset=utf-8';
+const MIME_BY_TEXT = 'text/plain; charset=utf-8';
 
 /**
  * 文本类扩展名（与前端 detector.ts 的 CODE_EXTS + MARKDOWN_EXTS + HTML_EXTS + DATA_EXTS + MUSIC_EXTS 对齐）。
@@ -15,57 +15,199 @@ export const MIME_BY_TEXT = 'text/plain; charset=utf-8';
  * 注意：不含 svg（图片）、opf/fb2（电子书，走专用解析 handler）。
  */
 const TEXT_EXTS: readonly string[] = [
-  'txt', 'text', 'log',
+  'txt',
+  'text',
+  'log',
   // Markdown
-  'md', 'markdown', 'mdx',
+  'md',
+  'markdown',
+  'mdx',
   // HTML（前端按 html 预览，但内容是文本，仍需文本通道可取）
-  'html', 'htm', 'xhtml',
+  'html',
+  'htm',
+  'xhtml',
   // 数据（分隔符）
-  'csv', 'tsv',
+  'csv',
+  'tsv',
   // 扁平 XML 的 OpenDocument（非 zip 容器，直接按文本预览）
-  'fodt', 'fods', 'fodp',
+  'fodt',
+  'fods',
+  'fodp',
   // 配置 / 数据
-  'json', 'jsonc', 'json5', 'yaml', 'yml', 'toml', 'ini', 'conf', 'cfg', 'env',
-  'properties', 'gitignore', 'gitattributes', 'editorconfig', 'lock', 'dotenv',
+  'json',
+  'jsonc',
+  'json5',
+  'yaml',
+  'yml',
+  'toml',
+  'ini',
+  'conf',
+  'cfg',
+  'env',
+  'properties',
+  'gitignore',
+  'gitattributes',
+  'editorconfig',
+  'lock',
+  'dotenv',
   // 常见点文件（无基名、仅扩展名）：其扩展名需配合 extOfFile 才能正确取得（见下方）
-  'prettierrc', 'prettierignore', 'eslintrc', 'eslintignore', 'stylelintrc', 'babelrc',
-  'npmrc', 'yarnrc', 'pnpmrc', 'nvmrc', 'dockerignore', 'gitmodules', 'gitkeep',
-  'htaccess', 'jshintrc', 'browserslistrc', 'commitlintrc', 'lintstagedrc',
-  'makefile', 'dockerfile', 'cmake', 'gradle', 'bazel', 'tf', 'tfvars', 'hcl', 'nomad',
+  'prettierrc',
+  'prettierignore',
+  'eslintrc',
+  'eslintignore',
+  'stylelintrc',
+  'babelrc',
+  'npmrc',
+  'yarnrc',
+  'pnpmrc',
+  'nvmrc',
+  'dockerignore',
+  'gitmodules',
+  'gitkeep',
+  'htaccess',
+  'jshintrc',
+  'browserslistrc',
+  'commitlintrc',
+  'lintstagedrc',
+  'makefile',
+  'dockerfile',
+  'cmake',
+  'gradle',
+  'bazel',
+  'tf',
+  'tfvars',
+  'hcl',
+  'nomad',
   // 代码
-  'sh', 'bash', 'zsh', 'fish', 'bat', 'cmd', 'ps1', 'psm1', 'nu',
-  'py', 'pyi', 'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'mts', 'cts',
-  'rs', 'go', 'java', 'kt', 'kts', 'groovy', 'c', 'h', 'cpp', 'hpp', 'cc', 'hh',
-  'cxx', 'cs', 'php', 'rb', 'swift', 'm', 'mm', 'r', 'lua', 'vue', 'svelte', 'dart',
-  'scala', 'sc', 'pl', 'pm', 'ex', 'exs', 'erl', 'hrl', 'clj', 'cljs', 'edn', 'hs',
-  'ml', 'mli', 'fs', 'fsx', 'vb', 'jl', 'nim', 'zig', 'v', 'asm', 's', 'sql', 'graphql',
-  'gql', 'proto', 'thrift', 'sol', 'wasm', 'wat',
+  'sh',
+  'bash',
+  'zsh',
+  'fish',
+  'bat',
+  'cmd',
+  'ps1',
+  'psm1',
+  'nu',
+  'py',
+  'pyi',
+  'ts',
+  'tsx',
+  'js',
+  'jsx',
+  'mjs',
+  'cjs',
+  'mts',
+  'cts',
+  'rs',
+  'go',
+  'java',
+  'kt',
+  'kts',
+  'groovy',
+  'c',
+  'h',
+  'cpp',
+  'hpp',
+  'cc',
+  'hh',
+  'cxx',
+  'cs',
+  'php',
+  'rb',
+  'swift',
+  'm',
+  'mm',
+  'r',
+  'lua',
+  'vue',
+  'svelte',
+  'dart',
+  'scala',
+  'sc',
+  'pl',
+  'pm',
+  'ex',
+  'exs',
+  'erl',
+  'hrl',
+  'clj',
+  'cljs',
+  'edn',
+  'hs',
+  'ml',
+  'mli',
+  'fs',
+  'fsx',
+  'vb',
+  'jl',
+  'nim',
+  'zig',
+  'v',
+  'asm',
+  's',
+  'sql',
+  'graphql',
+  'gql',
+  'proto',
+  'thrift',
+  'sol',
+  'wasm',
+  'wat',
   // 标记 / 样式 / 补丁
-  'css', 'scss', 'sass', 'less', 'styl', 'xml', 'xsl', 'xslt', 'dtd', 'plist', 'svgz',
-  'http', 'rest', 'diff', 'patch',
+  'css',
+  'scss',
+  'sass',
+  'less',
+  'styl',
+  'xml',
+  'xsl',
+  'xslt',
+  'dtd',
+  'plist',
+  'svgz',
+  'http',
+  'rest',
+  'diff',
+  'patch',
   // 乐谱（MusicXML 文本；.mxl 为 ZIP，走二进制 /raw）
   'musicxml',
   // LaTeX（前端按公式渲染）
-  'tex', 'latex', 'ltx',
+  'tex',
+  'latex',
+  'ltx',
   // 字幕 / 歌词
-  'srt', 'vtt', 'ass', 'ssa', 'lrc',
+  'srt',
+  'vtt',
+  'ass',
+  'ssa',
+  'lrc',
   // 日历 / 名片
-  'ics', 'ifb', 'vcf', 'vcard',
+  'ics',
+  'ifb',
+  'vcf',
+  'vcard',
   // 地理数据（GeoJSON/KML/GPX 为 XML/JSON 文本）
-  'gpx', 'kml', 'geojson',
+  'gpx',
+  'kml',
+  'geojson',
   // 证书（PEM 文本；DER 走二进制通道，见 BASE_MIME）
-  'pem', 'crt', 'csr', 'p7b',
+  'pem',
+  'crt',
+  'csr',
+  'p7b',
   // JSON Lines（逐行 JSON）
-  'ndjson', 'jsonl',
+  'ndjson',
+  'jsonl',
   // 2D 矢量图纸（ASCII DXF）
   'dxf',
   // 3D 文本格式（three loader 直接解析）
-  'gcode', 'xyz',
+  'gcode',
+  'xyz',
 ];
 
 /**
  * 基础 MIME 表（二进制与专有格式；优先级高于 MIME_BY_TEXT 兜底）。
- * 与 webui/src/render/file/fetcher.ts 的 MIME_BY_EXT 对齐。
+ * 与 UI/WebUI/src/render/file/fetcher.ts 的 MIME_BY_EXT 对齐。
  */
 const BASE_MIME: Record<string, string> = {
   // 文档
@@ -276,7 +418,7 @@ export const RAW_MIME_MAP: Record<string, string> = (() => {
 })();
 
 /** 文本类扩展名集合（/api/filesystem/text 的直接解码分支） */
-export const TEXT_PREVIEW_EXTS = new Set<string>(TEXT_EXTS);
+const TEXT_PREVIEW_EXTS = new Set<string>(TEXT_EXTS);
 
 /** 是否为文本类扩展名（大小写不敏感） */
 export function isTextualExt(ext: string): boolean {
@@ -291,7 +433,11 @@ export function isTextualExt(ext: string): boolean {
  * 这里对「以点开头且不含其它点」的纯点文件特判：整段去点即为扩展名。
  */
 export function extOfFile(nameOrPath: string): string {
-  const base = nameOrPath.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? '';
+  const base =
+    nameOrPath
+      .replace(/[\\/]+$/, '')
+      .split(/[\\/]/)
+      .pop() ?? '';
   const dot = base.lastIndexOf('.');
   if (dot === -1) return '';
   if (dot === 0) return base.slice(1).toLowerCase();
@@ -301,8 +447,35 @@ export function extOfFile(nameOrPath: string): string {
 /** 视频/音频扩展名（/api/filesystem/media 白名单，防退化为任意文件下载器）
  *  注意：不含 'ts'——它在前端归属 TypeScript（文本），MPEG-TS 由 'm2ts' 承载。 */
 export const MEDIA_EXTS = new Set<string>([
-  'mp4', 'm4v', 'webm', 'ogv', 'mov', 'mkv', 'avi', 'wmv', 'flv', '3gp', '3g2',
-  'm2ts', 'mpg', 'mpeg', 'rmvb', 'm3u8',
-  'mp3', 'wav', 'ogg', 'oga', 'opus', 'flac', 'm4a', 'aac', 'weba', 'wma', 'amr',
-  'mid', 'midi', 'aiff', 'aif',
+  'mp4',
+  'm4v',
+  'webm',
+  'ogv',
+  'mov',
+  'mkv',
+  'avi',
+  'wmv',
+  'flv',
+  '3gp',
+  '3g2',
+  'm2ts',
+  'mpg',
+  'mpeg',
+  'rmvb',
+  'm3u8',
+  'mp3',
+  'wav',
+  'ogg',
+  'oga',
+  'opus',
+  'flac',
+  'm4a',
+  'aac',
+  'weba',
+  'wma',
+  'amr',
+  'mid',
+  'midi',
+  'aiff',
+  'aif',
 ]);

@@ -5,30 +5,41 @@
 import { t } from '../../core/i18n';
 import type { Logger, ServiceRegistry } from '../../core/types';
 import { ServiceNames } from '../../core/types';
-import type { AgentEngine, AgentEvent } from '../contracts';
 import type { TaskGroup, TaskItem } from '../agent/task-store';
+import type { AgentEngine, AgentEvent } from '../contracts';
 import { SYSTEM_SCOPE } from '../filesys/roots';
 import type { ServerInstance } from '../server/types';
 import type { AgentRegistry } from '../subagent/types';
 import { getSessionTodoPathFromDir, readSessionTodoStore } from '../tools/todo/shared/store';
 import type { AskAnswer } from '../tools/types';
+import { buildPromptWithAttachments, stageAttachments } from './attachments';
 import {
   InteractionManager,
   parseChoice,
   parseFormAnswer,
+  type PendingInteraction,
   renderAskQuestion,
   renderConfirm,
   renderPermissionMenu,
   renderTodoList,
   todoSignature,
-  type PendingInteraction,
 } from './interaction';
-import { formatSubagentProgress, formatToolProgress, parseToolArguments, type SubagentEntry } from './progress';
-import type { ImStateStore } from './state';
-import type { ImBotOptions, ImConversation, ImInboundMessage, ImReplyTarget, StoredImBot } from './types';
+import {
+  formatSubagentProgress,
+  formatToolProgress,
+  parseToolArguments,
+  type SubagentEntry,
+} from './progress';
 import { prepareOutbound } from './render';
-import { buildPromptWithAttachments, stageAttachments } from './attachments';
 import { takeMedia } from './segments';
+import type { ImStateStore } from './state';
+import type {
+  ImBotOptions,
+  ImConversation,
+  ImInboundMessage,
+  ImReplyTarget,
+  StoredImBot,
+} from './types';
 
 const IM_GROUP_NAME = 'IM 连接';
 /** IM 分组固定 id：目录为 tasks/im，空组自动销毁 */
@@ -66,7 +77,7 @@ function argumentsTextOf(value: unknown): string {
 }
 
 /** 网关闭环依赖（由 controller 注入，避免 gateway ↔ controller 循环引用） */
-export interface ImGatewayDeps {
+interface ImGatewayDeps {
   logger: Logger;
   services: ServiceRegistry;
   state: ImStateStore;
@@ -135,7 +146,7 @@ export class ImGateway {
 
   /** 正在输入是表现层能力：失败只记录，不阻塞任务与消息投递 */
   private fireTyping(bot: StoredImBot, target: ImReplyTarget, active: boolean): void {
-    void this.deps.setTyping(bot, target, active).catch(error => {
+    void this.deps.setTyping(bot, target, active).catch((error) => {
       this.deps.logger.debug('im: 正在输入状态切换失败', {
         botId: bot.botId,
         active,
@@ -170,8 +181,9 @@ export class ImGateway {
   ): void {
     const stale = (): boolean => !this.running.has(key) || this.currentRunEpoch(key) !== epoch;
     if (stale()) return;
-    void this.deps.setTyping(bot, target, true)
-      .catch(error => {
+    void this.deps
+      .setTyping(bot, target, true)
+      .catch((error) => {
         this.deps.logger.debug('im: 正在输入状态切换失败', {
           botId: bot.botId,
           error: error instanceof Error ? error.message : String(error),
@@ -215,7 +227,11 @@ export class ImGateway {
       if (message.kind === 'direct' && /^\/bind\s+\d{6}$/i.test(text)) {
         const code = text.replace(/^\/bind\s+/i, '').trim();
         if (code !== bot.pairingCode) {
-          void this.reply(bot, message.replyTarget, '配对码不正确，请在 MOSS 设置页「IM 连接」中查看当前配对码。');
+          void this.reply(
+            bot,
+            message.replyTarget,
+            '配对码不正确，请在 MOSS 设置页「IM 连接」中查看当前配对码。',
+          );
           return;
         }
         this.deps.state.bind(bot.botId, {
@@ -223,17 +239,26 @@ export class ImGateway {
           name: message.senderName,
           boundAt: new Date().toISOString(),
         });
-        void this.reply(bot, message.replyTarget, '绑定成功。现在可以直接发消息给 MOSS 派活；发送 /help 查看命令。');
+        void this.reply(
+          bot,
+          message.replyTarget,
+          '绑定成功。现在可以直接发消息给 MOSS 派活；发送 /help 查看命令。',
+        );
         return;
       }
       if (message.kind === 'direct') {
-        void this.reply(bot, message.replyTarget, '该账号尚未绑定。请在 MOSS 设置页「IM 连接」查看配对码，然后发送 /bind <配对码>。');
+        void this.reply(
+          bot,
+          message.replyTarget,
+          '该账号尚未绑定。请在 MOSS 设置页「IM 连接」查看配对码，然后发送 /bind <配对码>。',
+        );
       }
       return;
     }
 
     // 群聊：默认只处理 @机器人 的消息
-    if (message.kind === 'group' && bot.options.groupTrigger === 'mention' && !message.addressed) return;
+    if (message.kind === 'group' && bot.options.groupTrigger === 'mention' && !message.addressed)
+      return;
 
     if (!text && takeMedia(message.segments).length === 0) {
       void this.reply(bot, message.replyTarget, '目前只支持文字、图片和文件消息。');
@@ -258,7 +283,9 @@ export class ImGateway {
     const key = `${bot.botId}:${message.conversationKey}`;
     switch (command.toLowerCase()) {
       case '/help':
-        void this.reply(bot, message.replyTarget, helpText(), { keepTyping: this.running.has(key) });
+        void this.reply(bot, message.replyTarget, helpText(), {
+          keepTyping: this.running.has(key),
+        });
         return;
       case '/bind':
         void this.reply(bot, message.replyTarget, '该账号已经绑定，无需重复绑定。', {
@@ -363,12 +390,19 @@ export class ImGateway {
     const index = choice === 'cancel' ? 2 : choice[0]!;
     const ok = index === 1 || index === 3;
     this.interactions.shift(key);
-    const resolved = engine.resolveConfirm(pending.sessionId, pending.toolCallId, ok, index === 3 ? 'session' : undefined);
+    const resolved = engine.resolveConfirm(
+      pending.sessionId,
+      pending.toolCallId,
+      ok,
+      index === 3 ? 'session' : undefined,
+    );
     await this.reply(
       bot,
       message.replyTarget,
       resolved
-        ? (ok ? t('im.interaction.confirmAllowed') : t('im.interaction.confirmDenied'))
+        ? ok
+          ? t('im.interaction.confirmAllowed')
+          : t('im.interaction.confirmDenied')
         : t('im.interaction.confirmExpired'),
     );
     // 请求已失效（超时/其他端处理）时不再点亮「正在输入」
@@ -430,11 +464,11 @@ export class ImGateway {
       } else {
         const options = question.options ?? [];
         const picked = choice
-          .map(index => options[index - 1])
+          .map((index) => options[index - 1])
           .filter((option): option is NonNullable<typeof option> => Boolean(option));
         answer = {
-          selectedValues: picked.map(option => option.value),
-          selectedLabels: picked.map(option => option.label),
+          selectedValues: picked.map((option) => option.value),
+          selectedLabels: picked.map((option) => option.label),
         };
       }
     }
@@ -447,7 +481,11 @@ export class ImGateway {
       await this.reply(
         bot,
         message.replyTarget,
-        renderAskQuestion(pending.questions[pending.index]!, pending.index, pending.questions.length),
+        renderAskQuestion(
+          pending.questions[pending.index]!,
+          pending.index,
+          pending.questions.length,
+        ),
       );
       return;
     }
@@ -458,8 +496,15 @@ export class ImGateway {
       await this.reply(bot, message.replyTarget, t('im.interaction.engineUnavailable'));
       return;
     }
-    const resolved = engine.resolveAsk(pending.sessionId, pending.toolCallId, { action: 'accept', answers: pending.answers });
-    await this.reply(bot, message.replyTarget, resolved ? t('im.interaction.askAccepted') : t('im.interaction.askExpired'));
+    const resolved = engine.resolveAsk(pending.sessionId, pending.toolCallId, {
+      action: 'accept',
+      answers: pending.answers,
+    });
+    await this.reply(
+      bot,
+      message.replyTarget,
+      resolved ? t('im.interaction.askAccepted') : t('im.interaction.askExpired'),
+    );
     // 请求已失效（超时/其他端回答）时不再点亮「正在输入」
     if (resolved) this.resumeTyping(bot, key, message.replyTarget);
   }
@@ -473,7 +518,8 @@ export class ImGateway {
     event: AgentEvent,
   ): void {
     if (event.sessionId !== sessionId) return;
-    if (event.type === 'assistant-text') this.accumulateAssistantText(key, event.messageId, event.text);
+    if (event.type === 'assistant-text')
+      this.accumulateAssistantText(key, event.messageId, event.text);
     this.trackProgress(key, bot, message.replyTarget, event);
     switch (event.type) {
       case 'ask': {
@@ -486,22 +532,41 @@ export class ImGateway {
           index: 0,
           answers: [],
         });
-        if (first) void this.reply(bot, message.replyTarget, renderAskQuestion(first, 0, event.questions.length));
+        if (first)
+          void this.reply(
+            bot,
+            message.replyTarget,
+            renderAskQuestion(first, 0, event.questions.length),
+          );
         return;
       }
       case 'ask-timeout': {
         this.interactions.removeByToolCall(key, event.toolCallId);
-        void this.replyAndResumeTyping(bot, key, message.replyTarget, t('im.interaction.askTimeout'));
+        void this.replyAndResumeTyping(
+          bot,
+          key,
+          message.replyTarget,
+          t('im.interaction.askTimeout'),
+        );
         return;
       }
       case 'confirm-required': {
-        this.interactions.enqueue(key, { kind: 'confirm', sessionId, toolCallId: event.toolCallId });
+        this.interactions.enqueue(key, {
+          kind: 'confirm',
+          sessionId,
+          toolCallId: event.toolCallId,
+        });
         void this.reply(bot, message.replyTarget, renderConfirm(event.toolName, event.question));
         return;
       }
       case 'confirm-cancel': {
         this.interactions.removeByToolCall(key, event.toolCallId);
-        void this.replyAndResumeTyping(bot, key, message.replyTarget, t('im.interaction.confirmCancel'));
+        void this.replyAndResumeTyping(
+          bot,
+          key,
+          message.replyTarget,
+          t('im.interaction.confirmCancel'),
+        );
         return;
       }
       case 'tool-call-end': {
@@ -545,15 +610,24 @@ export class ImGateway {
     }
     const key = `${bot.botId}:${message.conversationKey}`;
     if (this.running.has(key)) {
-      await this.reply(bot, message.replyTarget, '上一条消息还在处理中，请稍候；发送 /stop 可中断。', {
-        keepTyping: true,
-      });
+      await this.reply(
+        bot,
+        message.replyTarget,
+        '上一条消息还在处理中，请稍候；发送 /stop 可中断。',
+        {
+          keepTyping: true,
+        },
+      );
       return;
     }
 
     const conversation = this.deps.state.getConversation(key);
     if (conversation && this.deps.server?.isSessionRunning(conversation.sessionId)) {
-      await this.reply(bot, message.replyTarget, '该任务正在 MOSS 网页端执行，请等它结束后再发送。');
+      await this.reply(
+        bot,
+        message.replyTarget,
+        '该任务正在 MOSS 网页端执行，请等它结束后再发送。',
+      );
       return;
     }
 
@@ -581,17 +655,29 @@ export class ImGateway {
     try {
       // 附件暂存（失败只跳过该文件，不阻断消息）
       const media = takeMedia(message.segments);
-      const stagedResult = media.length > 0
-        ? await stageAttachments(this.deps.dataDir, bot.botId, media, controller.signal, this.deps.logger)
-        : { staged: [], skipped: [], directory: null };
-      const prompt = buildPromptWithAttachments(text, stagedResult.staged, stagedResult.skipped, bot.channel);
+      const stagedResult =
+        media.length > 0
+          ? await stageAttachments(
+              this.deps.dataDir,
+              bot.botId,
+              media,
+              controller.signal,
+              this.deps.logger,
+            )
+          : { staged: [], skipped: [], directory: null };
+      const prompt = buildPromptWithAttachments(
+        text,
+        stagedResult.staged,
+        stagedResult.skipped,
+        bot.channel,
+      );
       if (!prompt) {
         await this.reply(bot, message.replyTarget, '没有可处理的内容。');
         return;
       }
       const imagePaths = stagedResult.staged
-        .filter(item => item.kind === 'image')
-        .map(item => item.path);
+        .filter((item) => item.kind === 'image')
+        .map((item) => item.path);
 
       // 每次 run 重新累积 assistant 文本（finalText 为空时兜底）
       this.assistantTexts.delete(key);
@@ -632,7 +718,12 @@ export class ImGateway {
       await this.settleProgress(key, bot, message.replyTarget);
       // finalText 缺失（异常收尾/被截断）时用流式累积文本兜底，避免「没有产生文本输出」
       const streamed = this.assistantTexts.get(key)?.text ?? '';
-      await this.deliverResult(bot, message.replyTarget, result.finishReason, result.finalText || streamed);
+      await this.deliverResult(
+        bot,
+        message.replyTarget,
+        result.finishReason,
+        result.finalText || streamed,
+      );
     } catch (error) {
       this.fireTyping(bot, message.replyTarget, false);
       await this.settleProgress(key, bot, message.replyTarget);
@@ -784,7 +875,7 @@ export class ImGateway {
   ): void {
     state.queue = state.queue
       .then(() => this.reply(bot, target, text, { keepTyping: true }))
-      .catch(error => {
+      .catch((error) => {
         this.deps.logger.debug('im: 过程播报发送失败', {
           botId: bot.botId,
           error: error instanceof Error ? error.message : String(error),
@@ -793,7 +884,11 @@ export class ImGateway {
   }
 
   /** 任务收尾：补发剩余子智能体批次并等待播报队列排空（保证先过程、后答案） */
-  private async settleProgress(key: string, bot: StoredImBot, target: ImReplyTarget): Promise<void> {
+  private async settleProgress(
+    key: string,
+    bot: StoredImBot,
+    target: ImReplyTarget,
+  ): Promise<void> {
     const state = this.progressStates.get(key);
     if (!state) return;
     this.flushSubagents(key, bot, target);
@@ -843,7 +938,7 @@ export class ImGateway {
     const groupId = group?.id;
     const now = new Date().toISOString();
 
-    const existing = conversation ? engine.getTask?.(conversation.taskId) ?? null : null;
+    const existing = conversation ? (engine.getTask?.(conversation.taskId) ?? null) : null;
     if (conversation && !existing) {
       // 任务已不存在：沿用原 sessionId 补建任务（SessionStore.relocate 会把旧文件搬入 tasks/im）
       let task = engine.createTask(title, groupId, conversation.sessionId || undefined);
@@ -889,7 +984,7 @@ export class ImGateway {
   /** 新建任务后展开 IM 分组：运行中的任务行必须立即可见 */
   private ensureGroupExpanded(engine: TaskAwareEngine, groupId: string | undefined): void {
     if (!groupId) return;
-    const group = engine.listTaskGroups().find(item => item.id === groupId);
+    const group = engine.listTaskGroups().find((item) => item.id === groupId);
     if (!group || group.expanded === true) return;
     const updated = engine.updateTaskGroup?.(groupId, { expanded: true });
     if (updated) this.broadcastTaskSnapshot(engine);
@@ -898,14 +993,14 @@ export class ImGateway {
   /** 广播任务/分组权威快照（历史分组合并、移组、展开后同步所有客户端） */
   private broadcastTaskSnapshot(engine: TaskAwareEngine): void {
     try {
-      const groups = engine.listTaskGroups().filter(group => group.hidden !== true);
-      const visible = new Set(groups.map(group => group.id));
+      const groups = engine.listTaskGroups().filter((group) => group.hidden !== true);
+      const visible = new Set(groups.map((group) => group.id));
       this.deps.server?.broadcastWS({
         type: 'tasks.changed',
         payload: {
           groups,
           // 隐藏分组（subagent 衍生会话）不进侧边栏，与 HTTP 列表口径一致
-          tasks: (engine.listTasks?.() ?? []).filter(task => visible.has(task.groupId)),
+          tasks: (engine.listTasks?.() ?? []).filter((task) => visible.has(task.groupId)),
         },
       });
     } catch {
@@ -915,11 +1010,11 @@ export class ImGateway {
 
   private ensureGroup(engine: TaskAwareEngine): TaskGroup | null {
     if (this.groupId) {
-      const existing = engine.listTaskGroups().find(group => group.id === this.groupId);
+      const existing = engine.listTaskGroups().find((group) => group.id === this.groupId);
       if (existing) return existing;
       this.groupId = null;
     }
-    let found = engine.listTaskGroups().find(group => group.id === IM_GROUP_ID) ?? null;
+    let found = engine.listTaskGroups().find((group) => group.id === IM_GROUP_ID) ?? null;
     if (!found) {
       // source='folder'：空组随最后一个任务删除自动销毁；初始无任务时不会出现在侧边栏
       found = engine.createTaskGroup(IM_GROUP_NAME, 'folder', {
@@ -928,9 +1023,12 @@ export class ImGateway {
       });
     }
     // 历史版本用随机 id + 同名分组：并入规范组，任务随 moveTasksTo 迁移
-    const legacy = engine.listTaskGroups().find(
-      group => group.id !== IM_GROUP_ID && group.hidden !== true && group.name === IM_GROUP_NAME,
-    );
+    const legacy = engine
+      .listTaskGroups()
+      .find(
+        (group) =>
+          group.id !== IM_GROUP_ID && group.hidden !== true && group.name === IM_GROUP_NAME,
+      );
     if (legacy) {
       try {
         engine.deleteTaskGroup(legacy.id, { moveTasksTo: IM_GROUP_ID });
@@ -961,11 +1059,7 @@ export class ImGateway {
     { keepTyping = false }: { keepTyping?: boolean } = {},
   ): Promise<void> {
     if (!keepTyping) this.fireTyping(bot, target, false);
-    const chunks = prepareOutbound(
-      bot.channel,
-      text,
-      this.deps.supportsMarkdown(bot),
-    );
+    const chunks = prepareOutbound(bot.channel, text, this.deps.supportsMarkdown(bot));
     for (const chunk of chunks) {
       if (!chunk) continue;
       // 单段失败重试一次；最终失败只记录并继续发送后续分段，避免整条回答被截断
@@ -976,11 +1070,14 @@ export class ImGateway {
           delivered = true;
         } catch (error) {
           if (attempt >= 2) {
-            this.deps.logger.warn(t('im.replyFailed', {
-              error: error instanceof Error ? error.message : String(error),
-            }), { botId: bot.botId, chunkIndex: chunks.indexOf(chunk) });
+            this.deps.logger.warn(
+              t('im.replyFailed', {
+                error: error instanceof Error ? error.message : String(error),
+              }),
+              { botId: bot.botId, chunkIndex: chunks.indexOf(chunk) },
+            );
           } else {
-            await new Promise<void>(resolve => {
+            await new Promise<void>((resolve) => {
               const timer = setTimeout(resolve, 200);
               (timer as { unref?: () => void }).unref?.();
             });

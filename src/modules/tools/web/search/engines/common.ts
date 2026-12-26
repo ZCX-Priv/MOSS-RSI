@@ -1,4 +1,4 @@
-// tools/web/search/engines/common.ts
+// src/modules/tools/web/search/engines/common.ts
 // 三个引擎解析器共用的小工具（纯函数，便于单测）。
 
 /** 折叠空白 */

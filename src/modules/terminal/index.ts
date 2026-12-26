@@ -9,8 +9,8 @@ import { t } from '../../core/i18n';
 import type { Module, ModuleContext } from '../../core/types';
 import { ServiceNames } from '../../core/types';
 import type { ServerInstance } from '../server/types';
-import { TerminalManager } from './service';
 import { migrateLegacyTerminalLayout } from './persistence';
+import { TerminalManager } from './service';
 
 class TerminalModule implements Module {
   async initialize(ctx: ModuleContext): Promise<void> {

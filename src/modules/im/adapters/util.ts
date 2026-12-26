@@ -3,18 +3,14 @@
 
 /** 安全取对象（非对象返回 null） */
 export function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
 }
 
 /** 安全取字符串（trim 后空串返回 ''） */
 export function str(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
-}
-
-/** 安全取数字 */
-export function num(value: unknown): number | null {
-  const n = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN;
-  return Number.isFinite(n) ? n : null;
 }
 
 /** 非 2xx 响应：保留状态码，供适配器区分凭据失效（401/403）与一般错误 */
@@ -59,12 +55,19 @@ export async function fetchBuffer(
   options: { headers?: Record<string, string>; signal?: AbortSignal; timeoutMs?: number } = {},
 ): Promise<Buffer> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(new Error('下载超时')), options.timeoutMs ?? 20_000);
+  const timer = setTimeout(
+    () => controller.abort(new Error('下载超时')),
+    options.timeoutMs ?? 20_000,
+  );
   const onAbort = (): void => controller.abort(options.signal?.reason);
   options.signal?.addEventListener('abort', onAbort, { once: true });
   if (options.signal?.aborted) controller.abort();
   try {
-    const response = await fetch(url, { headers: options.headers, signal: controller.signal, redirect: 'follow' });
+    const response = await fetch(url, {
+      headers: options.headers,
+      signal: controller.signal,
+      redirect: 'follow',
+    });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return Buffer.from(await response.arrayBuffer());
   } finally {
@@ -75,7 +78,7 @@ export async function fetchBuffer(
 
 /** 可被 abort 打断的等待 */
 export function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise(resolve => {
+  return new Promise((resolve) => {
     if (signal.aborted) {
       resolve();
       return;

@@ -1,11 +1,12 @@
-// tools/todo/shared/store.ts
+// src/modules/tools/todo/shared/store.ts
 // Todo 会话级持久化层：读写 ~/.moss/todo/<sessionId>.json（每会话一文件）。
 // 原子写（atomicWriteFile）保证中断不损坏；旧全局 todos.json 不迁移不读取。
 // 被 tools/todo/index.ts（工具执行）、server 路由（todos.ts / tasks.ts）、
 // agent 引擎（notifyToolSideEffects）三方复用。
 
-import { existsSync, readFileSync, mkdirSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+
 import type { Environment } from '../../../../core/types';
 import { atomicWriteFile } from '../../../../utils/fs-atomic';
 
@@ -24,7 +25,7 @@ export interface TodoItem {
   updatedAt: string;
 }
 
-export interface TodoStore {
+interface TodoStore {
   nextId: number;
   items: TodoItem[];
 }
@@ -50,7 +51,9 @@ export function readSessionTodoStore(path: string): TodoStore {
   try {
     if (!existsSync(path)) return { ...DEFAULT_STORE, items: [] };
     const raw = readFileSync(path, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<TodoStore> & { items?: Array<Record<string, unknown>> };
+    const parsed = JSON.parse(raw) as Partial<TodoStore> & {
+      items?: Array<Record<string, unknown>>;
+    };
     if (typeof parsed.nextId !== 'number' || !Array.isArray(parsed.items)) {
       return { ...DEFAULT_STORE, items: [] };
     }

@@ -1,5 +1,5 @@
 // src/modules/subagent/types.ts
-// Agent 注册表类型与契约（与前端 webui/src/types/api.ts 对齐）。
+// Agent 注册表类型与契约（与前端 UI/WebUI/src/types/api.ts 对齐）。
 
 /** 注册表列表项 */
 export interface AgentItem {

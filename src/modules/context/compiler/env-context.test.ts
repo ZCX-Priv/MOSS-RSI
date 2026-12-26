@@ -1,18 +1,20 @@
 // src/modules/context/compiler/env-context.test.ts
-import { describe, test, expect, afterEach } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+import { afterEach, describe, expect, test } from 'bun:test';
+
 import { detectEnvironment } from '../../../core/env';
 import type { Environment } from '../../../core/types';
+import type { LocationConfig } from '../types';
+import { formatNowLine } from './env-context';
 import {
   ensureLocationProbed,
   getLocationResult,
   resetLocationCacheForTests,
   utcOffsetText,
 } from './location';
-import { formatNowLine } from './env-context';
-import type { LocationConfig } from '../types';
 
 const cfg: LocationConfig = {
   enabled: true,

@@ -6,7 +6,7 @@
 export type InterpreterKind = 'powershell' | 'cmd' | 'bash';
 
 /** 终端创建者（'ai' = agent 经 terminal 工具创建；'user' = 人类经 WS 创建） */
-export type TerminalCreator = 'user' | 'ai';
+type TerminalCreator = 'user' | 'ai';
 
 /** 公开的终端信息（前端 / 工具消费） */
 export interface TerminalInfo {
@@ -117,7 +117,12 @@ export interface TerminalService {
   /** 当前输出快照（等待 headless 解析完成后返回，供订阅/重连/读取全文） */
   snapshotAsync(id: string): Promise<string | undefined>;
   /** 在终端内执行一条命令并等待完成标记，返回该次输出（signal 中止 → Ctrl+C 并提前返回） */
-  run(id: string, command: string, timeoutMs?: number, signal?: AbortSignal): Promise<TerminalRunResult>;
+  run(
+    id: string,
+    command: string,
+    timeoutMs?: number,
+    signal?: AbortSignal,
+  ): Promise<TerminalRunResult>;
   /** 该终端当前是否有经 run() 执行中的命令（计数式，支持并发；人工输入的命令不可观测） */
   isCommandRunning(id: string): boolean;
   /** 登记运行中的工具调用 → 终端 id（前端停止按钮用） */

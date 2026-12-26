@@ -91,7 +91,7 @@ export interface AskOption {
 }
 
 /** ask 回答类型：text=自由文本（缺省）、single=单选、multi=多选、boolean=是/否、form=动态表单 */
-export type AskAnswerType = 'text' | 'single' | 'multi' | 'boolean' | 'form';
+type AskAnswerType = 'text' | 'single' | 'multi' | 'boolean' | 'form';
 
 /** ask 工具单个问题（归一化后的最小单元） */
 export interface AskQuestion {
@@ -153,9 +153,9 @@ export interface AskOutcome {
 }
 
 /** run_code 嵌套调用实时状态（宿主 → AgentEvent → WebUI 流式展示） */
-export type RunCodeCallStatus = 'running' | 'done' | 'failed';
+type RunCodeCallStatus = 'running' | 'done' | 'failed';
 
-export interface RunCodeProgressCall {
+interface RunCodeProgressCall {
   id: string;
   name: string;
   /** 调用开始序号（从 1 递增）：前端据此保持代码调用顺序（而非完成顺序） */
@@ -235,7 +235,7 @@ export interface ToolContext {
   onRunCodeProgress?: (event: RunCodeProgressEvent) => void;
 }
 
-export type ToolEvent =
+type ToolEvent =
   | { type: 'progress'; message: string }
   | { type: 'confirm-required'; message: string; details?: unknown };
 

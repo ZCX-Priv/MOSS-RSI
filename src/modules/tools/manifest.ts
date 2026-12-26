@@ -12,6 +12,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+
 import type { ToolConfigManifest } from './types';
 
 /** 预生成清单文件名 */
@@ -95,7 +96,7 @@ function scanToolConfigs(dir: string): Map<string, ToolConfigManifest | undefine
 }
 
 /** 读取全部内置工具的 config 段（进程内缓存；生产只读一个预生成 JSON） */
-export function loadToolConfigs(): Map<string, ToolConfigManifest | undefined> {
+function loadToolConfigs(): Map<string, ToolConfigManifest | undefined> {
   if (cachedConfigs) return cachedConfigs;
   const dir = resolveBuiltinConfigDir();
   if (!dir) {

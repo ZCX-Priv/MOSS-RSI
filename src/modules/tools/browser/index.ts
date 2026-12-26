@@ -38,7 +38,9 @@ function pickBoolean(params: Record<string, unknown>, key: string): boolean | un
 function pickStringArray(params: Record<string, unknown>, key: string): string[] | undefined {
   const value = params[key];
   if (!Array.isArray(value)) return undefined;
-  const items = value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
+  const items = value.filter(
+    (item): item is string => typeof item === 'string' && item.trim().length > 0,
+  );
   return items.length > 0 ? items.map((item) => item.trim()) : undefined;
 }
 
@@ -140,7 +142,8 @@ function pickRegion(params: Record<string, unknown>): BrowserRect | undefined {
 /** 截图元信息文本：图像/视口/DPR/缩放/frame */
 function formatShotMeta(shot: BrowserScreenshot): string {
   const parts: string[] = [];
-  if (shot.width !== undefined && shot.height !== undefined) parts.push(`图像 ${shot.width}x${shot.height}`);
+  if (shot.width !== undefined && shot.height !== undefined)
+    parts.push(`图像 ${shot.width}x${shot.height}`);
   if (shot.viewportWidth !== undefined && shot.viewportHeight !== undefined) {
     parts.push(`视口 ${shot.viewportWidth}x${shot.viewportHeight}`);
   }
@@ -148,7 +151,9 @@ function formatShotMeta(shot: BrowserScreenshot): string {
   if (shot.scale !== undefined) parts.push(`缩放 ${Number(shot.scale.toFixed(3))}`);
   if (shot.frame) parts.push(`frame=${shot.frame}`);
   if (shot.region) {
-    parts.push(`region=(${shot.region.x},${shot.region.y},${shot.region.width},${shot.region.height})`);
+    parts.push(
+      `region=(${shot.region.x},${shot.region.y},${shot.region.width},${shot.region.height})`,
+    );
   }
   return parts.join(' · ');
 }
@@ -218,12 +223,16 @@ function formatStatus(status: BrowserStatus): string {
   lines.push(
     t('browserTool.builtinLine', {
       state: builtin.running ? t('browserTool.builtinRunning') : t('browserTool.builtinStopped'),
-      name: builtin.extensionLoaded ? t('browserTool.builtinExtLoaded') : t('browserTool.builtinExtMissing'),
+      name: builtin.extensionLoaded
+        ? t('browserTool.builtinExtLoaded')
+        : t('browserTool.builtinExtMissing'),
       path: builtin.executable ?? '-',
     }),
   );
   if (builtin.running && builtin.version) {
-    lines.push(t('browserTool.builtinVersion', { version: builtin.version, profile: builtin.profileDir }));
+    lines.push(
+      t('browserTool.builtinVersion', { version: builtin.version, profile: builtin.profileDir }),
+    );
   }
   if (builtin.error) lines.push(t('browserTool.builtinError', { error: builtin.error }));
 
@@ -246,7 +255,10 @@ function formatStatus(status: BrowserStatus): string {
     for (const instance of status.instances) {
       lines.push(
         t('browserTool.instanceLine', {
-          kind: instance.kind === 'builtin' ? t('browserTool.kindBuiltin') : t('browserTool.kindExternal'),
+          kind:
+            instance.kind === 'builtin'
+              ? t('browserTool.kindBuiltin')
+              : t('browserTool.kindExternal'),
           name: instance.browserName,
           version: instance.browserVersion || '-',
           id: instance.id.slice(0, 8),
@@ -284,7 +296,12 @@ function formatStatus(status: BrowserStatus): string {
   return lines.join('\n');
 }
 
-function addImage(content: ToolResultContent[], path: string, data: string, mimeType: string): void {
+function addImage(
+  content: ToolResultContent[],
+  path: string,
+  data: string,
+  mimeType: string,
+): void {
   content.push({ type: 'image', source: { data, mimeType }, path });
 }
 
@@ -417,7 +434,7 @@ export default {
           const groupName = pickString(params, 'group_name');
           const groupId = pickString(params, 'group_id');
           const info = await service.openTab({
-            target: cdpEndpoint ? 'cdp' : modeTarget ?? browser,
+            target: cdpEndpoint ? 'cdp' : (modeTarget ?? browser),
             ...(cdpEndpoint ? { cdpEndpoint } : {}),
             ...(pickString(params, 'url') ? { url: pickString(params, 'url') } : {}),
             ...(timeoutMs !== undefined ? { timeoutMs } : {}),
@@ -427,7 +444,8 @@ export default {
             sessionId,
           });
           const fixed = service.getSessionGroup(sessionId);
-          const groupLabel = info.groupTitle ?? fixed?.title ?? service.getStatus().config.tabGroupTitle;
+          const groupLabel =
+            info.groupTitle ?? fixed?.title ?? service.getStatus().config.tabGroupTitle;
           const idLabel = info.groupIdText ?? fixed?.id;
           return finish(
             t('browserTool.opened', {
@@ -438,19 +456,26 @@ export default {
                   ? `${groupLabel}${idLabel ? `（group_id: ${idLabel}）` : ''} (${info.groupId})`
                   : t('browserTool.groupNone'),
               url: info.url,
-            }) + (fixed ? `\n${t('browserTool.groupFixedHint', { title: fixed.title, id: fixed.id })}` : ''),
+            }) +
+              (fixed
+                ? `\n${t('browserTool.groupFixedHint', { title: fixed.title, id: fixed.id })}`
+                : ''),
           );
         }
 
         case 'tabs': {
           const all = pickBoolean(params, 'all') === true;
-          let tabs = await service.listTabs(all, cdpEndpoint ? 'cdp' : modeTarget ?? browser);
+          let tabs = await service.listTabs(all, cdpEndpoint ? 'cdp' : (modeTarget ?? browser));
           // 非 all：只展示本会话固定分组内的标签，绝不展示其它会话/无归属标签
           if (!all) tabs = tabs.filter((item) => item.sessionId === sessionId);
           const fixed = service.getSessionGroup(sessionId);
           if (tabs.length === 0) {
             const empty = all ? t('browserTool.nativeTabsEmpty') : t('browserTool.tabsNone');
-            return finish(fixed ? `${t('browserTool.sessionGroupTitle', { title: fixed.title, id: fixed.id })}\n${empty}` : empty);
+            return finish(
+              fixed
+                ? `${t('browserTool.sessionGroupTitle', { title: fixed.title, id: fixed.id })}\n${empty}`
+                : empty,
+            );
           }
           const lines = [
             all ? t('browserTool.nativeTabsTitle') : t('browserTool.tabsListTitle'),
@@ -547,7 +572,9 @@ export default {
             ...(pickNumber(params, 'click_count') !== undefined
               ? { clickCount: pickNumber(params, 'click_count') }
               : {}),
-            ...(pickStringArray(params, 'modifiers') ? { modifiers: pickStringArray(params, 'modifiers') } : {}),
+            ...(pickStringArray(params, 'modifiers')
+              ? { modifiers: pickStringArray(params, 'modifiers') }
+              : {}),
             ...(pickString(params, 'frame') ? { frame: pickString(params, 'frame') } : {}),
             ...(pickString(params, 'coord_space') === 'screenshot'
               ? { coordSpace: 'screenshot' as const }
@@ -573,8 +600,12 @@ export default {
             ...(pickString(params, 'ref') ? { ref: pickString(params, 'ref') } : {}),
             ...(pickString(params, 'selector') ? { selector: pickString(params, 'selector') } : {}),
             text,
-            ...(pickBoolean(params, 'replace') !== undefined ? { replace: pickBoolean(params, 'replace') } : {}),
-            ...(pickBoolean(params, 'submit') !== undefined ? { submit: pickBoolean(params, 'submit') } : {}),
+            ...(pickBoolean(params, 'replace') !== undefined
+              ? { replace: pickBoolean(params, 'replace') }
+              : {}),
+            ...(pickBoolean(params, 'submit') !== undefined
+              ? { submit: pickBoolean(params, 'submit') }
+              : {}),
           });
           return finish(`${t('browserTool.typed')}\n${formatPageInfo(info)}`);
         }
@@ -583,7 +614,9 @@ export default {
           const key = requireString(params, 'key');
           const info = await service.pressKey(effectiveTab, {
             key,
-            ...(pickStringArray(params, 'modifiers') ? { modifiers: pickStringArray(params, 'modifiers') } : {}),
+            ...(pickStringArray(params, 'modifiers')
+              ? { modifiers: pickStringArray(params, 'modifiers') }
+              : {}),
             ...(pickString(params, 'frame') ? { frame: pickString(params, 'frame') } : {}),
           });
           if (autoFocus && info.openedTab) {
@@ -608,7 +641,9 @@ export default {
               `- ${frame.frame} (mode=${frame.mode}${frame.inputFocused ? ', inputFocused' : ''})${frame.active ? ' [active]' : ''}${rect}\n  ${frame.title || '(no title)'}\n  ${frame.url}`,
             );
           }
-          lines.push('提示：游戏/画布优先用 frame=auto 或上述 key；frame 内坐标使用该 iframe 的 CSS 坐标。');
+          lines.push(
+            '提示：游戏/画布优先用 frame=auto 或上述 key；frame 内坐标使用该 iframe 的 CSS 坐标。',
+          );
           return finish(lines.join('\n'));
         }
 
@@ -616,7 +651,9 @@ export default {
           const key = requireString(params, 'key');
           const info = await service.keyDown(effectiveTab, key, {
             ...(pickString(params, 'frame') ? { frame: pickString(params, 'frame') } : {}),
-            ...(pickStringArray(params, 'modifiers') ? { modifiers: pickStringArray(params, 'modifiers') } : {}),
+            ...(pickStringArray(params, 'modifiers')
+              ? { modifiers: pickStringArray(params, 'modifiers') }
+              : {}),
           });
           return finish(`已按下 ${key}\n${formatPageInfo(info)}`);
         }
@@ -625,20 +662,26 @@ export default {
           const key = requireString(params, 'key');
           const info = await service.keyUp(effectiveTab, key, {
             ...(pickString(params, 'frame') ? { frame: pickString(params, 'frame') } : {}),
-            ...(pickStringArray(params, 'modifiers') ? { modifiers: pickStringArray(params, 'modifiers') } : {}),
+            ...(pickStringArray(params, 'modifiers')
+              ? { modifiers: pickStringArray(params, 'modifiers') }
+              : {}),
           });
           return finish(`已抬起 ${key}\n${formatPageInfo(info)}`);
         }
 
         case 'hold': {
-          const keys = pickStringArray(params, 'keys') ?? (pickString(params, 'key') ? [pickString(params, 'key')!] : []);
+          const keys =
+            pickStringArray(params, 'keys') ??
+            (pickString(params, 'key') ? [pickString(params, 'key')!] : []);
           if (keys.length === 0) return errorResult('hold 需要 keys 或 key');
           const duration = pickNumber(params, 'duration_ms') ?? 500;
           const info = await service.hold(effectiveTab, {
             keys,
             durationMs: duration,
             ...(pickString(params, 'frame') ? { frame: pickString(params, 'frame') } : {}),
-            ...(pickStringArray(params, 'modifiers') ? { modifiers: pickStringArray(params, 'modifiers') } : {}),
+            ...(pickStringArray(params, 'modifiers')
+              ? { modifiers: pickStringArray(params, 'modifiers') }
+              : {}),
           });
           return finish(`已按住 ${keys.join('+')} ${duration}ms\n${formatPageInfo(info)}`);
         }
@@ -669,7 +712,12 @@ export default {
           }
           const content: ToolResultContent[] = [{ type: 'text', text: lines.join('\n') }];
           if (result.lastScreenshot) {
-            addImage(content, result.lastScreenshot.path, result.lastScreenshot.data, result.lastScreenshot.mimeType);
+            addImage(
+              content,
+              result.lastScreenshot.path,
+              result.lastScreenshot.data,
+              result.lastScreenshot.mimeType,
+            );
           }
           return { content, isError: result.steps.every((step) => step.ok) ? false : true };
         }
@@ -681,10 +729,18 @@ export default {
           const waitOptions = {
             ...(frame ? { frame } : {}),
             ...(region ? { region } : {}),
-            ...(pickNumber(params, 'timeout_ms') !== undefined ? { timeoutMs: pickNumber(params, 'timeout_ms') } : {}),
-            ...(pickNumber(params, 'interval_ms') !== undefined ? { intervalMs: pickNumber(params, 'interval_ms') } : {}),
-            ...(pickNumber(params, 'threshold') !== undefined ? { threshold: pickNumber(params, 'threshold') } : {}),
-            ...(pickNumber(params, 'stable_samples') !== undefined ? { stableSamples: pickNumber(params, 'stable_samples') } : {}),
+            ...(pickNumber(params, 'timeout_ms') !== undefined
+              ? { timeoutMs: pickNumber(params, 'timeout_ms') }
+              : {}),
+            ...(pickNumber(params, 'interval_ms') !== undefined
+              ? { intervalMs: pickNumber(params, 'interval_ms') }
+              : {}),
+            ...(pickNumber(params, 'threshold') !== undefined
+              ? { threshold: pickNumber(params, 'threshold') }
+              : {}),
+            ...(pickNumber(params, 'stable_samples') !== undefined
+              ? { stableSamples: pickNumber(params, 'stable_samples') }
+              : {}),
           };
           const result =
             action === 'wait_stable'
@@ -711,8 +767,12 @@ export default {
         case 'scroll': {
           const info = await service.scroll(effectiveTab, {
             ...(pickString(params, 'ref') ? { ref: pickString(params, 'ref') } : {}),
-            ...(pickNumber(params, 'delta_x') !== undefined ? { deltaX: pickNumber(params, 'delta_x') } : {}),
-            ...(pickNumber(params, 'delta_y') !== undefined ? { deltaY: pickNumber(params, 'delta_y') } : {}),
+            ...(pickNumber(params, 'delta_x') !== undefined
+              ? { deltaX: pickNumber(params, 'delta_x') }
+              : {}),
+            ...(pickNumber(params, 'delta_y') !== undefined
+              ? { deltaY: pickNumber(params, 'delta_y') }
+              : {}),
           });
           return finish(`${t('browserTool.scrolled')}\n${formatPageInfo(info)}`);
         }
@@ -730,11 +790,15 @@ export default {
             ...(fromX !== undefined ? { fromX } : {}),
             ...(fromY !== undefined ? { fromY } : {}),
             ...(pickString(params, 'to_ref') ? { toRef: pickString(params, 'to_ref') } : {}),
-            ...(pickString(params, 'to_selector') ? { toSelector: pickString(params, 'to_selector') } : {}),
+            ...(pickString(params, 'to_selector')
+              ? { toSelector: pickString(params, 'to_selector') }
+              : {}),
             ...(toX !== undefined ? { toX } : {}),
             ...(toY !== undefined ? { toY } : {}),
             ...(clickButton(params) ? { button: clickButton(params) } : {}),
-            ...(pickNumber(params, 'steps') !== undefined ? { steps: pickNumber(params, 'steps') } : {}),
+            ...(pickNumber(params, 'steps') !== undefined
+              ? { steps: pickNumber(params, 'steps') }
+              : {}),
             ...(pickNumber(params, 'duration_ms') !== undefined
               ? { durationMs: pickNumber(params, 'duration_ms') }
               : {}),

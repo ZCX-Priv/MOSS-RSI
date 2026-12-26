@@ -12,6 +12,25 @@
 import type { Environment, Logger, ServiceRegistry } from '../../../core/types';
 import { ServiceNames } from '../../../core/types';
 import type { LLMRouter } from '../../contracts';
+import type { MemoryEngineServiceImpl } from '../../memory/service';
+import { buildRulesSection } from '../../rules/inject';
+import type { RulesEngineServiceImpl } from '../../rules/service';
+import { estimateMessagesTokens, estimateTextTokens } from '../budgeter/estimator';
+import type { ImageOptimizer, OptimizedImage } from '../compiler';
+import {
+  buildRequestView,
+  buildStaticSystemPrompt,
+  collectSessionImagePaths,
+  ensureEnvContext,
+} from '../compiler';
+import { ensureEnvProbed } from '../compiler/env-probe';
+import { ensureLocationProbed } from '../compiler/location';
+import type { PromptExtraSection, RulesSectionInput } from '../compiler/system-prompt';
+import { MEMORY_CONTEXT_MSG_NAME } from '../compiler/view-builder';
+import { compactSession, resolveSummaryModel } from '../compressor';
+import { planCompaction } from '../compressor/planner';
+import { ensureMessageRefs, latestRef } from '../context-refs';
+import { loadPromptFileOrNull, renderTemplate } from '../prompt-loader';
 import type {
   CompactionRecord,
   ContextEngineConfig,
@@ -19,23 +38,9 @@ import type {
   ContextSessionLike,
   PreparedRequest,
 } from '../types';
-import { buildStaticSystemPrompt, buildRequestView, ensureEnvContext, collectSessionImagePaths } from '../compiler';
-import type { OptimizedImage, ImageOptimizer } from '../compiler';
-import { ensureEnvProbed } from '../compiler/env-probe';
-import { ensureLocationProbed } from '../compiler/location';
 import { DEFAULT_LOCATION_CONFIG } from '../types';
-import type { PromptExtraSection, RulesSectionInput } from '../compiler/system-prompt';
-import { MEMORY_CONTEXT_MSG_NAME } from '../compiler/view-builder';
-import { compactSession, resolveSummaryModel } from '../compressor';
-import { planCompaction } from '../compressor/planner';
-import { loadPromptFileOrNull, renderTemplate } from '../prompt-loader';
-import { estimateTextTokens, estimateMessagesTokens } from '../budgeter/estimator';
-import { compactionActive } from './triggers';
 import { decideNudge, nextNudgeState } from './nudge';
-import { ensureMessageRefs, latestRef } from '../context-refs';
-import { buildRulesSection } from '../../rules/inject';
-import type { RulesEngineServiceImpl } from '../../rules/service';
-import type { MemoryEngineServiceImpl } from '../../memory/service';
+import { compactionActive } from './triggers';
 
 export interface GovernorDeps {
   env: Environment;
@@ -60,7 +65,9 @@ export interface GovernorDeps {
   /** 图片优化器（发送前压缩；模块未就绪返回 null → 发送原图） */
   getImageOptimizer?(): ImageOptimizer | null;
   /** 上次自动压缩水位（冷却判定）：{ at: 时间戳ms, tokens: 压缩后估算, windowTokens }；无则 undefined */
-  getCompactionGuard?(sessionId: string): { at: number; tokens: number; windowTokens?: number } | undefined;
+  getCompactionGuard?(
+    sessionId: string,
+  ): { at: number; tokens: number; windowTokens?: number } | undefined;
   /** 记录本次自动压缩水位（供冷却判定；持久化到 session） */
   setCompactionGuard?(
     sessionId: string,
@@ -72,7 +79,7 @@ export interface GovernorDeps {
   getCompactionFailure?(sessionId: string): { at: number; reason: string } | undefined;
 }
 
-export interface PrepareRequestInput {
+interface PrepareRequestInput {
   session: ContextSessionLike;
   cwd: string;
   /** 主模型请求名（发送给 LLM 的 model 字段值） */
@@ -86,6 +93,8 @@ export interface PrepareRequestInput {
   toolsTokensEstimate?: number;
   /** 动态系统提示附加段（PTC SDK 等；由 agent 引擎每轮生成） */
   promptExtras?: PromptExtraSection[] | null;
+  /** 调用方临时背景消息（仅本次请求视图、不持久化；如侧边对话的主会话上下文） */
+  ephemeralMessages?: ContextMessage[];
   /**
    * 是否把 thinking 纳入发送视图与估算。
    * Anthropic 与 DeepSeek 思考模型为 true；其余 OpenAI 兼容默认 false。
@@ -113,7 +122,10 @@ function buildRulesSectionForRequest(
         alwaysTokens,
         budget: config.rules.maxAlwaysTokens,
       });
-      deps.onDegraded(sessionId, `always rules ${alwaysTokens} tokens exceed budget ${config.rules.maxAlwaysTokens}`);
+      deps.onDegraded(
+        sessionId,
+        `always rules ${alwaysTokens} tokens exceed budget ${config.rules.maxAlwaysTokens}`,
+      );
     }
     return { fingerprint: compiled.fingerprint, text };
   } catch (err) {
@@ -124,9 +136,6 @@ function buildRulesSectionForRequest(
     return null;
   }
 }
-
-/** 上下文过半提醒消息 name（旧版；ephemeral，仅本次请求视图、不持久化） */
-export const CONTEXT_PRESSURE_MSG_NAME = 'context-pressure';
 
 /** 上下文管理 nudge 消息 name（ephemeral；模型自主压缩提醒） */
 export const CONTEXT_NUDGE_MSG_NAME = 'context-nudge';
@@ -158,7 +167,7 @@ export function buildContextNudgeText(
   const candidateLines =
     input.candidates.length > 0
       ? input.candidates
-          .map(c => {
+          .map((c) => {
             const range =
               c.startRef && c.endRef
                 ? c.startRef === c.endRef
@@ -225,29 +234,6 @@ function resolveEstimatorScale(
 }
 
 /**
- * 构造「上下文过半提醒」文本（纯函数，便于单测）。
- * @param usedTokens 当前上下文占用估算（token）
- * @param maxTokens 模型支持的上下文窗口（token）
- * @param ratio 占用比例（used/max）
- * @returns 提醒文本；提示词文件缺失时返回 null（不注入提醒）
- */
-export function buildContextPressureReminder(
-  env: Environment,
-  usedTokens: number,
-  maxTokens: number,
-  ratio: number,
-): string | null {
-  const template = loadPromptFileOrNull(env, 'context/pressure.md');
-  if (!template) return null;
-  // PERCENT 仅数字（模板中自带 % 号，避免渲染出 "62%%"）
-  return renderTemplate(template, {
-    PERCENT: String(Math.round(ratio * 100)),
-    USED: String(usedTokens),
-    MAX: String(maxTokens),
-  });
-}
-
-/**
  * 请求准备流水线。失败降级（degradedReason 标注）而非抛错。
  */
 export async function prepareRequest(
@@ -285,8 +271,14 @@ export async function prepareRequest(
   }
 
   // ===== 1.7 记忆注入（memory 引擎；模块未启用/未注册时跳过）=====
-  const memoryEngine = deps.services.tryResolve<MemoryEngineServiceImpl>(ServiceNames.MEMORY_ENGINE);
-  let ephemeralMessages: Array<import('../types').ContextMessage> | undefined;
+  const memoryEngine = deps.services.tryResolve<MemoryEngineServiceImpl>(
+    ServiceNames.MEMORY_ENGINE,
+  );
+  // 调用方提供的临时背景消息（如侧边对话主会话上下文）先入列；记忆/nudge 依次追加
+  let ephemeralMessages: ContextMessage[] | undefined =
+    input.ephemeralMessages && input.ephemeralMessages.length > 0
+      ? [...input.ephemeralMessages]
+      : undefined;
   if (memoryEngine && config.memory.enabled) {
     try {
       const memoryParts: string[] = [];
@@ -302,12 +294,15 @@ export async function prepareRequest(
       // 不再把上一条的召回强制排除（否则记忆会在下一轮突然消失）。
       const userMessages = [...session.messages]
         .reverse()
-        .filter(m => m.role === 'user' && !m.deletedAt && !m.compacted && !m.name)
+        .filter((m) => m.role === 'user' && !m.deletedAt && !m.compacted && !m.name)
         .slice(0, 2)
         .reverse();
       const lastUser = userMessages[userMessages.length - 1];
       if (lastUser) {
-        const query = userMessages.map(m => m.content).join('\n').slice(0, 2000);
+        const query = userMessages
+          .map((m) => m.content)
+          .join('\n')
+          .slice(0, 2000);
         const recall = memoryEngine.buildRecallSection(session, query, cwd);
         // 消息切换（新用户输入）：持久化召回状态（每条消息仅一次，避免轮次级 IO）
         if (recall.queryChanged) {
@@ -320,6 +315,7 @@ export async function prepareRequest(
 
       if (memoryParts.length > 0) {
         ephemeralMessages = [
+          ...(ephemeralMessages ?? []),
           {
             role: 'user',
             name: MEMORY_CONTEXT_MSG_NAME,
@@ -355,10 +351,10 @@ export async function prepareRequest(
       if (paths.length > 0) {
         try {
           const results = await Promise.all(
-            paths.map(p =>
+            paths.map((p) =>
               optimizer
                 .optimizeImage(p)
-                .then(r => [p, r] as const)
+                .then((r) => [p, r] as const)
                 .catch(() => [p, null] as const),
             ),
           );
@@ -422,7 +418,7 @@ export async function prepareRequest(
   const usableInputEst = Math.max(1, Math.round(usableInput * estimatorScale));
 
   // 压缩规划：nudge 展示候选区间，自动兜底复用同一份计划
-  const activeForPlan = session.messages.filter(m => !m.deletedAt && !m.foldedAt && !m.compacted);
+  const activeForPlan = session.messages.filter((m) => !m.deletedAt && !m.foldedAt && !m.compacted);
   const plan = planCompaction(activeForPlan, {
     recentZoneTokens: Math.min(
       config.compaction.recentZoneTokens,
@@ -551,7 +547,7 @@ export async function prepareRequest(
             delete session.contextNudgeState;
             // 本轮已压缩：nudge 不应再出现在发送视图里（否则模型被要求重复压缩）
             if (nudgeMessage) {
-              ephemeralMessages = ephemeralMessages?.filter(m => m !== nudgeMessage);
+              ephemeralMessages = ephemeralMessages?.filter((m) => m !== nudgeMessage);
             }
             deps.persistSession(session);
             deps.onCompaction(session.id, outcome.record);
@@ -736,7 +732,7 @@ export function previewCompact(
   estimatedAfterTokens: number;
 } {
   const config = deps.getConfig();
-  const active = session.messages.filter(m => !m.deletedAt && !m.foldedAt && !m.compacted);
+  const active = session.messages.filter((m) => !m.deletedAt && !m.foldedAt && !m.compacted);
   const plan = planCompaction(active, {
     recentZoneTokens: Math.min(
       config.compaction.recentZoneTokens,

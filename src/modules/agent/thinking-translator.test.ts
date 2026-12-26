@@ -1,11 +1,13 @@
 // src/modules/agent/thinking-translator.test.ts
 // 思维链翻译单测：语言判定、切段边界、流式译文解析与端到端流式回调。
 
-import { describe, it, expect } from 'bun:test';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { LLMRouter } from '../contracts';
+
+import { describe, expect, it } from 'bun:test';
+
 import type { Environment, Logger } from '../../core/types';
+import type { LLMRouter } from '../contracts';
 import {
   findSegmentCut,
   looksLikeTargetLanguage,

@@ -11,15 +11,21 @@
 //   phase='done' / 'error'
 // 输出为纯 Markdown 流式文本（前端 MarkdownRenderer streaming 渲染）。
 
-import type { ConfigService, Environment, Logger, LogService, ServiceRegistry } from '../../core/types';
+import type {
+  ConfigService,
+  Environment,
+  Logger,
+  LogService,
+  ServiceRegistry,
+} from '../../core/types';
 import { ServiceNames } from '../../core/types';
-import type { AgentEngine, AgentMessage, LLMRouter } from '../contracts';
 import { loadPromptFileOrNull } from '../context/prompt-loader';
-import { sampleResourceSnapshot, type ResourceSnapshot } from './routes/system-monitor';
+import type { AgentEngine, AgentMessage, LLMRouter } from '../contracts';
+import { type ResourceSnapshot, sampleResourceSnapshot } from './routes/system-monitor';
 
 export type InsightKind = 'cause' | 'harness' | 'resource';
 
-export interface InsightStep {
+interface InsightStep {
   id: string;
   /** 步骤类型（前端据此前缀做 i18n：insight.step.<kind>） */
   kind: string;
@@ -37,14 +43,14 @@ export interface InsightEvent {
   message?: string;
 }
 
-export interface InsightRequest {
+interface InsightRequest {
   requestId: string;
   kind: InsightKind;
   sessionId?: string;
   providerError?: string;
 }
 
-export interface InsightDeps {
+interface InsightDeps {
   services: ServiceRegistry;
   env: Environment;
   logger: Logger;
@@ -81,8 +87,13 @@ function buildTaskFlowChain(history: AgentMessage[]): string {
           ? ` toolCallId=${m.toolCallId}`
           : '';
     const isErr = m.isError ? ' [ERROR]' : '';
-    const content = m.content.length > CHAIN_CONTENT_MAX ? `${m.content.slice(0, CHAIN_CONTENT_MAX)}…` : m.content;
-    lines.push(`${base + i + 1}. ${m.role}${m.name ? `(${m.name})` : ''}${tc}${isErr} | ${content}`);
+    const content =
+      m.content.length > CHAIN_CONTENT_MAX
+        ? `${m.content.slice(0, CHAIN_CONTENT_MAX)}…`
+        : m.content;
+    lines.push(
+      `${base + i + 1}. ${m.role}${m.name ? `(${m.name})` : ''}${tc}${isErr} | ${content}`,
+    );
   }
   return lines.join('\n');
 }
@@ -96,12 +107,17 @@ function snapshotDigest(s: ResourceSnapshot): string {
   const topProcs = [...s.moss.processes]
     .sort((a, b) => b.rssBytes - a.rssBytes)
     .slice(0, 12)
-    .map((p) => `  - pid=${p.pid} ${p.name} [${p.group}] cpu=${p.cpuPercent}% rss=${mb(p.rssBytes)}`);
+    .map(
+      (p) => `  - pid=${p.pid} ${p.name} [${p.group}] cpu=${p.cpuPercent}% rss=${mb(p.rssBytes)}`,
+    );
   const cats = s.disk.categories.map((c) => `  - ${c.key}: ${mb(c.bytes)}`);
   const nets = s.network.interfaces.map(
-    (i) => `  - ${i.name}${i.address ? ` (${i.address})` : ''} ↓${Math.round(i.rxRate / 1024)}KB/s ↑${Math.round(i.txRate / 1024)}KB/s`,
+    (i) =>
+      `  - ${i.name}${i.address ? ` (${i.address})` : ''} ↓${Math.round(i.rxRate / 1024)}KB/s ↑${Math.round(i.txRate / 1024)}KB/s`,
   );
-  const mossBytes = s.moss.processes.filter((p) => p.isMoss).reduce((sum, p) => sum + p.rssBytes, 0);
+  const mossBytes = s.moss.processes
+    .filter((p) => p.isMoss)
+    .reduce((sum, p) => sum + p.rssBytes, 0);
   return [
     `CPU: ${s.cpu.usagePercent}% (${s.cpu.cores} cores, ${s.cpu.model}); MOSS tree ${s.cpu.mossPercent}%`,
     `Memory: used ${mb(s.memory.usedBytes)} / total ${mb(s.memory.totalBytes)} (${s.memory.usedPercent}%); MOSS tree ${mb(s.memory.mossBytes)}`,
@@ -188,7 +204,9 @@ export async function runInsightDiagnose(
       emitStep(emit, requestId, kind, 'session-flow', 'sessionFlow', 'running', '');
       let chain = '（无会话链路）';
       try {
-        const engine = services.tryResolve<AgentEngine & { getHistory?: (id: string) => AgentMessage[] }>('agent.engine');
+        const engine = services.tryResolve<
+          AgentEngine & { getHistory?: (id: string) => AgentMessage[] }
+        >('agent.engine');
         if (req.sessionId && engine?.getHistory) {
           const history = engine.getHistory(req.sessionId);
           chain = buildTaskFlowChain(history);

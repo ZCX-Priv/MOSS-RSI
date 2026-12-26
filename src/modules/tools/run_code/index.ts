@@ -1,4 +1,4 @@
-// tools/run_code/index.ts
+// src/modules/tools/run_code/index.ts
 // PTC（工具调用程序 + Intelligent UI）唯一入口工具。
 //
 // wire 始终为混合模式：原生工具 + run_code；提示词主推并行/多步任务使用 PTC。
@@ -12,15 +12,16 @@
 // 硬限制：程序内禁止调用 ask / agent / todo；这三项不会注入子进程 tools，访问即报错。
 
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { ServiceNames, type ConfigService } from '../../../core/types';
+
+import { type ConfigService, ServiceNames } from '../../../core/types';
 import type { MCPManager, ToolRegistry } from '../../contracts';
 import type { ToolContext, ToolResult, ToolResultContent } from '../types';
 import { isPtcForbiddenTool } from './forbidden';
-import { runCodeProgram, type CodeRunCallRecord } from './runtime/host';
-import { validateToolArguments } from './runtime/schema';
+import { type CodeRunCallRecord, runCodeProgram } from './runtime/host';
 import type { CodeFailureKind, CodeValue } from './runtime/protocol';
-import { validateUISpec } from './ui/validate';
+import { validateToolArguments } from './runtime/schema';
 import type { UIDiagnostic, UINode, UISpec } from './ui/spec';
+import { validateUISpec } from './ui/validate';
 
 interface RunCodeParams {
   code?: unknown;
@@ -30,14 +31,14 @@ interface RunCodeParams {
 }
 
 /** 内嵌页面（Intelligent UI）：html 流式渲染；tsx 生成完成后编译渲染 */
-export interface CodeRunPage {
+interface CodeRunPage {
   mode: 'html' | 'tsx';
   source: string;
   title?: string;
   height?: number;
 }
 
-export interface CodeRunMetadata {
+interface CodeRunMetadata {
   version: 1;
   /** 输出类型：纯文本 / 纯页面 / 规格界面 / 界面+工具混合 */
   kind: 'text' | 'page' | 'ui' | 'hybrid';
@@ -87,10 +88,14 @@ export default {
     const page = pageParsed.page;
     if (!page && code.trim() === '') return err('参数 code 与 page 至少提供一个');
     if (code.length > ptc.maxCodeChars) {
-      return err(`程序源码长度 ${code.length} 超过上限 ${ptc.maxCodeChars}（config.agent.ptc.maxCodeChars）`);
+      return err(
+        `程序源码长度 ${code.length} 超过上限 ${ptc.maxCodeChars}（config.agent.ptc.maxCodeChars）`,
+      );
     }
     if (page && !ptc.uiEnabled) {
-      return err('内嵌页面已关闭（config.agent.ptc.uiEnabled=false）。请在设置 → 工具 → 启用智能界面中开启。');
+      return err(
+        '内嵌页面已关闭（config.agent.ptc.uiEnabled=false）。请在设置 → 工具 → 启用智能界面中开启。',
+      );
     }
 
     // ---- 嵌套深度：顶层算第 1 层；0 = 不限制 ----
@@ -124,7 +129,8 @@ export default {
     let pageScript: string | undefined;
     if (page && page.mode === 'tsx') {
       const compiled = await compileTsxPage(page.source);
-      if (!compiled.ok) return err(`TSX 编译失败：${compiled.error}。请修复 TSX 源码后重新调用 run_code。`);
+      if (!compiled.ok)
+        return err(`TSX 编译失败：${compiled.error}。请修复 TSX 源码后重新调用 run_code。`);
       pageScript = compiled.js;
       if (!ptc.allowCdn) {
         const externals = findExternalPageImports(pageScript);
@@ -194,10 +200,16 @@ export default {
 
     const safe = new Map<string, boolean>();
     for (const t of builtinTools) {
-      safe.set(t.name, t.annotations?.readOnlyHint === true && t.annotations?.destructiveHint !== true);
+      safe.set(
+        t.name,
+        t.annotations?.readOnlyHint === true && t.annotations?.destructiveHint !== true,
+      );
     }
     for (const t of mcpTools) {
-      safe.set(t.name, t.annotations?.readOnlyHint === true && t.annotations?.destructiveHint !== true);
+      safe.set(
+        t.name,
+        t.annotations?.readOnlyHint === true && t.annotations?.destructiveHint !== true,
+      );
     }
 
     const invokeTool = ctx.invokeTool;
@@ -244,7 +256,10 @@ export default {
 
     // ---- UI 净化 ----
     const builderDiagnostics = normalizeDiagnostics(hostResult.uiDiagnostics);
-    const validation = hostResult.ui !== undefined ? validateUISpec(hostResult.ui) : { diagnostics: [], fatal: false };
+    const validation =
+      hostResult.ui !== undefined
+        ? validateUISpec(hostResult.ui)
+        : { diagnostics: [], fatal: false };
     const uiDiagnostics = [...builderDiagnostics, ...validation.diagnostics];
     // 严格模式：任意诊断（含 warning）都视为界面构建失败——不渲染 UI，按标准工具错误回传，
     // 由模型根据诊断修正后重新调用。只有零诊断的规格才允许进入前端。
@@ -295,9 +310,7 @@ export default {
 
     // ---- metadata（预览完全放开，不做任何长度裁剪） ----
     const valuePreview =
-      !hostFailed && hostResult.value !== undefined
-        ? formatValue(hostResult.value)
-        : undefined;
+      !hostFailed && hostResult.value !== undefined ? formatValue(hostResult.value) : undefined;
     const metadata: CodeRunMetadata = {
       version: 1,
       kind,
@@ -422,7 +435,10 @@ const BUILTIN_PAGE_MODULES = new Set([
 function findExternalPageImports(js: string): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
-  for (const re of [/\brequire\(\s*(["'])([^"']+)\1\s*\)/g, /\bimport\(\s*(["'])([^"']+)\1\s*\)/g]) {
+  for (const re of [
+    /\brequire\(\s*(["'])([^"']+)\1\s*\)/g,
+    /\bimport\(\s*(["'])([^"']+)\1\s*\)/g,
+  ]) {
     let match: RegExpExecArray | null;
     while ((match = re.exec(js)) !== null) {
       const spec = match[2];
@@ -435,7 +451,9 @@ function findExternalPageImports(js: string): string[] {
 }
 
 /** TSX → CJS（仅 tsx 页面使用；sucrase 动态加载，不影响后端启动） */
-async function compileTsxPage(source: string): Promise<{ ok: true; js: string } | { ok: false; error: string }> {
+async function compileTsxPage(
+  source: string,
+): Promise<{ ok: true; js: string } | { ok: false; error: string }> {
   try {
     const { transform } = await import('sucrase');
     const result = transform(source, {
@@ -499,7 +517,13 @@ async function compileUiEmbeds(
     const children = node.children ?? [];
     for (let i = 0; i < children.length; i += 1) {
       const child = children[i];
-      if (child && typeof child === 'object' && !Array.isArray(child) && 'type' in child && typeof child.type === 'string') {
+      if (
+        child &&
+        typeof child === 'object' &&
+        !Array.isArray(child) &&
+        'type' in child &&
+        typeof child.type === 'string'
+      ) {
         await walk(child as UINode, `${path}.children[${i}]`);
       }
     }
@@ -523,10 +547,14 @@ function normalizePage(raw: unknown): { page?: CodeRunPage; error?: string } {
     return { error: `page.source 长度 ${source.length} 超过上限 ${MAX_PAGE_SOURCE_CHARS}` };
   }
   const heightRaw =
-    typeof obj.height === 'number' && Number.isFinite(obj.height) ? Math.round(obj.height) : undefined;
+    typeof obj.height === 'number' && Number.isFinite(obj.height)
+      ? Math.round(obj.height)
+      : undefined;
   const height = heightRaw === undefined ? undefined : Math.max(240, Math.min(1200, heightRaw));
   const title =
-    typeof obj.title === 'string' && obj.title.trim() !== '' ? obj.title.trim().slice(0, 200) : undefined;
+    typeof obj.title === 'string' && obj.title.trim() !== ''
+      ? obj.title.trim().slice(0, 200)
+      : undefined;
   return {
     page: {
       mode,
@@ -586,13 +614,17 @@ function formatResultText(input: FormatInput): string {
     parts.push(`[run_code] 执行失败（${e?.kind ?? 'exception'}，${duration}）`);
     parts.push(e?.message ?? 'unknown error');
     if (e?.kind === 'timeout') {
-      parts.push('程序已超过执行预算，子进程已被终止。可以拆分任务、减少嵌套调用或显式增大 timeoutMs。');
+      parts.push(
+        '程序已超过执行预算，子进程已被终止。可以拆分任务、减少嵌套调用或显式增大 timeoutMs。',
+      );
     }
     if (e?.kind === 'abort') {
       parts.push('程序被用户/父 run 中止。');
     }
     if (e?.kind === 'capacity') {
-      parts.push('当前并发程序已满；可稍后重试，或在 设置 → 工具 → PTC 中调大「最大并发程序」（0 = 不限制）。');
+      parts.push(
+        '当前并发程序已满；可稍后重试，或在 设置 → 工具 → PTC 中调大「最大并发程序」（0 = 不限制）。',
+      );
     }
     if (e?.kind === 'syntax') {
       parts.push('这是代码结构/语法问题：按上面的行号只修改对应语句，不要在未定位前整段重写。');
@@ -617,7 +649,12 @@ function formatResultText(input: FormatInput): string {
     if (input.value !== undefined) {
       parts.push(`返回值：\n${formatValue(input.value)}`);
     }
-    if (!input.uiFailed && input.kind === 'text' && input.value === undefined && input.logs.length === 0) {
+    if (
+      !input.uiFailed &&
+      input.kind === 'text' &&
+      input.value === undefined &&
+      input.logs.length === 0
+    ) {
       parts.push('（无返回值、无日志）');
     }
   }
@@ -626,8 +663,12 @@ function formatResultText(input: FormatInput): string {
     parts.push('界面规格未通过校验，已回退为文本结果。');
   }
   if (input.uiDiagnostics.length > 0) {
-    const shown = input.uiDiagnostics.slice(0, 8).map((d) => `${d.code} @ ${d.path}${d.detail ? `: ${d.detail}` : ''}`);
-    parts.push(`[UI 诊断]\n${shown.join('\n')}${input.uiDiagnostics.length > 8 ? `\n… 共 ${input.uiDiagnostics.length} 条` : ''}`);
+    const shown = input.uiDiagnostics
+      .slice(0, 8)
+      .map((d) => `${d.code} @ ${d.path}${d.detail ? `: ${d.detail}` : ''}`);
+    parts.push(
+      `[UI 诊断]\n${shown.join('\n')}${input.uiDiagnostics.length > 8 ? `\n… 共 ${input.uiDiagnostics.length} 条` : ''}`,
+    );
   }
   if (input.hostFailed || input.uiFailed) {
     parts.push('请根据上述错误修复后重新调用 run_code，不要直接结束本轮。');
@@ -665,5 +706,3 @@ function formatValue(value: CodeValue): string {
     return String(value);
   }
 }
-
-

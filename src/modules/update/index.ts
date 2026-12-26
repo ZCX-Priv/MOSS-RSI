@@ -1,24 +1,24 @@
 // src/modules/update/index.ts
 // 更新检查模块：定时检查 npm registry 版本，通过事件总线广播更新通知。
 
-import { t } from '../../core/i18n';
-import type { Module, ModuleContext } from '../../core/types';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { NPM_REGISTRIES, cachedRankMirrors } from '../../utils/mirror';
+
+import { t } from '../../core/i18n';
+import type { Module, ModuleContext } from '../../core/types';
+import { cachedRankMirrors, NPM_REGISTRIES } from '../../utils/mirror';
 
 const PACKAGE_NAME = 'moss';
 
 /** 候选 registry 的「<registry>/<pkg>/latest」元数据地址（国内源优先；实测四者均可达） */
 function registryCandidates(): { id: string; url: string }[] {
-  return NPM_REGISTRIES.map(registry => ({
+  return NPM_REGISTRIES.map((registry) => ({
     id: new URL(registry).host,
     url: `${registry.replace(/\/+$/, '')}/${PACKAGE_NAME}/latest`,
   }));
 }
 
 class UpdateModule implements Module {
-
   private ctx!: ModuleContext;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private currentVersion = '0.0.0';
@@ -41,7 +41,7 @@ class UpdateModule implements Module {
 
     // 启动时延迟检查（避免阻塞启动）
     setTimeout(() => {
-      this.checkForUpdate().catch(err => {
+      this.checkForUpdate().catch((err) => {
         ctx.logger.debug(t('update.checkFailed'), {
           error: err instanceof Error ? err.message : String(err),
         });
@@ -87,7 +87,10 @@ class UpdateModule implements Module {
         try {
           const resp = await fetch(mirror.url, { signal: AbortSignal.timeout(10000) });
           if (!resp.ok) {
-            this.ctx.logger.debug(t('update.registryNonOk'), { registry: mirror.id, status: resp.status });
+            this.ctx.logger.debug(t('update.registryNonOk'), {
+              registry: mirror.id,
+              status: resp.status,
+            });
             continue;
           }
           const data = (await resp.json()) as { version?: string };
@@ -113,7 +116,9 @@ class UpdateModule implements Module {
         });
 
         // 通知前端（通过 Server 模块转发 WS）
-        const server = this.ctx.services.tryResolve<{ broadcastWS: (msg: unknown) => void }>('server.instance');
+        const server = this.ctx.services.tryResolve<{ broadcastWS: (msg: unknown) => void }>(
+          'server.instance',
+        );
         server?.broadcastWS({
           type: 'update:available',
           payload: { current: this.currentVersion, latest },
@@ -135,7 +140,7 @@ class UpdateModule implements Module {
  */
 function isNewerVersion(latest: string, current: string): boolean {
   const parseVersion = (v: string): [number, number, number] => {
-    const parts = v.split('.').map(n => parseInt(n, 10));
+    const parts = v.split('.').map((n) => parseInt(n, 10));
     return [parts[0] ?? 0, parts[1] ?? 0, parts[2] ?? 0];
   };
   const [la, lb, lc] = parseVersion(latest);

@@ -5,10 +5,12 @@
 //   3. createListDrivesHandler：返回 200 + drives 数组；Android 分支至少含 home 入口
 // 这些用例可在 Windows 上直接运行（不依赖真实 Mac/Linux/Android 主机）。
 
-import { describe, it, expect } from 'bun:test';
-import { parseLinuxMounts, selectDarwinVolumes, createListDrivesHandler } from './filesystem';
-import type { Environment } from '../../../core/types';
 import { homedir } from 'node:os';
+
+import { describe, expect, it } from 'bun:test';
+
+import type { Environment } from '../../../core/types';
+import { createListDrivesHandler, parseLinuxMounts, selectDarwinVolumes } from './filesystem';
 
 /** 构造最小可用 Environment（字段完整，避免使用 any） */
 function makeEnv(overrides: Partial<Environment>): Environment {
@@ -87,7 +89,9 @@ describe('selectDarwinVolumes', () => {
 
 describe('createListDrivesHandler', () => {
   it('Windows 分支：所有条目 kind=drive 且路径为盘符根', async () => {
-    const handler = createListDrivesHandler(makeEnv({ isWindows: true, isLinux: false, platform: 'win32' }));
+    const handler = createListDrivesHandler(
+      makeEnv({ isWindows: true, isLinux: false, platform: 'win32' }),
+    );
     const res = await handler({} as never);
     expect(res.status).toBe(200);
     const drives = (res.body as { drives: Array<{ kind: string; path: string }> }).drives;

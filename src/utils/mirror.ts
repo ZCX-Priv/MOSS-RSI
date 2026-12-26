@@ -34,7 +34,7 @@ export interface MirrorCandidate {
   url: string;
 }
 
-export interface MirrorProbe extends MirrorCandidate {
+interface MirrorProbe extends MirrorCandidate {
   ok: boolean;
   /** 实际读取到的字节数 */
   bytes: number;
@@ -46,7 +46,7 @@ export interface MirrorProbe extends MirrorCandidate {
   error?: string;
 }
 
-export interface ProbeOptions {
+interface ProbeOptions {
   /** 外部取消信号（stopTunnel / 安装中止） */
   signal?: AbortSignal;
   /** 单源最大读取字节数，默认 256KB */
@@ -132,7 +132,14 @@ async function probeOne(
     if (bytes === 0) throw new Error('空响应');
     return { ...cand, ok: true, bytes, ms, speed: bytes / ms };
   } catch (err) {
-    return { ...cand, ok: false, bytes, ms: Math.max(1, Date.now() - started), speed: 0, error: errorText(err) };
+    return {
+      ...cand,
+      ok: false,
+      bytes,
+      ms: Math.max(1, Date.now() - started),
+      speed: 0,
+      error: errorText(err),
+    };
   } finally {
     clearTimeout(timer);
   }
@@ -150,9 +157,9 @@ export async function rankMirrors(
   const probeBytes = opts.probeBytes ?? DEFAULT_PROBE_BYTES;
   const maxMs = opts.maxMs ?? DEFAULT_PROBE_MS;
   const metric = opts.metric ?? 'throughput';
-  const results = await Promise.all(cands.map(c => probeOne(c, { ...opts, probeBytes, maxMs })));
-  const okList = results.filter(r => r.ok);
-  const failList = results.filter(r => !r.ok);
+  const results = await Promise.all(cands.map((c) => probeOne(c, { ...opts, probeBytes, maxMs })));
+  const okList = results.filter((r) => r.ok);
+  const failList = results.filter((r) => !r.ok);
   okList.sort((a, b) =>
     metric === 'latency' ? a.ms - b.ms || b.speed - a.speed : b.speed - a.speed || a.ms - b.ms,
   );
@@ -182,8 +189,8 @@ export function cachedRankMirrors(
   if (running) return running;
 
   const p = rankMirrors(build(), opts)
-    .then(list => {
-      if (list.some(r => r.ok)) cache.set(key, { at: Date.now(), list });
+    .then((list) => {
+      if (list.some((r) => r.ok)) cache.set(key, { at: Date.now(), list });
       else cache.delete(key);
       return list;
     })

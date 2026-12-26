@@ -6,6 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+
 import { t } from '../../core/i18n';
 
 /** 浏览器分组标题固定前缀 */
@@ -23,7 +24,7 @@ export interface SessionGroupRecord {
   updatedAt: number;
 }
 
-export interface SessionGroupBinding extends SessionGroupRecord {
+interface SessionGroupBinding extends SessionGroupRecord {
   sessionId: string;
 }
 
@@ -50,9 +51,7 @@ export function normalizeGroupName(raw: string): string {
     ? trimmed.slice(GROUP_TITLE_PREFIX.length).trim()
     : trimmed;
   if (!name || /[\r\n\t]/.test(name)) {
-    throw new Error(
-      t('browserTool.groupNameInvalid', { count: Array.from(name).length }),
-    );
+    throw new Error(t('browserTool.groupNameInvalid', { count: Array.from(name).length }));
   }
   const length = Array.from(name).length;
   if (length < GROUP_NAME_MIN || length > GROUP_NAME_MAX) {
@@ -78,7 +77,12 @@ export class SessionGroupStore {
     } catch {
       parsed = null;
     }
-    if (!parsed || typeof parsed !== 'object' || !parsed.groups || typeof parsed.groups !== 'object') {
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      !parsed.groups ||
+      typeof parsed.groups !== 'object'
+    ) {
       this.records = new Map();
       return;
     }
@@ -95,7 +99,8 @@ export class SessionGroupStore {
         // 历史数据长度不合规：保留原文，避免直接丢失会话绑定
         name = rawName;
       }
-      const id = typeof value.id === 'string' && value.id.trim() ? value.id.trim() : createGroupId();
+      const id =
+        typeof value.id === 'string' && value.id.trim() ? value.id.trim() : createGroupId();
       if (typeof value.id !== 'string' || !value.id.trim()) migrated = true;
       const updatedAt =
         typeof value.updatedAt === 'number' && Number.isFinite(value.updatedAt)

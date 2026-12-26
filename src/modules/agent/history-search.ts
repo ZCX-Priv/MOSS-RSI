@@ -3,8 +3,8 @@
 // 与 memory/retriever 的 BM25 同口径（零依赖自实现 + CJK bigram 分词）。
 // 纯函数：给定文档集合与查询，返回命中文档与得分。engine 负责组装文档集合。
 
-import { tokenize } from '../memory/tokenizer';
 import type { HistorySearchResult } from '../contracts';
+import { tokenize } from '../memory/tokenizer';
 
 /** 检索文档（会话内一条消息） */
 export interface HistorySearchDoc {
@@ -56,7 +56,7 @@ export function searchHistoryDocs(
   if (queryTokens.length === 0 || docs.length === 0) return [];
 
   // 预分词 + df/avgLen 统计
-  const tokenized = docs.map(d => ({ doc: d, tokens: tokenize(d.text) }));
+  const tokenized = docs.map((d) => ({ doc: d, tokens: tokenize(d.text) }));
   const df = new Map<string, number>();
   let totalLen = 0;
   for (const t of tokenized) {
@@ -88,7 +88,7 @@ export function searchHistoryDocs(
   return scored
     .sort((a, b) => b.score - a.score)
     .slice(0, Math.max(1, topK))
-    .map(s => ({
+    .map((s) => ({
       sessionId: s.doc.sessionId,
       index: s.doc.index,
       role: s.doc.role,

@@ -4,25 +4,14 @@
 // TaskStore 总管索引解析，engine 注入 resolveSessionDir；支持 subagent 等隐藏分组目录），
 // 启动时全量加载到内存。
 
-import { t } from '../../core/i18n';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync } from 'node:fs';
 import { readdir as readdirAsync } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { safeSessionId, writeJsonStore } from '../filesys/store-io';
-import { atomicWriteFileAsync } from '../../utils/fs-atomic';
-import {
-  appendToolResultJournal,
-  clearToolResultJournal,
-  moveToolResultJournal,
-  readToolResultJournal,
-  recoverDanglingFromJournal,
-  removeToolResultJournal,
-  toolJournalPath,
-} from './tool-result-journal';
-import type { AgentMessage, RunStats } from '../contracts';
-import type { TodoItem } from '../tools/todo/shared/store';
-import type { PermissionMode } from '../safety/types';
+
+import { t } from '../../core/i18n';
 import type { Environment, Logger } from '../../core/types';
+import { atomicWriteFileAsync } from '../../utils/fs-atomic';
+import { SYSTEM_ERROR_MSG_NAME } from '../context/compiler/view-builder';
 import type {
   CompactionGuard,
   CompactionRecord,
@@ -35,7 +24,19 @@ import type {
   SessionMemoryState,
   SessionRulesState,
 } from '../context/types';
-import { SYSTEM_ERROR_MSG_NAME } from '../context/compiler/view-builder';
+import type { AgentMessage, RunStats } from '../contracts';
+import { safeSessionId, writeJsonStore } from '../filesys/store-io';
+import type { PermissionMode } from '../safety/types';
+import type { TodoItem } from '../tools/todo/shared/store';
+import {
+  appendToolResultJournal,
+  clearToolResultJournal,
+  moveToolResultJournal,
+  readToolResultJournal,
+  recoverDanglingFromJournal,
+  removeToolResultJournal,
+  toolJournalPath,
+} from './tool-result-journal';
 
 /** 上下文文件轨迹（与前端 ContextFile 对齐） */
 export interface ContextFile {
@@ -127,7 +128,7 @@ export interface Session {
 }
 
 /** 消息撤回（截断）恢复窗口：栈式存储，支持连续撤回多条消息后逐层恢复 */
-export interface TruncationInfo {
+interface TruncationInfo {
   /** 截断起点时间戳（目标用户消息的 timestamp；恢复时仅清除该时刻之后的软删除） */
   truncatedBeforeTimestamp: string;
   /** 文件回滚产生的 rollback entry id 列表（file-history redo 备份） */
@@ -507,10 +508,10 @@ export class SessionStore {
         }
         // 旧数据一次性清理：删除已废除的 skill 模式锚定消息
         const hasSkillInject = parsed.messages.some(
-          m => m.role === 'system' && m.name === 'skill-inject',
+          (m) => m.role === 'system' && m.name === 'skill-inject',
         );
         const cleanMessages = hasSkillInject
-          ? parsed.messages.filter(m => !(m.role === 'system' && m.name === 'skill-inject'))
+          ? parsed.messages.filter((m) => !(m.role === 'system' && m.name === 'skill-inject'))
           : parsed.messages;
         const dirty = parsed.systemPrompt !== undefined || hasSkillInject;
         const session: Session = {
@@ -560,8 +561,8 @@ export class SessionStore {
           ...(Array.isArray(parsed.lastTruncations)
             ? { lastTruncations: parsed.lastTruncations }
             : parsed.lastTruncation
-              // 旧单对象格式兼容：包装为单元素数组（栈）
-              ? { lastTruncations: [parsed.lastTruncation] }
+              ? // 旧单对象格式兼容：包装为单元素数组（栈）
+                { lastTruncations: [parsed.lastTruncation] }
               : {}),
           ...(typeof parsed.msgSeq === 'number' && Number.isFinite(parsed.msgSeq)
             ? { msgSeq: parsed.msgSeq }
@@ -591,7 +592,9 @@ export class SessionStore {
         // 剩余缺失才补错误占位，恢复配对（否则 session 复用时 provider 报 HTTP 400）
         const healedCount = healDanglingToolCalls(session.messages);
         if (healedCount > 0) {
-          this.logger.warn(t('agent.healedDanglingToolCalls', { count: healedCount }), { sessionId });
+          this.logger.warn(t('agent.healedDanglingToolCalls', { count: healedCount }), {
+            sessionId,
+          });
         }
         this.sessionFiles.set(session.id, {
           dir: this.sessionFiles.get(session.id)?.dir ?? FALLBACK_SESSION_DIR,
@@ -807,7 +810,7 @@ export class SessionStore {
     const list = session.contextFiles;
     const base = session.lastCwd ?? process.cwd();
     const key = this.pathKey(file.path, base);
-    const existing = list.find(f => this.pathKey(f.path, base) === key);
+    const existing = list.find((f) => this.pathKey(f.path, base) === key);
     if (existing) {
       existing.reason = file.reason;
     } else {
@@ -828,7 +831,7 @@ export class SessionStore {
     const list = session.contextFiles;
     const base = session.lastCwd ?? process.cwd();
     const oldKey = this.pathKey(oldAbs, base);
-    const matched = list.filter(f => this.pathKey(f.path, base) === oldKey);
+    const matched = list.filter((f) => this.pathKey(f.path, base) === oldKey);
     if (matched.length === 0) {
       list.push({ path: newAbs, reason: 'move' });
     } else {
@@ -906,7 +909,7 @@ export class SessionStore {
     // 已有同身份用户消息时直接复用，避免历史出现两份相同提问（模型复读/上下文错乱）。
     if (clientMessageId) {
       const existing = session.messages.find(
-        m => m.role === 'user' && m.clientMessageId === clientMessageId,
+        (m) => m.role === 'user' && m.clientMessageId === clientMessageId,
       );
       if (existing) return existing;
     }
@@ -1023,7 +1026,11 @@ export class SessionStore {
    * 之后的新 id 严格大于一切已存在的 id，永不回撞。
    */
   nextMsgSeq(session: Session): number {
-    if (typeof session.msgSeq !== 'number' || !Number.isFinite(session.msgSeq) || session.msgSeq < 0) {
+    if (
+      typeof session.msgSeq !== 'number' ||
+      !Number.isFinite(session.msgSeq) ||
+      session.msgSeq < 0
+    ) {
       let max = session.messages.length;
       for (const m of session.messages) {
         if (typeof m.messageId !== 'string') continue;

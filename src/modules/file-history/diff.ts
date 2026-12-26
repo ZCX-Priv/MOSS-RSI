@@ -32,7 +32,7 @@ export function computeAddedFileDiff(content: string): string | undefined {
   const lines = splitSnapshotLines(content);
   if (lines.length > MAX_DIFF_LINES) return undefined;
   if (lines.length === 0) return '';
-  return `@@ -0,0 +1,${lines.length} @@\n${lines.map(line => `+${line}`).join('\n')}\n`;
+  return `@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => `+${line}`).join('\n')}\n`;
 }
 
 /**
@@ -46,7 +46,7 @@ export function computeDeletedFileDiff(content: string): string | undefined {
   const lines = splitSnapshotLines(content);
   if (lines.length > MAX_DIFF_LINES) return undefined;
   if (lines.length === 0) return '';
-  return `@@ -1,${lines.length} +0,0 @@\n${lines.map(line => `-${line}`).join('\n')}\n`;
+  return `@@ -1,${lines.length} +0,0 @@\n${lines.map((line) => `-${line}`).join('\n')}\n`;
 }
 
 /**
@@ -79,7 +79,7 @@ export function computeLineDiff(before: string, after: string, contextLines = 3)
   if (hunks.length === 0) return '';
 
   // 格式化为 unified diff
-  return hunks.map(h => formatHunk(h)).join('\n') + '\n';
+  return hunks.map((h) => formatHunk(h)).join('\n') + '\n';
 }
 
 interface DiffLine {
@@ -121,7 +121,8 @@ function backtrackDiff(a: string[], b: string[], dp: number[][]): DiffLine[] {
     if (i > 0 && j > 0 && a[i - 1] === b[j - 1]) {
       // 相同行（context）
       result.push({ type: 'context', content: a[i - 1], oldLineNo: oldLine, newLineNo: newLine });
-      i--; j--;
+      i--;
+      j--;
       oldLine = i + 1;
       newLine = j + 1;
     } else if (j > 0 && (i === 0 || dp[i][j - 1] >= dp[i - 1][j])) {
@@ -191,9 +192,10 @@ function groupHunks(lines: DiffLine[], context: number): Hunk[] {
         break;
       }
     }
-    const trimmed = lastChangeIdx >= 0
-      ? currentHunk.slice(0, Math.min(currentHunk.length, lastChangeIdx + 1 + context))
-      : currentHunk;
+    const trimmed =
+      lastChangeIdx >= 0
+        ? currentHunk.slice(0, Math.min(currentHunk.length, lastChangeIdx + 1 + context))
+        : currentHunk;
     hunks.push(finalizeHunk(trimmed));
   }
 
@@ -213,8 +215,8 @@ function finalizeHunk(lines: DiffLine[]): Hunk {
   if (oldStart === 0) oldStart = 1;
   if (newStart === 0) newStart = 1;
 
-  const oldCount = lines.filter(l => l.type !== 'add').length;
-  const newCount = lines.filter(l => l.type !== 'del').length;
+  const oldCount = lines.filter((l) => l.type !== 'add').length;
+  const newCount = lines.filter((l) => l.type !== 'del').length;
 
   return { lines, oldStart, oldCount, newStart, newCount };
 }
@@ -222,7 +224,7 @@ function finalizeHunk(lines: DiffLine[]): Hunk {
 /** 格式化单个 hunk 为 unified diff 文本 */
 function formatHunk(h: Hunk): string {
   const header = `@@ -${h.oldStart},${h.oldCount} +${h.newStart},${h.newCount} @@`;
-  const body = h.lines.map(l => {
+  const body = h.lines.map((l) => {
     const prefix = l.type === 'add' ? '+' : l.type === 'del' ? '-' : ' ';
     return prefix + l.content;
   });

@@ -26,7 +26,7 @@ export function sanitizeMessages(msgs: readonly ContextMessage[]): SanitizeResul
   while (i < msgs.length) {
     const m = msgs[i];
     if (m.role === 'assistant' && m.toolCalls && m.toolCalls.length > 0) {
-      const expectedIds = new Set(m.toolCalls.map(tc => tc.id));
+      const expectedIds = new Set(m.toolCalls.map((tc) => tc.id));
       // 收集紧随其后的连续 tool 消息
       const toolResults: ContextMessage[] = [];
       let j = i + 1;
@@ -35,9 +35,9 @@ export function sanitizeMessages(msgs: readonly ContextMessage[]): SanitizeResul
         j++;
       }
       const foundIds = new Set(
-        toolResults.map(t => t.toolCallId).filter((id): id is string => typeof id === 'string'),
+        toolResults.map((t) => t.toolCallId).filter((id): id is string => typeof id === 'string'),
       );
-      const allCovered = [...expectedIds].every(id => foundIds.has(id));
+      const allCovered = [...expectedIds].every((id) => foundIds.has(id));
       if (allCovered) {
         out.push(m);
         for (const tr of toolResults) {
@@ -50,9 +50,13 @@ export function sanitizeMessages(msgs: readonly ContextMessage[]): SanitizeResul
         }
         strippedToolCalls++;
       }
-      droppedOrphanTools += toolResults.length - [...expectedIds].filter(id => foundIds.has(id)).length > 0
-        ? Math.max(0, toolResults.filter(t => !t.toolCallId || !expectedIds.has(t.toolCallId)).length)
-        : 0;
+      droppedOrphanTools +=
+        toolResults.length - [...expectedIds].filter((id) => foundIds.has(id)).length > 0
+          ? Math.max(
+              0,
+              toolResults.filter((t) => !t.toolCallId || !expectedIds.has(t.toolCallId)).length,
+            )
+          : 0;
       i = j;
       continue;
     }
@@ -74,7 +78,10 @@ export function sanitizeMessages(msgs: readonly ContextMessage[]): SanitizeResul
  * 2. 带 tool_calls 的 assistant 若缺对应 tool 结果则整组丢弃；
  * 3. 整组丢弃后可能为空 → 兜底保留最后一条。
  */
-export function alignWindowBoundaries(kept: ContextMessage[], active: readonly ContextMessage[]): ContextMessage[] {
+export function alignWindowBoundaries(
+  kept: ContextMessage[],
+  active: readonly ContextMessage[],
+): ContextMessage[] {
   const aligned = [...kept];
 
   // 1. 开头孤立 tool 结果
@@ -85,13 +92,13 @@ export function alignWindowBoundaries(kept: ContextMessage[], active: readonly C
   for (let i = aligned.length - 1; i >= 0; i--) {
     const m = aligned[i];
     if (m.role === 'assistant' && m.toolCalls && m.toolCalls.length > 0) {
-      const expectedIds = new Set(m.toolCalls.map(tc => tc.id));
+      const expectedIds = new Set(m.toolCalls.map((tc) => tc.id));
       let j = i + 1;
       while (j < aligned.length && aligned[j].role === 'tool') {
         j++;
       }
-      const foundIds = new Set(aligned.slice(i + 1, j).map(t => t.toolCallId));
-      const allCovered = [...expectedIds].every(id => foundIds.has(id));
+      const foundIds = new Set(aligned.slice(i + 1, j).map((t) => t.toolCallId));
+      const allCovered = [...expectedIds].every((id) => foundIds.has(id));
       if (!allCovered) {
         aligned.splice(i, j - i);
       }

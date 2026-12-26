@@ -1,16 +1,19 @@
-// tools/web/readable.ts
+// src/modules/tools/web/readable.ts
 // 基于 cheerio 的正文可读性提取（fetch 模式与搜索结果正文增强共用）。
 // 目标不是通用阅读器，而是把导航/广告/页脚/评论区剥掉，给 LLM 干净的正文。
 
-import * as cheerio from 'cheerio';
 import type { Cheerio } from 'cheerio';
+import * as cheerio from 'cheerio';
 import type { AnyNode } from 'domhandler';
+
 import { decodeHtmlEntities, normalizeWhitespace } from './html-extract';
 import { queryCoverage, queryTokens } from './search/clean';
 
-const NOISE_CLASS_PATTERN = /\b(ad|ads|advert|banner|cookie|popup|modal|share|social|related|recommend|sidebar|nav|menu|comment|breadcrumb|toolbar|subscribe|newsletter)\b/i;
+const NOISE_CLASS_PATTERN =
+  /\b(ad|ads|advert|banner|cookie|popup|modal|share|social|related|recommend|sidebar|nav|menu|comment|breadcrumb|toolbar|subscribe|newsletter)\b/i;
 
-const BOILERPLATE_PATTERN = /^(版权声明|免责声明|相关阅读|相关推荐|热门推荐|猜你喜欢|上一篇|下一篇|返回顶部|登录|注册|扫码|关注我们|联系我们|广告|下载APP|更多精彩|点击查看更多)/;
+const BOILERPLATE_PATTERN =
+  /^(版权声明|免责声明|相关阅读|相关推荐|热门推荐|猜你喜欢|上一篇|下一篇|返回顶部|登录|注册|扫码|关注我们|联系我们|广告|下载APP|更多精彩|点击查看更多)/;
 
 const CONTAINER_SELECTORS = [
   'article',
@@ -27,7 +30,7 @@ const CONTAINER_SELECTORS = [
   '.post',
 ];
 
-export interface ReadableResult {
+interface ReadableResult {
   title: string | null;
   text: string;
   quality: 'high' | 'low';
@@ -52,13 +55,20 @@ function linkDensityOf(element: Cheerio<AnyNode>, textLength: number): number {
 }
 
 function boilerplateRatioOf(text: string): number {
-  const lines = text.split('\n').map((line) => line.trim()).filter(Boolean);
+  const lines = text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
   if (lines.length === 0) return 0;
   const noise = lines.filter((line) => BOILERPLATE_PATTERN.test(line) || line.length <= 3).length;
   return noise / lines.length;
 }
 
-function scoreContainer(element: Cheerio<AnyNode>): { score: number; text: string; linkDensity: number } {
+function scoreContainer(element: Cheerio<AnyNode>): {
+  score: number;
+  text: string;
+  linkDensity: number;
+} {
   const rawHtml = element.html() ?? '';
   const text = toText(rawHtml);
   const linkDensity = linkDensityOf(element, text.length);
@@ -73,7 +83,9 @@ export function extractReadableText(html: string): ReadableResult {
   const $ = cheerio.load(html);
   const title = normalizeWhitespace($('title').first().text()) || null;
 
-  $('script, style, noscript, template, iframe, svg, canvas, form, header, footer, nav, aside').remove();
+  $(
+    'script, style, noscript, template, iframe, svg, canvas, form, header, footer, nav, aside',
+  ).remove();
   $('body *').each((_, node) => {
     const element = $(node);
     const identity = `${element.attr('class') ?? ''} ${element.attr('id') ?? ''}`;
@@ -114,9 +126,7 @@ export function extractReadableText(html: string): ReadableResult {
 
   const boilerplateRatio = boilerplateRatioOf(bestText);
   const quality: 'high' | 'low' =
-    bestText.length >= 300 && bestLinkDensity <= 0.55 && boilerplateRatio <= 0.4
-      ? 'high'
-      : 'low';
+    bestText.length >= 300 && bestLinkDensity <= 0.55 && boilerplateRatio <= 0.4 ? 'high' : 'low';
 
   return {
     title,
@@ -143,9 +153,11 @@ export function looksLikeChallengePage(html: string, status = 200): boolean {
   ) {
     return true;
   }
-  const title = normalizeWhitespace(html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? '').toLowerCase();
-  return ['captcha', '验证码', '人机验证', '请验证', 'access denied', 'too many requests'].some((keyword) =>
-    title.includes(keyword),
+  const title = normalizeWhitespace(
+    html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? '',
+  ).toLowerCase();
+  return ['captcha', '验证码', '人机验证', '请验证', 'access denied', 'too many requests'].some(
+    (keyword) => title.includes(keyword),
   );
 }
 

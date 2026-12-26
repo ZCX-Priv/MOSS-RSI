@@ -1,7 +1,7 @@
 {
   "name": "context",
-  "description": "上下文工具（action 分派）。action=compress：把一段已消费完的连续历史折叠成你亲自写的简报（范围用稳定 refs 指定；原文保留，可检索/可解压）。action=decompress：取回某个压缩块覆盖的原文（默认写临时文件返回路径，用 read 分页查看；inline=true 直返但受 token 限制）。action=search：检索会话历史（含已折叠原文，BM25；scope=current 本会话，scope=all 跨全部会话）。action=status：查看上下文用量、压缩块与可折叠候选区间。action=compact：交给引擎自动摘要压缩（旧行为，运行中可用）。",
-  "description_en": "Context tool (dispatched by action). action=compress: fold a consumed contiguous history range into a summary you write yourself (range specified by stable refs; originals are kept and searchable/decompressible). action=decompress: recover the originals covered by a context block (writes a temp file by default; inline=true returns text within token limits). action=search: BM25 search over conversation history including folded originals (scope=current or all). action=status: context usage, blocks and foldable candidate ranges. action=compact: engine-generated summary compaction (legacy, usable while running).",
+  "description": "上下文工具（action 分派）。action=compress：把一段已消费完的连续历史折叠成你亲自写的简报（范围用稳定 refs 指定；原文保留，可检索/可解压）。action=decompress：取回某个压缩块覆盖的原文（默认写临时文件返回路径，用 read 分页查看；inline=true 直返但受 token 限制）。action=sessions：列出全部会话（含隐藏的侧边对话/子代理/IM），用于跨会话查询。action=read：读取指定会话的历史消息（侧边对话默认读取父主会话；可传 sessionId 指定任意会话，支持 limit/before 分页）。action=search：检索会话历史（含已折叠原文，BM25；scope=current 本会话，scope=parent 侧边对话的父会话，scope=all 跨全部会话；也可传 sessionId 指定会话）。侧边对话会自动注入主会话的摘要与最近消息，更早细节或跨会话查询用本工具。action=status：查看上下文用量、压缩块与可折叠候选区间。action=compact：交给引擎自动摘要压缩（旧行为，运行中可用）。",
+  "description_en": "Context tool (dispatched by action). action=compress: fold a consumed contiguous history range into a summary you write yourself (range specified by stable refs; originals are kept and searchable/decompressible). action=decompress: recover the originals covered by a context block (writes a temp file by default; inline=true returns text within token limits). action=sessions: list all sessions (including hidden side chats, subagents and IM sessions) for cross-session queries. action=read: read history of a target session (side chats default to their parent main session; pass sessionId for any other session; supports limit/before paging). action=search: BM25 search over conversation history including folded originals (scope=current, scope=parent for a side chat's parent, scope=all across all sessions; or pass sessionId for a specific session). Side chats automatically receive the main session's summary and recent messages; use this tool for older details or cross-session queries. action=status: context usage, blocks and foldable candidate ranges. action=compact: engine-generated summary compaction (legacy, usable while running).",
   "icon": "layers",
   "annotations": {
     "readOnlyHint": false,
@@ -12,7 +12,7 @@
     "properties": {
       "action": {
         "type": "string",
-        "enum": ["compress", "decompress", "search", "status", "compact"],
+        "enum": ["compress", "decompress", "search", "sessions", "read", "status", "compact"],
         "description": "上下文操作",
         "description_en": "Context operation"
       },
@@ -58,9 +58,9 @@
       },
       "scope": {
         "type": "string",
-        "enum": ["current", "all"],
-        "description": "search：检索范围。current=本会话（含已折叠原文，默认）；all=跨全部会话",
-        "description_en": "search: current conversation (default) or all sessions"
+        "enum": ["current", "parent", "all"],
+        "description": "search：检索范围。current=本会话（含已折叠原文，默认）；parent=侧边对话的父主会话；all=跨全部会话（含隐藏会话）",
+        "description_en": "search: current conversation (default), parent main session of a side chat, or all sessions (including hidden)"
       },
       "includeCompacted": {
         "type": "boolean",
@@ -69,8 +69,8 @@
       },
       "includeTool": {
         "type": "boolean",
-        "description": "search：是否包含工具结果消息（默认 false，噪声较大）",
-        "description_en": "search: include tool-result messages (default false)"
+        "description": "search/read：是否包含工具结果消息（默认 false，噪声较大）",
+        "description_en": "search/read: include tool-result messages (default false)"
       },
       "topK": {
         "type": "integer",
@@ -78,6 +78,29 @@
         "maximum": 50,
         "description": "search：返回条数上限（默认 10，最大 50）",
         "description_en": "search: max results (default 10, max 50)"
+      },
+      "sessionId": {
+        "type": "string",
+        "description": "search/read：目标会话 id（任意会话，含隐藏会话）。read 缺省规则：侧边对话=父主会话，其它=当前会话；search 传入时优先于 scope",
+        "description_en": "search/read: target session id (any session, including hidden). For read, defaults to the parent main session in a side chat, otherwise the current session; for search it takes precedence over scope"
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50,
+        "description": "sessions 默认 30；read 默认 20（每次返回的最近消息条数，最大 50）",
+        "description_en": "sessions default 30; read default 20 (number of latest messages returned for read, max 50)"
+      },
+      "before": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "read：仅返回消息 index 小于该值的更早消息（用于分页向前读取）",
+        "description_en": "read: only return messages whose index is less than this value (for paging backward)"
+      },
+      "includeFolded": {
+        "type": "boolean",
+        "description": "read：是否包含已折叠/已压缩的原文消息（默认 true）",
+        "description_en": "read: include folded/compacted original messages (default true)"
       },
       "focus": {
         "type": "string",

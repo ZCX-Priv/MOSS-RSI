@@ -7,23 +7,39 @@
 
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+
 import { t } from '../../core/i18n';
 import type { ConfigService, Environment, Logger } from '../../core/types';
 import type { ComputerService } from '../contracts';
-import { BrowserBridgeServer, type BridgeEventPayload, type BridgeExtensionUpdate } from './bridge';
+import { type BridgeEventPayload, type BridgeExtensionUpdate, BrowserBridgeServer } from './bridge';
 import { BuiltinChromeManager } from './builtin';
+import { type CdpConnection } from './cdp';
 import { CdpBrowserManager } from './cdp-attach';
+import { buildUpdateManifest, packCrx } from './crx';
+import { ensureExtensionKey } from './extension-key';
+import {
+  applyExtensionPolicy,
+  buildMachinePolicyPayload,
+  cleanupElevatedPayload,
+  initExtensionPolicyFfi,
+  isPolicyWritable,
+  isUserInAdminGroup,
+  launchElevatedMachineInstall,
+  readExtensionPolicyStatus,
+  removeExtensionPolicy,
+} from './extension-policy';
 import { BrowserExtensionInstaller } from './installer';
-import { CdpConnection } from './cdp';
 import {
   buildSnapshot,
   captureScreenshot,
+  type CdpSession,
   clickElement,
   ConsoleBuffer,
   diffPercent,
   dragElement,
   enablePageDomains,
   evaluateExpression,
+  type FrameSignature,
   frameSignature,
   getPageInfo,
   holdKeys,
@@ -33,6 +49,7 @@ import {
   navigatePage,
   normalizeUrl,
   pressKey,
+  type ScreenshotResult,
   scrollPage,
   selectOption,
   typeInto,
@@ -40,11 +57,9 @@ import {
   waitCondition,
   waitForReady,
   waitStable as waitFrameStable,
-  type CdpSession,
-  type FrameSignature,
-  type ScreenshotResult,
 } from './page';
 import {
+  type BrowserDirs,
   detectInstalledBrowsers,
   downloadChromeForTesting,
   ensureBrowserDirs,
@@ -58,27 +73,13 @@ import {
   readCftMarker,
   resolveBrowserExecutable,
   seedExtension,
-  type BrowserDirs,
 } from './paths';
-import { ensureExtensionKey } from './extension-key';
-import { buildUpdateManifest, packCrx } from './crx';
 import {
-  applyExtensionPolicy,
-  buildMachinePolicyPayload,
-  cleanupElevatedPayload,
-  initExtensionPolicyFfi,
-  isPolicyWritable,
-  isUserInAdminGroup,
-  launchElevatedMachineInstall,
-  readExtensionPolicyStatus,
-  removeExtensionPolicy,
-} from './extension-policy';
-import {
-  GROUP_TITLE_PREFIX,
-  SessionGroupStore,
   createGroupId,
+  GROUP_TITLE_PREFIX,
   normalizeGroupName,
   type SessionGroupRecord,
+  SessionGroupStore,
 } from './session-groups';
 import type {
   BrowserCdpStatus,
@@ -87,17 +88,17 @@ import type {
   BrowserConsoleResult,
   BrowserDragOptions,
   BrowserEvaluateOptions,
-  BrowserExtensionStatus,
   BrowserExtensionInstallMethod,
+  BrowserExtensionStatus,
   BrowserFocusResult,
   BrowserFrameInfo,
   BrowserFrameWaitOptions,
   BrowserFrameWaitResult,
   BrowserHoldOptions,
   BrowserHoverOptions,
+  BrowserInstallerStatus,
   BrowserInstanceInfo,
   BrowserInstanceKind,
-  BrowserInstallerStatus,
   BrowserMacroResult,
   BrowserMacroStep,
   BrowserMacroStepResult,
@@ -123,24 +124,12 @@ import type {
   NativeTabInfo,
 } from './types';
 
-const BROWSER_MODES: ReadonlySet<BrowserMode> = new Set<BrowserMode>([
-  'builtin',
-  'extension',
-  'cdp',
-]);
+const BROWSER_MODE_PREFERENCES: ReadonlySet<BrowserModePreference> = new Set<BrowserModePreference>(
+  ['auto', 'builtin', 'extension', 'cdp'],
+);
 
-const BROWSER_MODE_PREFERENCES: ReadonlySet<BrowserModePreference> = new Set<BrowserModePreference>([
-  'auto',
-  'builtin',
-  'extension',
-  'cdp',
-]);
-
-const INSTALL_METHODS: ReadonlySet<BrowserExtensionInstallMethod> = new Set<BrowserExtensionInstallMethod>([
-  'auto',
-  'registry',
-  'ui',
-]);
+const INSTALL_METHODS: ReadonlySet<BrowserExtensionInstallMethod> =
+  new Set<BrowserExtensionInstallMethod>(['auto', 'registry', 'ui']);
 
 const DEFAULT_CONFIG: BrowserToolConfig = {
   enabled: true,
@@ -387,10 +376,13 @@ class ContextFrameSession implements CdpSession {
 
   private async ensureContextId(): Promise<number> {
     if (this.frame.contextId !== undefined) return this.frame.contextId;
-    const created = await this.root.send<{ executionContextId?: number }>('Page.createIsolatedWorld', {
-      frameId: this.frame.frameId,
-      worldName: 'moss_frame',
-    });
+    const created = await this.root.send<{ executionContextId?: number }>(
+      'Page.createIsolatedWorld',
+      {
+        frameId: this.frame.frameId,
+        worldName: 'moss_frame',
+      },
+    );
     if (typeof created.executionContextId !== 'number') {
       throw new Error('无法为 iframe 创建隔离执行上下文');
     }
@@ -428,7 +420,9 @@ class ContextFrameSession implements CdpSession {
         returnByValue: true,
       });
       const active =
-        isRecord(evaluated) && isRecord(evaluated.result) && typeof evaluated.result.value === 'object'
+        isRecord(evaluated) &&
+        isRecord(evaluated.result) &&
+        typeof evaluated.result.value === 'object'
           ? evaluated.result.value
           : null;
       const tag = isRecord(active) && typeof active.active === 'string' ? active.active : '';
@@ -529,7 +523,7 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export interface BrowserServiceDeps {
+interface BrowserServiceDeps {
   env: Environment;
   logger: Logger;
   config: ConfigService;
@@ -626,7 +620,11 @@ export class BrowserServiceImpl implements BrowserService {
       extensionDir: this.dirs.extension,
       getOptions: () => {
         const cfg = this.getToolConfig();
-        return { browserPath: cfg.browserPath, bridgePort: cfg.bridgePort, bridgeToken: cfg.bridgeToken };
+        return {
+          browserPath: cfg.browserPath,
+          bridgePort: cfg.bridgePort,
+          bridgeToken: cfg.bridgeToken,
+        };
       },
     });
 
@@ -732,7 +730,8 @@ export class BrowserServiceImpl implements BrowserService {
           DEFAULT_CONFIG.extensionInstallMethod,
         ),
         cdpEndpoint:
-          stringValue(raw.cdpEndpoint, DEFAULT_CONFIG.cdpEndpoint).trim() || DEFAULT_CONFIG.cdpEndpoint,
+          stringValue(raw.cdpEndpoint, DEFAULT_CONFIG.cdpEndpoint).trim() ||
+          DEFAULT_CONFIG.cdpEndpoint,
         timeoutMs: numberValue(raw.timeoutMs, DEFAULT_CONFIG.timeoutMs, 5000, 300_000),
         bridgePort: numberValue(raw.bridgePort, DEFAULT_CONFIG.bridgePort, 1024, 65535),
         bridgeToken: stringValue(raw.bridgeToken, DEFAULT_CONFIG.bridgeToken).trim(),
@@ -741,8 +740,18 @@ export class BrowserServiceImpl implements BrowserService {
           stringValue(raw.tabGroupTitle, DEFAULT_CONFIG.tabGroupTitle).trim() ||
           DEFAULT_CONFIG.tabGroupTitle,
         tabGroupColor: GROUP_COLORS.has(color) ? color : DEFAULT_CONFIG.tabGroupColor,
-        maxSnapshotNodes: numberValue(raw.maxSnapshotNodes, DEFAULT_CONFIG.maxSnapshotNodes, 100, 3000),
-        maxImageDimension: numberValue(raw.maxImageDimension, DEFAULT_CONFIG.maxImageDimension, 0, 4096),
+        maxSnapshotNodes: numberValue(
+          raw.maxSnapshotNodes,
+          DEFAULT_CONFIG.maxSnapshotNodes,
+          100,
+          3000,
+        ),
+        maxImageDimension: numberValue(
+          raw.maxImageDimension,
+          DEFAULT_CONFIG.maxImageDimension,
+          0,
+          4096,
+        ),
         browserPath: stringValue(raw.browserPath, DEFAULT_CONFIG.browserPath).trim(),
         autoDownloadChromeForTesting: booleanValue(
           raw.autoDownloadChromeForTesting,
@@ -992,9 +1001,7 @@ export class BrowserServiceImpl implements BrowserService {
     return status;
   }
 
-  async installExtension(
-    method?: BrowserExtensionInstallMethod,
-  ): Promise<BrowserInstallerStatus> {
+  async installExtension(method?: BrowserExtensionInstallMethod): Promise<BrowserInstallerStatus> {
     const cfg = this.getToolConfig();
     const preferred = method ?? cfg.extensionInstallMethod;
     this.installerMethod = preferred;
@@ -1229,7 +1236,8 @@ export class BrowserServiceImpl implements BrowserService {
       resolved = resolveBrowserExecutable(this.env, this.dirs, cfg.browserPath);
     }
     if (!resolved) {
-      this.builtinError = '未找到可用的 Chrome/Chromium；请在「设置 → 浏览器」下载 Chrome for Testing 或配置浏览器路径';
+      this.builtinError =
+        '未找到可用的 Chrome/Chromium；请在「设置 → 浏览器」下载 Chrome for Testing 或配置浏览器路径';
       return this.getStatus().builtin;
     }
 
@@ -1237,12 +1245,18 @@ export class BrowserServiceImpl implements BrowserService {
     if (!result.status.extensionLoaded && resolved.source !== 'chrome-for-testing') {
       const cft = readCftMarker(this.dirs);
       if (cft) {
-        result = await this.builtin.launch({ executable: cft.executable, source: 'chrome-for-testing' });
+        result = await this.builtin.launch({
+          executable: cft.executable,
+          source: 'chrome-for-testing',
+        });
       } else if (cfg.autoDownloadChromeForTesting) {
         await this.startChromeForTestingDownload();
         const downloaded = readCftMarker(this.dirs);
         if (downloaded) {
-          result = await this.builtin.launch({ executable: downloaded.executable, source: 'chrome-for-testing' });
+          result = await this.builtin.launch({
+            executable: downloaded.executable,
+            source: 'chrome-for-testing',
+          });
         }
       }
     }
@@ -1415,9 +1429,7 @@ export class BrowserServiceImpl implements BrowserService {
       }
       const synthetic = this.syntheticBuiltin();
       if (synthetic) return synthetic;
-      throw new Error(
-        this.builtinError ?? t('browser.builtinNotAvailable'),
-      );
+      throw new Error(this.builtinError ?? t('browser.builtinNotAvailable'));
     }
 
     if (wantExternal) {
@@ -1466,7 +1478,9 @@ export class BrowserServiceImpl implements BrowserService {
     }
     this.maybeReloadExtension(info);
     void this.adoptExistingTabs(info.id).catch((err: unknown) => {
-      this.logger.warn(`[browser] 恢复 AI 标签页失败: ${err instanceof Error ? err.message : String(err)}`);
+      this.logger.warn(
+        `[browser] 恢复 AI 标签页失败: ${err instanceof Error ? err.message : String(err)}`,
+      );
     });
   }
 
@@ -1494,11 +1508,9 @@ export class BrowserServiceImpl implements BrowserService {
     this.extensionReloadAt.set(info.extensionId, Date.now());
     this.reloadRequestedPairs.add(pairKey);
     setTimeout(() => {
-      void this.bridge
-        .send(info.id, 'extension.reload', {}, 5000)
-        .catch(() => {
-          // 旧版本扩展不支持该命令：由自动安装器/用户重启浏览器完成升级
-        });
+      void this.bridge.send(info.id, 'extension.reload', {}, 5000).catch(() => {
+        // 旧版本扩展不支持该命令：由自动安装器/用户重启浏览器完成升级
+      });
     }, 500);
   }
 
@@ -1635,10 +1647,7 @@ export class BrowserServiceImpl implements BrowserService {
     this.currentTabKey = key;
     this.sessionCurrentTab.set(ownerSessionId, key);
     if (record.windowId !== undefined) {
-      this.sessionWindowId.set(
-        this.windowKey(ownerSessionId, instanceId),
-        record.windowId,
-      );
+      this.sessionWindowId.set(this.windowKey(ownerSessionId, instanceId), record.windowId);
     }
     this.lastTargetKey = instanceId;
     this.lastAdoptedTab = { instanceId, tab: key, at: Date.now() };
@@ -1669,7 +1678,8 @@ export class BrowserServiceImpl implements BrowserService {
     if (tab.url) record.url = tab.url;
     if (tab.title) record.title = tab.title;
     record.active = tab.active;
-    const groupTitle = typeof tab.groupTitle === 'string' && tab.groupTitle ? tab.groupTitle : undefined;
+    const groupTitle =
+      typeof tab.groupTitle === 'string' && tab.groupTitle ? tab.groupTitle : undefined;
     const sessionId = record.ownerSessionId;
     const fixed = sessionId ? this.groups.get(sessionId) : null;
     const fixedTitle = fixed ? `${GROUP_TITLE_PREFIX}${fixed.name}` : undefined;
@@ -1681,7 +1691,12 @@ export class BrowserServiceImpl implements BrowserService {
       } else if (groupTitle && record.groupTitle && groupTitle !== record.groupTitle) {
         record.groupTitle = undefined;
         this.fallbackSessionCurrent(record);
-      } else if (!groupTitle && record.groupTitle && fixedTitle && record.groupTitle !== fixedTitle) {
+      } else if (
+        !groupTitle &&
+        record.groupTitle &&
+        fixedTitle &&
+        record.groupTitle !== fixedTitle
+      ) {
         // 旧扩展不返回标题：只在记录本身已不是固定标题时清理
         record.groupTitle = undefined;
         this.fallbackSessionCurrent(record);
@@ -1812,7 +1827,8 @@ export class BrowserServiceImpl implements BrowserService {
     if (keep.nativeTabId < 0) return;
     for (const [key, record] of Array.from(this.tabs.entries())) {
       if (key === keep.key) continue;
-      if (record.instanceId !== keep.instanceId || record.nativeTabId !== keep.nativeTabId) continue;
+      if (record.instanceId !== keep.instanceId || record.nativeTabId !== keep.nativeTabId)
+        continue;
       record.sessionCleanup.splice(0).forEach((fn) => fn());
       record.console.dispose();
       record.listeners.clear();
@@ -1892,22 +1908,20 @@ export class BrowserServiceImpl implements BrowserService {
       if (resolved.bridgeId) {
         const raw = await this.bridge.send(resolved.bridgeId, 'tabs.list', {}, 10_000);
         if (Array.isArray(raw)) {
-          return raw
-            .filter(isRecord)
-            .map((item) => ({
-              tab: `native:${String(item.tabId)}`,
-              instanceId: resolved.key,
-              instanceKind: resolved.kind,
-              browserName: resolved.browserName,
-              browserVersion: resolved.browserVersion,
-              nativeTabId: typeof item.tabId === 'number' ? item.tabId : -1,
-              ...(typeof item.windowId === 'number' ? { windowId: item.windowId } : {}),
-              groupId: typeof item.groupId === 'number' && item.groupId >= 0 ? item.groupId : null,
-              url: typeof item.url === 'string' ? item.url : '',
-              title: typeof item.title === 'string' ? item.title : '',
-              active: item.active === true,
-              createdAt: Date.now(),
-            }));
+          return raw.filter(isRecord).map((item) => ({
+            tab: `native:${String(item.tabId)}`,
+            instanceId: resolved.key,
+            instanceKind: resolved.kind,
+            browserName: resolved.browserName,
+            browserVersion: resolved.browserVersion,
+            nativeTabId: typeof item.tabId === 'number' ? item.tabId : -1,
+            ...(typeof item.windowId === 'number' ? { windowId: item.windowId } : {}),
+            groupId: typeof item.groupId === 'number' && item.groupId >= 0 ? item.groupId : null,
+            url: typeof item.url === 'string' ? item.url : '',
+            title: typeof item.title === 'string' ? item.title : '',
+            active: item.active === true,
+            createdAt: Date.now(),
+          }));
         }
       }
       return this.listTabInfos().filter((tab) => this.isKindAllowed(tab.instanceKind));
@@ -1980,9 +1994,7 @@ export class BrowserServiceImpl implements BrowserService {
   /** 会话固定分组记录（未命名返回 null） */
   getSessionGroup(sessionId: string): { id: string; name: string; title: string } | null {
     const record = this.groups.get(this.normalizeSessionId(sessionId));
-    return record
-      ? { id: record.id, name: record.name, title: this.groupTitleOf(record) }
-      : null;
+    return record ? { id: record.id, name: record.name, title: this.groupTitleOf(record) } : null;
   }
 
   getSessionGroupName(sessionId: string): string | null {
@@ -2038,9 +2050,7 @@ export class BrowserServiceImpl implements BrowserService {
       return;
     }
     const remaining = Array.from(this.tabs.values())
-      .filter(
-        (item) => item.ownerSessionId === sessionId && item.groupTitle === expectedTitle,
-      )
+      .filter((item) => item.ownerSessionId === sessionId && item.groupTitle === expectedTitle)
       .sort((a, b) => b.createdAt - a.createdAt)[0];
     if (remaining) this.sessionCurrentTab.set(sessionId, remaining.key);
     else this.sessionCurrentTab.delete(sessionId);
@@ -2219,7 +2229,7 @@ export class BrowserServiceImpl implements BrowserService {
     const only =
       live.length === 1
         ? live[0]
-        : live.find((item) => item.windowId === stableWindowId) ?? live[0];
+        : (live.find((item) => item.windowId === stableWindowId) ?? live[0]);
     if (only?.windowId !== undefined) {
       this.sessionWindowId.set(key, only.windowId);
     }
@@ -2398,7 +2408,9 @@ export class BrowserServiceImpl implements BrowserService {
     try {
       await this.ensureTabSession(record);
     } catch (err) {
-      this.logger.warn(`[browser] 标签页会话建立失败: ${err instanceof Error ? err.message : String(err)}`);
+      this.logger.warn(
+        `[browser] 标签页会话建立失败: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
 
     if (options.url) {
@@ -2581,8 +2593,7 @@ export class BrowserServiceImpl implements BrowserService {
         10_000,
       );
       if (isRecord(raw) && raw.skipped === true) {
-        const reason =
-          typeof raw.reason === 'string' && raw.reason ? raw.reason : '已跳过自动切换';
+        const reason = typeof raw.reason === 'string' && raw.reason ? raw.reason : '已跳过自动切换';
         return skipped(reason);
       }
     } catch (err) {
@@ -2600,7 +2611,12 @@ export class BrowserServiceImpl implements BrowserService {
       if (record.kind === 'cdp') {
         if (record.targetId) await this.cdp.closeTarget(record.targetId);
       } else if (record.instanceId !== 'builtin' && record.nativeTabId >= 0) {
-        await this.bridge.send(record.instanceId, 'tabs.close', { tabId: record.nativeTabId }, 10_000);
+        await this.bridge.send(
+          record.instanceId,
+          'tabs.close',
+          { tabId: record.nativeTabId },
+          10_000,
+        );
       } else if (record.targetId) {
         const cdp = this.builtin.getCdp();
         await cdp?.send('Target.closeTarget', { targetId: record.targetId });
@@ -2810,7 +2826,12 @@ export class BrowserServiceImpl implements BrowserService {
     }
 
     if (record.nativeTabId < 0) throw new Error(t('browser.targetNotFound', { tab: record.key }));
-    await this.bridge.send(record.instanceId, 'debugger.attach', { tabId: record.nativeTabId }, 10_000);
+    await this.bridge.send(
+      record.instanceId,
+      'debugger.attach',
+      { tabId: record.nativeTabId },
+      10_000,
+    );
     record.sessionDead = false;
     const session = new RelaySession(
       (method, params, childSessionId) =>
@@ -2826,11 +2847,7 @@ export class BrowserServiceImpl implements BrowserService {
           this.getToolConfig().timeoutMs,
         ),
       (handler, childSessionId) => {
-        const wrapped = (
-          method: string,
-          params: unknown,
-          eventSessionId?: string,
-        ): void => {
+        const wrapped = (method: string, params: unknown, eventSessionId?: string): void => {
           if (eventSessionId === childSessionId) handler(method, params);
         };
         record.listeners.add(wrapped);
@@ -2851,11 +2868,9 @@ export class BrowserServiceImpl implements BrowserService {
     if (record.focusEmulated) return;
     // 先置位避免并发重复发送；失败回滚，下次动作再试
     record.focusEmulated = true;
-    void session
-      .send('Emulation.setFocusEmulationEnabled', { enabled: true })
-      .catch(() => {
-        record.focusEmulated = false;
-      });
+    void session.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {
+      record.focusEmulated = false;
+    });
   }
 
   /**
@@ -3057,9 +3072,7 @@ export class BrowserServiceImpl implements BrowserService {
     try {
       const rects = await this.topFrameRects(record);
       const rectByUrl = new Map(
-        rects
-          .filter((item) => item.src)
-          .map((item) => [item.src.split('?')[0], item] as const),
+        rects.filter((item) => item.src).map((item) => [item.src.split('?')[0], item] as const),
       );
 
       // 1) 独立 target（跨站点 iframe / OOPIF）
@@ -3074,7 +3087,8 @@ export class BrowserServiceImpl implements BrowserService {
         targetCount = targets.targetInfos?.length ?? 0;
         const ids = new Set<string>();
         for (const info of targets.targetInfos ?? []) {
-          if (!isRecord(info) || info.type !== 'iframe' || typeof info.targetId !== 'string') continue;
+          if (!isRecord(info) || info.type !== 'iframe' || typeof info.targetId !== 'string')
+            continue;
           iframeTargets += 1;
           ids.add(info.targetId);
           const url = typeof info.url === 'string' ? info.url : '';
@@ -3328,11 +3342,9 @@ export class BrowserServiceImpl implements BrowserService {
     const child = this.createFrameSession(record, resolved, root);
     if (child !== root && !resolved.focusEmulated) {
       resolved.focusEmulated = true;
-      void child
-        .send('Emulation.setFocusEmulationEnabled', { enabled: true })
-        .catch(() => {
-          resolved.focusEmulated = false;
-        });
+      void child.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {
+        resolved.focusEmulated = false;
+      });
     }
     return { session: child, frame: resolved };
   }
@@ -3344,7 +3356,9 @@ export class BrowserServiceImpl implements BrowserService {
       const rects = await this.topFrameRects(record);
       const topKey = frame.topUrl?.split('?')[0];
       const match =
-        (topKey ? rects.find((item) => item.src && item.src.split('?')[0] === topKey) : undefined) ??
+        (topKey
+          ? rects.find((item) => item.src && item.src.split('?')[0] === topKey)
+          : undefined) ??
         rects.find(
           (item) =>
             frame.rect &&
@@ -3417,11 +3431,7 @@ export class BrowserServiceImpl implements BrowserService {
   }
 
   /** click/press_key 后若自动接管了新标签页，附加到返回值 */
-  private withOpenedTab(
-    info: BrowserPageInfo,
-    instanceId: string,
-    since: number,
-  ): BrowserPageInfo {
+  private withOpenedTab(info: BrowserPageInfo, instanceId: string, since: number): BrowserPageInfo {
     const adopted = this.lastAdoptedTab;
     if (!adopted || adopted.instanceId !== instanceId || adopted.at < since) return info;
     const record = this.tabs.get(adopted.tab);
@@ -3436,7 +3446,10 @@ export class BrowserServiceImpl implements BrowserService {
   // 页面操作
   // ==========================================================================
 
-  async navigate(tab: string | undefined, options: BrowserNavigateOptions): Promise<BrowserPageInfo> {
+  async navigate(
+    tab: string | undefined,
+    options: BrowserNavigateOptions,
+  ): Promise<BrowserPageInfo> {
     const record = await this.requireTab(tab);
     const session = await this.ensureTabSession(record);
     const cfg = this.getToolConfig();
@@ -3469,7 +3482,9 @@ export class BrowserServiceImpl implements BrowserService {
     }
     const frameSections: string[] = [];
     const frameLegend: string[] = [];
-    const oopifFrames = Array.from(record.frames.values()).filter((frame) => frame.mode === 'oopif');
+    const oopifFrames = Array.from(record.frames.values()).filter(
+      (frame) => frame.mode === 'oopif',
+    );
     const frameBudget = Math.max(60, Math.floor(budget / 2));
     for (let index = 0; index < oopifFrames.length && index < 3; index += 1) {
       const frame = oopifFrames[index];
@@ -3500,7 +3515,10 @@ export class BrowserServiceImpl implements BrowserService {
     await this.refreshRecordInfo(record);
     this.currentTabKey = record.key;
     const dialogs = record.dialogs.splice(0);
-    const dialogLines = dialogs.length > 0 ? `\n弹窗（已自动确认）：\n${dialogs.map((item) => `- ${item}`).join('\n')}\n` : '';
+    const dialogLines =
+      dialogs.length > 0
+        ? `\n弹窗（已自动确认）：\n${dialogs.map((item) => `- ${item}`).join('\n')}\n`
+        : '';
     const frameHint =
       frameLegend.length > 0
         ? `IFRAMES（ref 前缀 fN:M 可直接用于 click/type/select/hover/scroll）：\n${frameLegend.join('\n')}\n`
@@ -3584,7 +3602,9 @@ export class BrowserServiceImpl implements BrowserService {
     const routed = options.ref ? await this.routeFrameRef(record, options.ref) : null;
     const { session, frame } = routed ?? (await this.frameSession(record, options.frame));
     if (frame && options.selector) {
-      throw new Error('frame 内点击请使用 ref 或 x/y 坐标（frame 内 CSS 像素）；selector 仅适用于顶层页面');
+      throw new Error(
+        'frame 内点击请使用 ref 或 x/y 坐标（frame 内 CSS 像素）；selector 仅适用于顶层页面',
+      );
     }
     const refs = routed ? routed.refs : record.refs;
     let x = options.x;
@@ -3606,15 +3626,19 @@ export class BrowserServiceImpl implements BrowserService {
       until: started + 2500,
       sessionId: record.ownerSessionId ?? 'shared',
     });
-    await clickElement(session, {
-      ...(options.ref ? { ref: options.ref } : {}),
-      ...(options.selector ? { selector: options.selector } : {}),
-      ...(typeof x === 'number' ? { x } : {}),
-      ...(typeof y === 'number' ? { y } : {}),
-      ...(options.button ? { button: options.button } : {}),
-      ...(options.clickCount !== undefined ? { clickCount: options.clickCount } : {}),
-      ...(options.modifiers ? { modifiers: options.modifiers } : {}),
-    }, refs);
+    await clickElement(
+      session,
+      {
+        ...(options.ref ? { ref: options.ref } : {}),
+        ...(options.selector ? { selector: options.selector } : {}),
+        ...(typeof x === 'number' ? { x } : {}),
+        ...(typeof y === 'number' ? { y } : {}),
+        ...(options.button ? { button: options.button } : {}),
+        ...(options.clickCount !== undefined ? { clickCount: options.clickCount } : {}),
+        ...(options.modifiers ? { modifiers: options.modifiers } : {}),
+      },
+      refs,
+    );
     // 真实鼠标点击会把焦点送进 iframe（canvas），键盘输入可直接转发
     if (frame) frame.inputFocused = true;
     await this.refreshRecordInfo(record);
@@ -3625,10 +3649,14 @@ export class BrowserServiceImpl implements BrowserService {
     const record = await this.requireTab(tab);
     const routed = options.ref ? await this.routeFrameRef(record, options.ref) : null;
     const session = routed?.session ?? (await this.ensureTabSession(record));
-    await hoverElement(session, {
-      ...(options.ref ? { ref: options.ref } : {}),
-      ...(options.selector ? { selector: options.selector } : {}),
-    }, routed?.refs ?? record.refs);
+    await hoverElement(
+      session,
+      {
+        ...(options.ref ? { ref: options.ref } : {}),
+        ...(options.selector ? { selector: options.selector } : {}),
+      },
+      routed?.refs ?? record.refs,
+    );
     return this.pageResult(record);
   }
 
@@ -3636,20 +3664,27 @@ export class BrowserServiceImpl implements BrowserService {
     const record = await this.requireTab(tab);
     const routed = options.ref ? await this.routeFrameRef(record, options.ref) : null;
     const session = routed?.session ?? (await this.ensureTabSession(record));
-    await typeInto(session, {
-      ...(options.ref ? { ref: options.ref } : {}),
-      ...(options.selector ? { selector: options.selector } : {}),
-      text: options.text,
-      ...(options.replace !== undefined ? { replace: options.replace } : {}),
-      ...(options.submit !== undefined ? { submit: options.submit } : {}),
-    }, routed?.refs ?? record.refs);
+    await typeInto(
+      session,
+      {
+        ...(options.ref ? { ref: options.ref } : {}),
+        ...(options.selector ? { selector: options.selector } : {}),
+        text: options.text,
+        ...(options.replace !== undefined ? { replace: options.replace } : {}),
+        ...(options.submit !== undefined ? { submit: options.submit } : {}),
+      },
+      routed?.refs ?? record.refs,
+    );
     // typeInto 已对目标元素执行 DOM.focus：键盘输入可直接发送到该 frame
     if (routed) routed.frame.inputFocused = true;
     await this.refreshRecordInfo(record);
     return this.pageResult(record);
   }
 
-  async pressKey(tab: string | undefined, options: BrowserPressKeyOptions): Promise<BrowserPageInfo> {
+  async pressKey(
+    tab: string | undefined,
+    options: BrowserPressKeyOptions,
+  ): Promise<BrowserPageInfo> {
     const record = await this.requireTab(tab);
     const { session } = await this.frameSession(record, options.frame);
     const started = Date.now();
@@ -3727,9 +3762,18 @@ export class BrowserServiceImpl implements BrowserService {
         if (!action) throw new Error('步骤缺少 action');
         switch (action) {
           case 'wait': {
-            const ms = Math.max(0, Math.min(5000, Math.trunc(Number(step.wait_ms ?? step.ms ?? 0) || 0)));
+            const ms = Math.max(
+              0,
+              Math.min(5000, Math.trunc(Number(step.wait_ms ?? step.ms ?? 0) || 0)),
+            );
             await sleep(ms);
-            results.push({ index, action, ok: true, durationMs: Date.now() - stepStarted, detail: `wait ${ms}ms` });
+            results.push({
+              index,
+              action,
+              ok: true,
+              durationMs: Date.now() - stepStarted,
+              detail: `wait ${ms}ms`,
+            });
             break;
           }
           case 'key_down':
@@ -3754,7 +3798,10 @@ export class BrowserServiceImpl implements BrowserService {
                 : [];
             await this.hold(record.key, {
               keys,
-              durationMs: Math.max(0, Math.min(5000, Math.trunc(Number(step.duration_ms ?? 0) || 0))),
+              durationMs: Math.max(
+                0,
+                Math.min(5000, Math.trunc(Number(step.duration_ms ?? 0) || 0)),
+              ),
               ...(typeof step.frame === 'string' ? { frame: step.frame } : {}),
               ...(Array.isArray(step.modifiers) ? { modifiers: step.modifiers.map(String) } : {}),
             });
@@ -3816,7 +3863,9 @@ export class BrowserServiceImpl implements BrowserService {
               ...(typeof step.timeout_ms === 'number' ? { timeoutMs: step.timeout_ms } : {}),
               ...(typeof step.interval_ms === 'number' ? { intervalMs: step.interval_ms } : {}),
               ...(typeof step.threshold === 'number' ? { threshold: step.threshold } : {}),
-              ...(typeof step.stable_samples === 'number' ? { stableSamples: step.stable_samples } : {}),
+              ...(typeof step.stable_samples === 'number'
+                ? { stableSamples: step.stable_samples }
+                : {}),
             };
             const waited =
               action === 'wait_stable'
@@ -3868,15 +3917,22 @@ export class BrowserServiceImpl implements BrowserService {
     };
   }
 
-  async selectOption(tab: string | undefined, options: BrowserSelectOptions): Promise<BrowserPageInfo> {
+  async selectOption(
+    tab: string | undefined,
+    options: BrowserSelectOptions,
+  ): Promise<BrowserPageInfo> {
     const record = await this.requireTab(tab);
     const routed = options.ref ? await this.routeFrameRef(record, options.ref) : null;
     const session = routed?.session ?? (await this.ensureTabSession(record));
-    await selectOption(session, {
-      ...(options.ref ? { ref: options.ref } : {}),
-      ...(options.selector ? { selector: options.selector } : {}),
-      values: options.values,
-    }, routed?.refs ?? record.refs);
+    await selectOption(
+      session,
+      {
+        ...(options.ref ? { ref: options.ref } : {}),
+        ...(options.selector ? { selector: options.selector } : {}),
+        values: options.values,
+      },
+      routed?.refs ?? record.refs,
+    );
     if (routed) routed.frame.inputFocused = true;
     await this.refreshRecordInfo(record);
     return this.pageResult(record);
@@ -3886,11 +3942,15 @@ export class BrowserServiceImpl implements BrowserService {
     const record = await this.requireTab(tab);
     const routed = options.ref ? await this.routeFrameRef(record, options.ref) : null;
     const session = routed?.session ?? (await this.ensureTabSession(record));
-    await scrollPage(session, {
-      ...(options.ref ? { ref: options.ref } : {}),
-      ...(options.deltaX !== undefined ? { deltaX: options.deltaX } : {}),
-      ...(options.deltaY !== undefined ? { deltaY: options.deltaY } : {}),
-    }, routed?.refs ?? record.refs);
+    await scrollPage(
+      session,
+      {
+        ...(options.ref ? { ref: options.ref } : {}),
+        ...(options.deltaX !== undefined ? { deltaX: options.deltaX } : {}),
+        ...(options.deltaY !== undefined ? { deltaY: options.deltaY } : {}),
+      },
+      routed?.refs ?? record.refs,
+    );
     await this.refreshRecordInfo(record);
     return this.pageResult(record);
   }
@@ -3899,13 +3959,13 @@ export class BrowserServiceImpl implements BrowserService {
     const record = await this.requireTab(tab);
     const hasFrom = Boolean(
       options.fromRef ||
-        options.fromSelector ||
-        (typeof options.fromX === 'number' && typeof options.fromY === 'number'),
+      options.fromSelector ||
+      (typeof options.fromX === 'number' && typeof options.fromY === 'number'),
     );
     const hasTo = Boolean(
       options.toRef ||
-        options.toSelector ||
-        (typeof options.toX === 'number' && typeof options.toY === 'number'),
+      options.toSelector ||
+      (typeof options.toX === 'number' && typeof options.toY === 'number'),
     );
     if (!hasFrom || !hasTo) throw new Error(t('browserTool.dragNeedsOption'));
     const session = await this.ensureTabSession(record);
@@ -3949,16 +4009,20 @@ export class BrowserServiceImpl implements BrowserService {
     const record = await this.requireTab(tab);
     const session = await this.ensureTabSession(record);
     const cfg = this.getToolConfig();
-    await waitCondition(session, {
-      ...(options.waitMs !== undefined ? { waitMs: options.waitMs } : {}),
-      ...(options.selector ? { selector: options.selector } : {}),
-      ...(options.text ? { text: options.text } : {}),
-    }, {
-      timeoutMs: options.timeoutMs ?? cfg.timeoutMs,
-      maxSnapshotNodes: cfg.maxSnapshotNodes,
-      maxImageDimension: cfg.maxImageDimension,
-      allowEvaluate: cfg.allowEvaluate,
-    });
+    await waitCondition(
+      session,
+      {
+        ...(options.waitMs !== undefined ? { waitMs: options.waitMs } : {}),
+        ...(options.selector ? { selector: options.selector } : {}),
+        ...(options.text ? { text: options.text } : {}),
+      },
+      {
+        timeoutMs: options.timeoutMs ?? cfg.timeoutMs,
+        maxSnapshotNodes: cfg.maxSnapshotNodes,
+        maxImageDimension: cfg.maxImageDimension,
+        allowEvaluate: cfg.allowEvaluate,
+      },
+    );
     await this.refreshRecordInfo(record);
     return this.pageResult(record);
   }

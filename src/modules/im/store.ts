@@ -5,6 +5,7 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+
 import type { Logger } from '../../core/types';
 import { SYSTEM_SCOPE } from '../filesys/roots';
 import { migrateLegacyBotName } from './identity';
@@ -23,7 +24,7 @@ export function defaultBotOptions(): ImBotOptions {
 }
 
 /** 渠道合法性判断（避免外部传入未知渠道） */
-export function isImChannelId(value: string): value is ImChannelId {
+function isImChannelId(value: string): value is ImChannelId {
   return ['wechat-ilink', 'qq-official'].includes(value);
 }
 
@@ -54,14 +55,17 @@ export function normalizeOptions(value: unknown): ImBotOptions {
 }
 
 /** 表单字段归一化（仅用于手动构造机器人时校验必填项） */
-export function missingRequiredFields(fields: ImFormField[], credentials: Record<string, string>): string[] {
+export function missingRequiredFields(
+  fields: ImFormField[],
+  credentials: Record<string, string>,
+): string[] {
   return fields
-    .filter(field => field.required)
-    .filter(field => {
+    .filter((field) => field.required)
+    .filter((field) => {
       const value = credentials[field.key];
       return typeof value !== 'string' || value.trim() === '';
     })
-    .map(field => field.label);
+    .map((field) => field.label);
 }
 
 function normalizeBot(value: unknown): StoredImBot | null {
@@ -73,7 +77,8 @@ function normalizeBot(value: unknown): StoredImBot | null {
   const name = rawName ? migrateLegacyBotName(rawName) : '';
   const platformId = typeof source.platformId === 'string' ? source.platformId.trim() : '';
   const pairingCode = typeof source.pairingCode === 'string' ? source.pairingCode.trim() : '';
-  if (!botId || !name || !platformId || !/^\d{6}$/.test(pairingCode) || !isImChannelId(channel)) return null;
+  if (!botId || !name || !platformId || !/^\d{6}$/.test(pairingCode) || !isImChannelId(channel))
+    return null;
   const credentials: Record<string, string> = {};
   if (source.credentials && typeof source.credentials === 'object') {
     for (const [key, raw] of Object.entries(source.credentials as Record<string, unknown>)) {
@@ -115,16 +120,23 @@ export class ImBotStore {
       const source = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
       const list = Array.isArray(source.bots) ? source.bots : [];
       // 已下线渠道（飞书/钉钉/企微/OneBot）在启动时清理并写回文件
-      const retired = list.filter(item => RETIRED_CHANNELS.has(channelOf(item)));
-      const remaining = retired.length > 0 ? list.filter(item => !RETIRED_CHANNELS.has(channelOf(item))) : list;
+      const retired = list.filter((item) => RETIRED_CHANNELS.has(channelOf(item)));
+      const remaining =
+        retired.length > 0 ? list.filter((item) => !RETIRED_CHANNELS.has(channelOf(item))) : list;
       const bots = remaining.map(normalizeBot).filter((bot): bot is StoredImBot => bot !== null);
       this.document = { version: 1, bots };
       if (retired.length > 0) {
-        this.logger.info('im: 已移除下线渠道的机器人配置', { removed: retired.length, file: this.path });
+        this.logger.info('im: 已移除下线渠道的机器人配置', {
+          removed: retired.length,
+          file: this.path,
+        });
         await this.write(this.document);
       }
       if (bots.length !== remaining.length) {
-        this.logger.warn('im: 部分机器人配置无效，已忽略', { ignored: remaining.length - bots.length, file: this.path });
+        this.logger.warn('im: 部分机器人配置无效，已忽略', {
+          ignored: remaining.length - bots.length,
+          file: this.path,
+        });
       }
     } catch (err) {
       this.logger.error('im: 读取机器人配置失败，按空配置启动', {
@@ -136,28 +148,41 @@ export class ImBotStore {
   }
 
   list(): StoredImBot[] {
-    return this.document.bots.map(bot => ({ ...bot, credentials: { ...bot.credentials }, options: { ...bot.options } }));
+    return this.document.bots.map((bot) => ({
+      ...bot,
+      credentials: { ...bot.credentials },
+      options: { ...bot.options },
+    }));
   }
 
   get(botId: string): StoredImBot | null {
-    const bot = this.document.bots.find(item => item.botId === botId);
-    return bot ? { ...bot, credentials: { ...bot.credentials }, options: { ...bot.options } } : null;
+    const bot = this.document.bots.find((item) => item.botId === botId);
+    return bot
+      ? { ...bot, credentials: { ...bot.credentials }, options: { ...bot.options } }
+      : null;
   }
 
   getByPlatformId(channel: ImChannelId, platformId: string): StoredImBot | null {
-    const bot = this.document.bots.find(item => item.channel === channel && item.platformId === platformId);
-    return bot ? { ...bot, credentials: { ...bot.credentials }, options: { ...bot.options } } : null;
+    const bot = this.document.bots.find(
+      (item) => item.channel === channel && item.platformId === platformId,
+    );
+    return bot
+      ? { ...bot, credentials: { ...bot.credentials }, options: { ...bot.options } }
+      : null;
   }
 
   /** 保存（同 botId 覆盖；同渠道同 platformId 但 botId 不同 → 拒绝） */
   async save(bot: StoredImBot): Promise<StoredImBot> {
     const collision = this.document.bots.find(
-      item => item.channel === bot.channel && item.platformId === bot.platformId && item.botId !== bot.botId,
+      (item) =>
+        item.channel === bot.channel &&
+        item.platformId === bot.platformId &&
+        item.botId !== bot.botId,
     );
     if (collision) throw new Error('该平台账号已被另一个机器人占用');
     const next = { ...bot, updatedAt: new Date().toISOString() };
-    await this.mutate(bots => {
-      const index = bots.findIndex(item => item.botId === next.botId);
+    await this.mutate((bots) => {
+      const index = bots.findIndex((item) => item.botId === next.botId);
       if (index >= 0) bots[index] = next;
       else bots.push(next);
     });
@@ -167,8 +192,8 @@ export class ImBotStore {
   async remove(botId: string): Promise<StoredImBot | null> {
     const existing = this.get(botId);
     if (!existing) return null;
-    await this.mutate(bots => {
-      const index = bots.findIndex(item => item.botId === botId);
+    await this.mutate((bots) => {
+      const index = bots.findIndex((item) => item.botId === botId);
       if (index >= 0) bots.splice(index, 1);
     });
     return existing;
@@ -176,20 +201,26 @@ export class ImBotStore {
 
   private async mutate(mutator: (bots: StoredImBot[]) => void): Promise<void> {
     const operation = this.writeQueue.then(async () => {
-      const bots = this.document.bots.map(bot => ({ ...bot }));
+      const bots = this.document.bots.map((bot) => ({ ...bot }));
       mutator(bots);
       const document: ImBotsDocument = { version: 1, bots };
       await this.write(document);
       this.document = document;
     });
-    this.writeQueue = operation.then(() => undefined, () => undefined);
+    this.writeQueue = operation.then(
+      () => undefined,
+      () => undefined,
+    );
     await operation;
   }
 
   private async write(document: ImBotsDocument): Promise<void> {
     await mkdir(dirname(this.path), { recursive: true, mode: 0o700 });
     const temporary = `${this.path}.tmp`;
-    await writeFile(temporary, `${JSON.stringify(document, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+    await writeFile(temporary, `${JSON.stringify(document, null, 2)}\n`, {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
     await rename(temporary, this.path);
   }
 }

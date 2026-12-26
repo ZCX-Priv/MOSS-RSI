@@ -20,10 +20,7 @@ declare module 'word-extractor' {
     /** 批注（评论气泡）文本 */
     getAnnotations(): string;
     /** 文本框内容（includeBody/includeHeadersAndFooters 默认 true） */
-    getTextboxes(options?: {
-      includeBody?: boolean;
-      includeHeadersAndFooters?: boolean;
-    }): string;
+    getTextboxes(options?: { includeBody?: boolean; includeHeadersAndFooters?: boolean }): string;
   }
 
   class WordExtractor {

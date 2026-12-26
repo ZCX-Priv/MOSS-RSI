@@ -1,4 +1,4 @@
-// tools/write/index.ts
+// src/modules/tools/write/index.ts
 // write 工具调度层：参数校验 → 路径安全 → read-before-overwrite → 统一 track 备份 → 分派到 handler → 组装结果。
 // 元数据（name/description/icon/annotations/inputSchema/config）见同目录 tool.json。
 // handlers/ 子目录执行实际写入（流式原子写入 + diff + 哈希），shared/ 子目录提供流式写入/diff守卫等公共能力。
@@ -12,11 +12,12 @@
 // 6. BOM 保留 + 权限保留（流式写入层自动处理）
 // 7. 返回 unified diff（供 LLM 审视改动；大文件跳过时返回写入摘要）
 
+import { existsSync, statSync } from 'node:fs';
+
 import { t } from '../../../core/i18n';
 import { ServiceNames } from '../../../core/types';
-import { existsSync, statSync } from 'node:fs';
-import { computeAddedFileDiff } from '../../file-history/diff';
 import type { FileHistoryService, FilesysService } from '../../contracts';
+import { computeAddedFileDiff } from '../../file-history/diff';
 import type { ChangeTracker } from '../../file-history/types';
 import type { ToolContext, ToolResult } from '../types';
 import { writeText, type WriteTextResult } from './handlers/text';
@@ -58,10 +59,12 @@ export default {
     }
     const absPath = filesys.resolve(p.path, ctx.cwd);
     if (!absPath) {
-      return errorResult(t('fs.pathOutsideRoots', {
-        path: p.path,
-        roots: filesys.listRoots().length > 0 ? ` + ${filesys.listRoots().join(', ')}` : '',
-      }));
+      return errorResult(
+        t('fs.pathOutsideRoots', {
+          path: p.path,
+          roots: filesys.listRoots().length > 0 ? ` + ${filesys.listRoots().join(', ')}` : '',
+        }),
+      );
     }
 
     // 3. 路径类型预检查：若已存在且是目录则拒绝
@@ -69,9 +72,16 @@ export default {
     if (fileExists) {
       try {
         if (statSync(absPath).isDirectory()) {
-          return { content: [{ type: 'text', text: `Error: ${t('tools.pathIsDirectory', { path: absPath })}` }], isError: true };
+          return {
+            content: [
+              { type: 'text', text: `Error: ${t('tools.pathIsDirectory', { path: absPath })}` },
+            ],
+            isError: true,
+          };
         }
-      } catch { /* stat 失败不阻断 */ }
+      } catch {
+        /* stat 失败不阻断 */
+      }
     }
 
     // 4. 从 toolConfig 读取配置（无大小限制，write 不需要）
@@ -87,10 +97,12 @@ export default {
     if (fileExists && requireReadBeforeOverwrite && fileHistory) {
       if (!fileHistory.isRead(ctx.sessionId, absPath)) {
         return {
-          content: [{
-            type: 'text',
-            text: `Error: ${t('tools.readBeforeOverwriteRequired', { path: absPath })}\n${t('tools.writeReadFirst')}`,
-          }],
+          content: [
+            {
+              type: 'text',
+              text: `Error: ${t('tools.readBeforeOverwriteRequired', { path: absPath })}\n${t('tools.writeReadFirst')}`,
+            },
+          ],
           isError: true,
         };
       }
@@ -109,7 +121,8 @@ export default {
         });
       } catch (err) {
         ctx.logger.warn('write: track failed, undo will be unavailable', {
-          path: absPath, error: err instanceof Error ? err.message : String(err),
+          path: absPath,
+          error: err instanceof Error ? err.message : String(err),
         });
       }
     }
@@ -136,26 +149,36 @@ export default {
       try {
         // 新建文件没有 oldContent，writeText 不计算 diff；此处按写入内容补全量新增快照，
         // 供「文件变更」面板展示行级差异（不进入工具返回给 LLM 的文本，避免上下文浪费）。
-        const historyDiff = writeResult.diff
-          ?? (writeResult.operation === 'create' ? computeAddedFileDiff(p.content) : undefined);
+        const historyDiff =
+          writeResult.diff ??
+          (writeResult.operation === 'create' ? computeAddedFileDiff(p.content) : undefined);
         tracker.commit({
           hashAfter: writeResult.hash,
           bytesAfter: writeResult.bytes,
           diff: historyDiff,
         });
       } catch (err) {
-        ctx.logger.warn('write: commit failed', { path: absPath, error: err instanceof Error ? err.message : String(err) });
+        ctx.logger.warn('write: commit failed', {
+          path: absPath,
+          error: err instanceof Error ? err.message : String(err),
+        });
       }
     }
 
     // 9. 返回丰富结果
-    ctx.logger.info(t('tools.fileWritten', { path: absPath }), { bytes: writeResult.bytes, operation: writeResult.operation });
+    ctx.logger.info(t('tools.fileWritten', { path: absPath }), {
+      bytes: writeResult.bytes,
+      operation: writeResult.operation,
+    });
 
-    const summary = writeResult.operation === 'create'
-      ? t('tools.writeCreated', { path: absPath, bytes: writeResult.bytes })
-      : t('tools.writeOverwrote', { path: absPath, bytes: writeResult.bytes });
+    const summary =
+      writeResult.operation === 'create'
+        ? t('tools.writeCreated', { path: absPath, bytes: writeResult.bytes })
+        : t('tools.writeOverwrote', { path: absPath, bytes: writeResult.bytes });
     const diffSection = writeResult.diff ? `\n\n--- unified diff ---\n${writeResult.diff}` : '';
-    const backupNote = tracker?.receipt.backedUp ? t('tools.writeBackupNote', { path: tracker.receipt.backupPath ?? '' }) : '';
+    const backupNote = tracker?.receipt.backedUp
+      ? t('tools.writeBackupNote', { path: tracker.receipt.backupPath ?? '' })
+      : '';
 
     return {
       content: [{ type: 'text', text: summary + diffSection + backupNote }],

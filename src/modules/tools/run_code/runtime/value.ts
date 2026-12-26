@@ -10,8 +10,8 @@
 // 所有结构化值都会经过 sanitizeForJson，避免 Date/undefined 等导致调用失败。
 
 import type { ToolResult } from '../../types';
+import { type CodeValue, truncateToBytes } from './protocol';
 import { sanitizeForJson } from './sanitize';
-import { truncateToBytes, type CodeValue } from './protocol';
 
 /** 程序内可 catch 的工具失败（宿主回传为同 name 的错误） */
 export class ToolCallError extends Error {
@@ -35,7 +35,7 @@ export function toolResultText(result: ToolResult): string {
 }
 
 /** ToolResult 的图片路径部分（不含 base64） */
-export function toolResultImages(result: ToolResult): Array<{ path?: string; mimeType: string }> {
+function toolResultImages(result: ToolResult): Array<{ path?: string; mimeType: string }> {
   const out: Array<{ path?: string; mimeType: string }> = [];
   for (const c of result.content) {
     if (c.type !== 'image') continue;
@@ -76,17 +76,15 @@ export function toolResultToCodeValue(result: ToolResult): CodeValue {
 function tryParseJson(text: string): CodeValue | undefined {
   const trimmed = text.trim();
   if (!trimmed) return undefined;
-  if (
-    !(
-      trimmed.startsWith('{') ||
-      trimmed.startsWith('[') ||
-      trimmed.startsWith('"') ||
-      /^-?\d/.test(trimmed) ||
-      trimmed === 'true' ||
-      trimmed === 'false' ||
-      trimmed === 'null'
-    )
-  ) {
+  if (!(
+    trimmed.startsWith('{') ||
+    trimmed.startsWith('[') ||
+    trimmed.startsWith('"') ||
+    /^-?\d/.test(trimmed) ||
+    trimmed === 'true' ||
+    trimmed === 'false' ||
+    trimmed === 'null'
+  )) {
     return undefined;
   }
   try {

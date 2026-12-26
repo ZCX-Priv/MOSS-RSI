@@ -1,4 +1,4 @@
-// tools/mcp/index.ts
+// src/modules/tools/mcp/index.ts
 // mcp 工具 execute 逻辑：统一 MCP 工具，按 action 分派。
 //   list    —— 列出所有 MCP 服务器（含启用状态）及工具清单（可用 server 限定）
 //   call    —— 转发到指定 MCP 服务器的指定工具
@@ -8,15 +8,11 @@
 // 元数据见同目录 tool.json。
 
 import { t } from '../../../core/i18n';
-import type { ToolContext, ToolResult } from '../types';
-import type { MCPManager } from '../../contracts';
-import {
-  McpMarketError,
-  type McpMarketService,
-  type McpMarketSource,
-} from '../../mcp/market';
 import { ServiceNames } from '../../../core/types';
+import type { MCPManager } from '../../contracts';
+import { McpMarketError, type McpMarketService, type McpMarketSource } from '../../mcp/market';
 import { allowedMcpNames } from '../shared/workspace-access';
+import type { ToolContext, ToolResult } from '../types';
 
 interface McpParams {
   action?: string;
@@ -62,7 +58,9 @@ function runList(p: McpParams, ctx: ToolContext): ToolResult {
     } else {
       for (const s of servers) {
         const flag = s.enabled ? '' : ` [${t('tools.listMcpDisabledFlag')}]`;
-        lines.push(`- ${s.name} [${s.status}${flag}] (${t('tools.listMcpToolCount', { count: s.toolCount })})`);
+        lines.push(
+          `- ${s.name} [${s.status}${flag}] (${t('tools.listMcpToolCount', { count: s.toolCount })})`,
+        );
       }
     }
     lines.push('');
@@ -80,8 +78,13 @@ function runList(p: McpParams, ctx: ToolContext): ToolResult {
         lines.push(`[${serverName}]`);
         for (const tool of serverTools) {
           const title = tool.title ? ` "${tool.title}"` : '';
-          const destructive = tool.annotations?.destructiveHint === true ? ` [${t('tools.listMcpDestructiveFlag')}]` : '';
-          lines.push(`  - ${tool.name}${title}${destructive}: ${tool.description ?? t('tools.listMcpNoDescription')}`);
+          const destructive =
+            tool.annotations?.destructiveHint === true
+              ? ` [${t('tools.listMcpDestructiveFlag')}]`
+              : '';
+          lines.push(
+            `  - ${tool.name}${title}${destructive}: ${tool.description ?? t('tools.listMcpNoDescription')}`,
+          );
         }
       }
     }
@@ -91,7 +94,9 @@ function runList(p: McpParams, ctx: ToolContext): ToolResult {
       metadata: { serverCount: servers.length, toolCount: tools.length },
     };
   } catch (err) {
-    return errorText(t('tools.listMcpFailed', { message: err instanceof Error ? err.message : String(err) }));
+    return errorText(
+      t('tools.listMcpFailed', { message: err instanceof Error ? err.message : String(err) }),
+    );
   }
 }
 
@@ -118,8 +123,7 @@ async function runCall(p: McpParams, ctx: ToolContext): Promise<ToolResult> {
   try {
     // 超时：优先 toolConfig.timeout（config.tools.mcp），回退 config.mcp.callTimeoutMs（120s）
     const timeoutMs =
-      (typeof ctx.toolConfig?.timeout === 'number' ? ctx.toolConfig.timeout : undefined) ??
-      120000;
+      (typeof ctx.toolConfig?.timeout === 'number' ? ctx.toolConfig.timeout : undefined) ?? 120000;
     const maxResultChars =
       typeof ctx.toolConfig?.maxResultChars === 'number' &&
       Number.isFinite(ctx.toolConfig.maxResultChars) &&
@@ -133,12 +137,13 @@ async function runCall(p: McpParams, ctx: ToolContext): Promise<ToolResult> {
     // resource 完整数据收集（metadata 供前端渲染引用卡片）
     const resources = result.content
       .filter((c): c is Extract<typeof c, { type: 'resource' }> => c.type === 'resource')
-      .map(c => ({ uri: c.uri, mimeType: c.mimeType, text: c.text, blob: c.blob }));
-    const content = result.content.map(c => {
+      .map((c) => ({ uri: c.uri, mimeType: c.mimeType, text: c.text, blob: c.blob }));
+    const content = result.content.map((c) => {
       if (c.type === 'text') {
-        const text = c.text.length > maxResultChars
-          ? `${c.text.slice(0, maxResultChars)}\n…（已截断，共 ${c.text.length} 字符）`
-          : c.text;
+        const text =
+          c.text.length > maxResultChars
+            ? `${c.text.slice(0, maxResultChars)}\n…（已截断，共 ${c.text.length} 字符）`
+            : c.text;
         return { type: 'text' as const, text };
       }
       if (c.type === 'image') {
@@ -162,11 +167,13 @@ async function runCall(p: McpParams, ctx: ToolContext): Promise<ToolResult> {
       },
     };
   } catch (err) {
-    return errorText(t('tools.useMcpCallFailed', {
-      server: p.server,
-      tool: p.tool,
-      message: err instanceof Error ? err.message : String(err),
-    }));
+    return errorText(
+      t('tools.useMcpCallFailed', {
+        server: p.server,
+        tool: p.tool,
+        message: err instanceof Error ? err.message : String(err),
+      }),
+    );
   }
 }
 
@@ -185,12 +192,19 @@ function marketSource(p: McpParams): McpMarketSource {
 /** action=search：搜索/浏览 MCP 市场 */
 async function runMarketSearch(p: McpParams, ctx: ToolContext): Promise<ToolResult> {
   const market = resolveMarket(ctx);
-  if (!market) return errorText(`Error: ${t('tools.mcpMarketUnavailable', { message: 'service unavailable' })}`);
+  if (!market)
+    return errorText(
+      `Error: ${t('tools.mcpMarketUnavailable', { message: 'service unavailable' })}`,
+    );
   const configuredPageSize =
-    typeof ctx.toolConfig?.marketPageSize === 'number' && Number.isFinite(ctx.toolConfig.marketPageSize)
+    typeof ctx.toolConfig?.marketPageSize === 'number' &&
+    Number.isFinite(ctx.toolConfig.marketPageSize)
       ? Math.min(20, Math.max(1, Math.trunc(ctx.toolConfig.marketPageSize)))
       : 12;
-  const limit = Math.min(20, Math.max(1, typeof p.limit === 'number' ? Math.trunc(p.limit) : configuredPageSize));
+  const limit = Math.min(
+    20,
+    Math.max(1, typeof p.limit === 'number' ? Math.trunc(p.limit) : configuredPageSize),
+  );
   const keyword = typeof p.keyword === 'string' ? p.keyword.trim() : '';
   try {
     const result = await market.query({
@@ -221,7 +235,10 @@ async function runMarketSearch(p: McpParams, ctx: ToolContext): Promise<ToolResu
 /** action=info：查看市场条目的安装方式与 env 要求 */
 async function runMarketInfo(p: McpParams, ctx: ToolContext): Promise<ToolResult> {
   const market = resolveMarket(ctx);
-  if (!market) return errorText(`Error: ${t('tools.mcpMarketUnavailable', { message: 'service unavailable' })}`);
+  if (!market)
+    return errorText(
+      `Error: ${t('tools.mcpMarketUnavailable', { message: 'service unavailable' })}`,
+    );
   const marketId = typeof p.marketId === 'string' ? p.marketId.trim() : '';
   if (!marketId) return errorText(`Error: ${t('tools.mcpMarketIdRequired')}`);
   try {
@@ -238,7 +255,9 @@ async function runMarketInfo(p: McpParams, ctx: ToolContext): Promise<ToolResult
     lines.push('');
     lines.push('install options:');
     for (const option of detail.installOptions) {
-      const status = option.supported ? 'supported' : `unsupported (${option.unsupportedReason ?? '-'})`;
+      const status = option.supported
+        ? 'supported'
+        : `unsupported (${option.unsupportedReason ?? '-'})`;
       lines.push(`  [${option.index}] ${option.label} — ${status}`);
       if (option.command) {
         const args = (option.args ?? []).join(' ');
@@ -251,7 +270,9 @@ async function runMarketInfo(p: McpParams, ctx: ToolContext): Promise<ToolResult
       if (required.length > 0) lines.push(`      required env: ${required.join(', ')}`);
       if (optional.length > 0) lines.push(`      optional env: ${optional.join(', ')}`);
       for (const field of editable) {
-        const flags = [field.required ? 'required' : 'optional', field.secret ? 'secret' : ''].filter(Boolean).join(', ');
+        const flags = [field.required ? 'required' : 'optional', field.secret ? 'secret' : '']
+          .filter(Boolean)
+          .join(', ');
         const desc = field.description ? ` — ${field.description}` : '';
         const def = field.default ? ` (default: ${field.default})` : '';
         lines.push(`        ${field.name} [${flags}]${def}${desc}`);
@@ -279,7 +300,10 @@ async function runMarketInfo(p: McpParams, ctx: ToolContext): Promise<ToolResult
 /** action=install：安装市场条目并等待连接结果 */
 async function runMarketInstall(p: McpParams, ctx: ToolContext): Promise<ToolResult> {
   const market = resolveMarket(ctx);
-  if (!market) return errorText(`Error: ${t('tools.mcpMarketUnavailable', { message: 'service unavailable' })}`);
+  if (!market)
+    return errorText(
+      `Error: ${t('tools.mcpMarketUnavailable', { message: 'service unavailable' })}`,
+    );
   const marketId = typeof p.marketId === 'string' ? p.marketId.trim() : '';
   if (!marketId) return errorText(`Error: ${t('tools.mcpMarketIdRequired')}`);
   const env =

@@ -1,9 +1,9 @@
-// modules/server/routes/range.ts
+// src/modules/server/routes/range.ts
 // HTTP Range 头解析（纯函数，无副作用，便于单测）。
 // 仅支持单区间：bytes=start-end / bytes=start- / bytes=-suffix。
 // 返回 null 表示「无法解析 / 不适用」——调用方回退为完整响应（200），符合 RFC 7233 的宽松处理。
 
-export interface ByteRange {
+interface ByteRange {
   /** 起始偏移（含） */
   start: number;
   /** 结束偏移（含） */
