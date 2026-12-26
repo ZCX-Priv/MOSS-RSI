@@ -38,9 +38,9 @@ win:
     - target: portable
       arch: [x64]
   icon: build/icon.png
-  # 当前构建机无法访问 GitHub 下载 winCodeSign；跳过 rcedit/签名，
-  # 应用窗口与托盘图标仍由 Electron 自身加载。
-  signAndEditExecutable: false
+  # 跳过代码签名（不访问网络下载签名工具），但保留 electron-builder 内置 resedit
+  # 对 MOSS.exe 的图标与版本信息写入，确保开始菜单/任务栏/窗口/DevTools 均显示 MOSS 图标。
+  signExecutable: false
 
 nsis:
   artifactName: ${productName}-${version}-win-${arch}-setup.${ext}

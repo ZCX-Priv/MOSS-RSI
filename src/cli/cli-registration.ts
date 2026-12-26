@@ -1,7 +1,7 @@
 // src/cli/cli-registration.ts
-// 公开命令行入口注册：单一分发器 bin/moss.js + 平台 shell 别名。
-// - Windows：moss.cmd、PowerShell profile 标记块、cmd AutoRun DOSKEY 宏；
-// - POSIX：moss 与 moss:tui / moss:gui / moss:webui 可执行 shim。
+// 公开命令行入口注册：单一分发器 bin/moss.js + 平台 shell 入口。
+// - Windows：moss.cmd、PowerShell profile 标记块（function moss），并清理旧冒号别名；
+// - POSIX：moss 可执行 shim（moss tui / moss gui / moss webui 由参数分发），并清理旧冒号 shim。
 // 所有外部副作用（PATH/AutoRun 读写/通知）均可注入，供单测在临时目录运行。
 
 import { spawnSync } from 'node:child_process';
@@ -12,6 +12,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
@@ -95,23 +96,32 @@ function runPowerShell(
   return { status: result.status, stdout: typeof result.stdout === 'string' ? result.stdout : '' };
 }
 
+/** 解码 PowerShell 输出的 UTF-8 Base64 文本（规避中文 Windows 控制台代码页乱码）。 */
+function decodeBase64Utf8(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  try {
+    const decoded = Buffer.from(trimmed, 'base64').toString('utf8');
+    return decoded.includes('\uFFFD') ? null : decoded;
+  } catch {
+    return null;
+  }
+}
+
 // ============================================================================
 // Windows 默认实现（真实注册表 / PowerShell）
 // ============================================================================
 
 function defaultReadUserPath(): string | null {
-  const result = spawnSync('reg', ['query', 'HKCU\\Environment', '/v', 'Path'], {
-    encoding: 'utf8',
-    windowsHide: true,
-    timeout: 5000,
-  });
-  if (result.status !== 0 || !result.stdout) return null;
-  const lines = result.stdout.split(/\r?\n/);
-  for (const line of lines) {
-    const match = /^\s*Path\s+REG_\w+\s+(.*)$/i.exec(line);
-    if (match) return match[1]?.trim() ?? '';
-  }
-  return null;
+  const script = [
+    "$ErrorActionPreference = 'SilentlyContinue'",
+    "$value = [Environment]::GetEnvironmentVariable('Path', 'User')",
+    'if ($null -eq $value) { exit 0 }',
+    '[Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($value)))',
+  ].join('\n');
+  const result = runPowerShell(script, 5000);
+  if (result.status !== 0) return null;
+  return decodeBase64Utf8(result.stdout);
 }
 
 function defaultWriteUserPath(value: string): boolean {
@@ -198,13 +208,7 @@ function ensureWindowsUserPath(shimDir: string, ops: WindowsRegistryOps): boolea
 
 function buildPowerShellBlock(shimPath: string): string {
   const quoted = quotePowerShellSingle(shimPath);
-  return [
-    POWER_SHELL_BEGIN,
-    `function moss:tui { & '${quoted}' 'moss:tui' @args }`,
-    `function moss:gui { & '${quoted}' 'moss:gui' @args }`,
-    `function moss:webui { & '${quoted}' 'moss:webui' @args }`,
-    POWER_SHELL_END,
-  ].join('\r\n');
+  return [POWER_SHELL_BEGIN, `function moss { & '${quoted}' @args }`, POWER_SHELL_END].join('\r\n');
 }
 
 function updatePowerShellProfile(profilePath: string, block: string): void {
@@ -234,27 +238,37 @@ function resolveDocumentsDir(home: string, options: ShellRegistrationOptions): s
     return join(home, 'Documents');
   }
   try {
-    const result = spawnSync(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-Command', '[Environment]::GetFolderPath("MyDocuments")'],
-      { encoding: 'utf8', windowsHide: true, timeout: 5000 },
-    );
-    const resolved = typeof result.stdout === 'string' ? result.stdout.trim() : '';
-    if (result.status === 0 && resolved) return resolved;
+    const script = [
+      "$ErrorActionPreference = 'SilentlyContinue'",
+      "$path = [Environment]::GetFolderPath('MyDocuments')",
+      'if ($path) { [Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($path))) }',
+    ].join('\n');
+    const result = runPowerShell(script, 5000);
+    const resolved = result.status === 0 ? decodeBase64Utf8(result.stdout) : null;
+    if (resolved) return resolved;
   } catch {
     // 回退默认路径
   }
   return join(home, 'Documents');
 }
 
+/** 覆盖旧版 cmd 别名文件（清除遗留的 doskey 冒号宏）；空格子命令无需额外宏。 */
 function buildWindowsAliasesCmd(): string {
   return [
     '@echo off',
-    'doskey moss:tui="%~dp0moss.cmd" moss:tui $*',
-    'doskey moss:gui="%~dp0moss.cmd" moss:gui $*',
-    'doskey moss:webui="%~dp0moss.cmd" moss:webui $*',
+    'rem MOSS CLI: use "moss tui", "moss gui", "moss webui" (space subcommands).',
     '',
   ].join('\r\n');
+}
+
+/** 从 cmd AutoRun 中精确移除旧版本写入的 MOSS 别名调用片段。 */
+function stripAutoRunInvoke(value: string, invoke: string): string {
+  if (value === invoke) return '';
+  const suffix = ` & ${invoke}`;
+  if (value.endsWith(suffix)) return value.slice(0, -suffix.length);
+  const prefix = `${invoke} & `;
+  if (value.startsWith(prefix)) return value.slice(prefix.length);
+  return value;
 }
 
 function registerWindows(options: ShellRegistrationOptions): ShellRegistrationResult {
@@ -289,13 +303,13 @@ function registerWindows(options: ShellRegistrationOptions): ShellRegistrationRe
     write: defaultWriteAutoRun,
   };
   const currentAutoRun = autoRunOps.read();
-  let autoRunError = false;
-  if (!currentAutoRun || !currentAutoRun.value.includes(aliasPath)) {
+  if (currentAutoRun && currentAutoRun.value.includes(aliasPath)) {
     const invoke = `if exist "${aliasPath}" call "${aliasPath}"`;
-    const existing = currentAutoRun?.value.trim() ?? '';
-    const nextValue = existing ? `${existing} & ${invoke}` : invoke;
-    const ok = autoRunOps.write(nextValue, currentAutoRun?.type ?? 'REG_SZ');
-    if (!ok) autoRunError = true;
+    const nextValue = stripAutoRunInvoke(currentAutoRun.value, invoke);
+    if (nextValue !== currentAutoRun.value) {
+      // 清理旧版 cmd 冒号别名调用：失败不阻断命令注册。
+      autoRunOps.write(nextValue, currentAutoRun.type);
+    }
   }
 
   const registryOps: WindowsRegistryOps = options.registry ?? {
@@ -305,14 +319,6 @@ function registerWindows(options: ShellRegistrationOptions): ShellRegistrationRe
   };
   const pathUpdated = ensureWindowsUserPath(shimDir, registryOps);
 
-  if (autoRunError) {
-    return {
-      ok: false,
-      shimPath,
-      pathUpdated,
-      message: `已安装 moss 命令：${shimPath}，但 cmd AutoRun 别名注册失败`,
-    };
-  }
   return {
     ok: true,
     shimPath,
@@ -357,11 +363,13 @@ function registerPosix(options: ShellRegistrationOptions): ShellRegistrationResu
     `#!/bin/sh\n${envLines.join(' ')} exec ${quoteSh(options.bunPath)} ${quoteSh(options.mossJsPath)} "$@"\n`,
   );
 
+  // 清理旧版本遗留的冒号命令 shim（现统一为 `moss tui` 等空格子命令）。
   for (const token of ['moss:tui', 'moss:gui', 'moss:webui']) {
-    writeExecutable(
-      join(shimDir, token),
-      `#!/bin/sh\nexec ${quoteSh(shimPath)} ${quoteSh(token)} "$@"\n`,
-    );
+    try {
+      rmSync(join(shimDir, token), { force: true });
+    } catch {
+      // 清理失败不影响 CLI 注册
+    }
   }
 
   if (

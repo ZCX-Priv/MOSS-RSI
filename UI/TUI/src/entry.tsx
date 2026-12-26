@@ -12,29 +12,30 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import React from 'react';
+import React, { type ReactNode } from 'react';
 
+import { type BackendNotice, ensureBackendTarget } from './api/autostart';
+import { MossHttpClient } from './api/http';
+import { MossWsClient } from './api/ws';
 import { setActiveBrand } from './branding';
 import { PermissionStore } from './channel/permissions';
 import { QuestionStore } from './channel/questions';
+import { BootScreen } from './components/BootScreen';
 import { ChatErrorBoundary } from './components/ChatErrorBoundary';
 import { ThemeProvider } from './components/design-system/ThemeProvider';
 import { MossMark } from './components/MossMark';
 import { PageMargin } from './components/PageMargin';
-import { isLang, type Lang, setLang } from './i18n';
+import { isLang, type Lang, setLang, t } from './i18n';
 import { setFatalErrorSink } from './ink/update-overflow-guard';
 import { appendCrashLog, serializeCrashDetail } from './lib/crash-detail';
 import { logError } from './lib/log';
-import { ensureBackendTarget } from './api/autostart';
-import { createTuiRuntime } from './view/runtime';
-import { MossHttpClient } from './api/http';
-import { MossWsClient } from './api/ws';
+import { Chat } from './screens/Chat';
 import { readTuiPrefs } from './store/prefs';
 import { mossDataDir } from './store/prefs';
-import { Chat } from './screens/Chat';
 import { applyPageMargin, normalizePageMargin } from './tui-display-prefs';
 import { render } from './ui';
 import { AlternateScreen, Box, Text } from './ui';
+import { createTuiRuntime } from './view/runtime';
 
 interface CliArgs {
   api?: string;
@@ -150,18 +151,74 @@ async function main(): Promise<void> {
     process.stderr.write('[moss-tui] 需要交互式终端（TTY）。管道/重定向模式下请改用 --probe。\n');
     process.exit(1);
   }
+  const prefs = readTuiPrefs();
+  const lang = args.lang ?? prefs.lang ?? readBackendLang();
+  setLang(lang);
+
+  const interactive = !args.probe && args.probeSend === undefined;
+  const fullscreen = resolveFullscreen(args, prefs);
+  const theme = args.theme ?? prefs.theme ?? 'moss-night';
+  const rootNode = (content: ReactNode): React.ReactElement =>
+    React.createElement(ThemeProvider, {
+      theme,
+      children: fullscreen ? React.createElement(AlternateScreen, null, content) : content,
+    });
+
+  let instanceRef: Awaited<ReturnType<typeof render>> | undefined;
+  let bootStatus = t('boot-starting-kernel');
+  if (interactive) {
+    // PageMargin / 品牌都是模块级 store，PageMargin 组件在 Chat 之上读取它们，
+    // 所以必须在首帧之前写入（否则首帧是无页边距的布局，第二帧才跳变）。
+    applyPageMargin(normalizePageMargin(prefs.pageMargin ?? 'normal'));
+    setActiveBrand('moss');
+    // 启动内核步骤：先展示启动画面，等后端可及 + 实时通道就绪后再进入交互界面。
+    instanceRef = await render(rootNode(React.createElement(BootScreen, { status: bootStatus })), {
+      exitOnCtrlC: false,
+      patchConsole: false,
+    });
+    setFatalErrorSink((error) => {
+      const err = error instanceof Error ? error : new Error(String(error));
+      if (instanceRef !== undefined) return instanceRef.recoverFromError(err);
+      try {
+        logError(err);
+        appendCrashLog(serializeCrashDetail(err));
+      } catch {
+        // Diagnostics must never escalate.
+      }
+      return true;
+    });
+  }
+  const showBootStatus = (status: string): void => {
+    if (!interactive || instanceRef === undefined || status === bootStatus) return;
+    bootStatus = status;
+    instanceRef.rerender(rootNode(React.createElement(BootScreen, { status: bootStatus })));
+  };
+  const bootStatusOfNotice = (notice: BackendNotice): string => {
+    if (notice.kind === 'autostart') return t('boot-auto-starting-kernel');
+    if (notice.kind === 'waiting') return t('boot-waiting-kernel');
+    return bootStatus;
+  };
+
   // 后端解析：显式 --api → PID 文件 → 自动拉起（见 backend-autostart.ts）。
-  const resolution = await ensureBackendTarget(args.api);
+  let resolution: Awaited<ReturnType<typeof ensureBackendTarget>>;
+  try {
+    resolution = await ensureBackendTarget(
+      args.api,
+      interactive
+        ? { onNotice: (notice) => showBootStatus(bootStatusOfNotice(notice)) }
+        : undefined,
+    );
+  } catch (error) {
+    instanceRef?.unmount();
+    throw error;
+  }
   if (resolution.target === undefined) {
+    instanceRef?.unmount();
     process.stderr.write(`[moss-tui] ${resolution.error ?? '未找到可用的 MOSS 后端。'}\n`);
     process.exit(1);
   }
   const backend = resolution.target;
   const http = new MossHttpClient(backend);
-
-  const prefs = readTuiPrefs();
-  const lang = args.lang ?? prefs.lang ?? readBackendLang();
-  setLang(lang);
 
   if (args.probe) {
     const ws = new MossWsClient({ url: `ws://127.0.0.1:${backend.port}/ws`, onMessage: () => {} });
@@ -272,12 +329,9 @@ async function main(): Promise<void> {
   });
   channelRef = channel;
 
-  let instanceRef: Awaited<ReturnType<typeof render>> | undefined;
-  const fullscreen = resolveFullscreen(args, prefs);
-  // PageMargin / 品牌都是模块级 store，PageMargin 组件在 Chat 之上读取它们，
-  // 所以必须在首帧之前写入（否则首帧是无页边距的布局，第二帧才跳变）。
-  applyPageMargin(normalizePageMargin(prefs.pageMargin ?? 'normal'));
-  setActiveBrand('moss');
+  const instance = instanceRef;
+  if (instance === undefined) throw new Error('interactive render not initialized');
+  showBootStatus(t('boot-connecting-kernel'));
   const chatNode = React.createElement(Chat, {
     channel,
     questionStore,
@@ -305,29 +359,11 @@ async function main(): Promise<void> {
     },
     React.createElement(PageMargin, null, chatNode),
   );
-  const instance = await render(
-    React.createElement(ThemeProvider, {
-      theme: args.theme ?? prefs.theme ?? 'moss-night',
-      children: fullscreen ? React.createElement(AlternateScreen, null, body) : body,
-    }),
-    { exitOnCtrlC: false, patchConsole: false },
-  );
-  instanceRef = instance;
-  // 渲染进程级异常兜底：默认接管并恢复 TUI（写 crash.log + 重新调度绘制），
-  // 不再 rethrow 导致进程退出/终端窗口消失。
-  setFatalErrorSink((error) => {
-    const err = error instanceof Error ? error : new Error(String(error));
-    if (instanceRef !== undefined) return instanceRef.recoverFromError(err);
-    try {
-      logError(err);
-      appendCrashLog(serializeCrashDetail(err));
-    } catch {
-      // Diagnostics must never escalate.
-    }
-    return true;
-  });
 
+  // channel.start() 已等待 WebSocket OPEN 与初始数据拉取；完成后在同一根节点内
+  // 用 Chat 替换 BootScreen（ThemeProvider / AlternateScreen 不卸载，不闪屏）。
   await channel.start();
+  instance.rerender(rootNode(body));
   await instance.waitUntilExit();
   channel.releaseContributions();
 }

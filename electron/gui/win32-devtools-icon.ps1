@@ -7,16 +7,16 @@ param(
   [int]$Dark = -1,
   [switch]$Server
 )
-# 将 MOSS 窗口外观应用到内部 DevTools 原生窗口：
-# - 将源窗口 HICON（MOSS 主窗口）复制到 DevTools 窗口（Electron 43 会让它们的图标为空）；
-# - 通过 DwmSetWindowAttribute（DWMWA_USE_IMMERSIVE_DARK_MODE）设置原生标题栏深/浅色模式
-#   并强制立即重绘非客户区帧，即使窗口处于非活动状态；
-# - -Server 模式保持一个常驻进程（C# 已编译），从 stdin 读取按行命令：
+# Apply MOSS window chrome (DevTools native window):
+# - copy source HICON (MOSS main window) to DevTools window (Electron 43 leaves it empty);
+# - DwmSetWindowAttribute(DWMWA_USE_IMMERSIVE_DARK_MODE) -> dark/light native titlebar
+#   + non-client repaint (inactive window too);
+# - -Server: resident process (C# precompiled), stdin lines ->
 #   SETCLASS <sourceHwnd>
 #   APPLY <pid> <sourceHwnd> <titleHex> <setIcon> <dark>
 #   WATCH <pid> <sourceHwnd> <titleHex> <dark> <timeoutMs>
 #   QUIT
-# -Dark：-1 = 跳过，0 = 浅色标题栏，1 = 深色标题栏。-SetIcon：1 = 复制图标，0 = 跳过图标。
+# -Dark: -1 = skip, 0 = light, 1 = dark. -SetIcon: 1 = copy icon, 0 = skip.
 Add-Type -TypeDefinition @"
 using System;
 using System.Text;

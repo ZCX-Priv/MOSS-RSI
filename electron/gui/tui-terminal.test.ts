@@ -15,7 +15,7 @@ function decodeEncodedCommand(args: string[]): string {
 }
 
 describe('tui-terminal 启动计划', () => {
-  test('Windows 优先使用 Windows Terminal 并携带 moss:tui', () => {
+  test('Windows 优先使用 Windows Terminal 并携带 tui 子命令', () => {
     const dir = mkdtempSync(join(tmpdir(), 'moss-tui-terminal-'));
     try {
       writeFileSync(join(dir, 'wt.exe'), '', 'utf8');
@@ -27,7 +27,11 @@ describe('tui-terminal 启动计划', () => {
       });
       expect(plan?.cmd).toBe(join(dir, 'wt.exe'));
       expect(plan?.args).toContain('new-tab');
-      expect(decodeEncodedCommand(plan?.args ?? [])).toContain("'moss:tui'");
+      expect(plan?.args).not.toContain('-NoExit');
+      const script = decodeEncodedCommand(plan?.args ?? []);
+      expect(script).toContain("'tui'");
+      expect(script).toContain('$LASTEXITCODE');
+      expect(script).toContain('Read-Host');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -42,10 +46,14 @@ describe('tui-terminal 启动计划', () => {
     });
     expect(plan?.cmd).toBe('cmd.exe');
     expect(plan?.args.slice(0, 3)).toEqual(['/c', 'start', '']);
-    expect(decodeEncodedCommand(plan?.args ?? [])).toContain("'moss:tui'");
+    expect(plan?.args).not.toContain('-NoExit');
+    const script = decodeEncodedCommand(plan?.args ?? []);
+    expect(script).toContain("'tui'");
+    expect(script).toContain('$LASTEXITCODE');
+    expect(script).toContain('Read-Host');
   });
 
-  test('Linux 选择可用终端并以 bun 执行 moss.js moss:tui', () => {
+  test('Linux 选择可用终端并以 bun 执行 moss.js tui', () => {
     const dir = mkdtempSync(join(tmpdir(), 'moss-tui-terminal-'));
     try {
       writeFileSync(join(dir, 'xterm'), '', 'utf8');
@@ -62,7 +70,7 @@ describe('tui-terminal 启动计划', () => {
         '-e',
         '/usr/bin/bun',
         '/opt/moss/bin/moss.js',
-        'moss:tui',
+        'tui',
       ]);
     } finally {
       rmSync(dir, { recursive: true, force: true });

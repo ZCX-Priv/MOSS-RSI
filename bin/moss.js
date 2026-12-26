@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // bin/moss.js
 // MOSS 公开命令行分发器。
-// 公开入口仅允许：moss、moss:tui、moss:gui、moss:webui。
+// 公开入口仅允许：moss、moss tui、moss gui、moss webui（空格子命令，不再使用冒号）。
 // 桌面/托盘图标入口由 Electron 主进程按同一默认 UI 规则路由。
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -144,7 +144,45 @@ function isPidAlive(pid) {
   }
 }
 
-function readGuiState() {
+/** 终止 TUI 子进程及其后代，避免宿主退出/后端失联后残留进程树。 */
+function terminateTuiChild(child) {
+  const pid = child.pid;
+  if (!pid) return;
+  if (process.platform === 'win32') {
+    try {
+      spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+        windowsHide: true,
+        stdio: 'ignore',
+      });
+    } catch {
+      // 回退到 child.kill
+    }
+    if (isPidAlive(pid)) {
+      try {
+        child.kill();
+      } catch {
+        // 已退出
+      }
+    }
+    return;
+  }
+  try {
+    child.kill('SIGTERM');
+  } catch {
+    return;
+  }
+  const timer = setTimeout(() => {
+    if (!isPidAlive(pid)) return;
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      // 已退出
+    }
+  }, 500);
+  timer.unref?.();
+}
+
+function readGuiState(expectedPid) {
   const state = readJson(GUI_FILE);
   if (!state) return null;
   if (
@@ -154,6 +192,7 @@ function readGuiState() {
   ) {
     return null;
   }
+  if (expectedPid !== undefined && state.pid !== expectedPid) return null;
   if (!isPidAlive(state.pid)) {
     try {
       fs.unlinkSync(GUI_FILE);
@@ -165,9 +204,9 @@ function readGuiState() {
   return state;
 }
 
-function queryGui(command, timeoutMs = 1200) {
+function queryGui(command, timeoutMs = 1200, expectedPid) {
   return new Promise((resolve) => {
-    const state = readGuiState();
+    const state = readGuiState(expectedPid);
     if (!state) {
       resolve(null);
       return;
@@ -315,14 +354,15 @@ function launchElectron(uiKind) {
 
 async function ensureBackendRunning() {
   const existing = await discoverBackend();
-  if (existing) return existing;
+  if (existing) return { backend: existing, started: false };
   const code = runBackend(['start']);
-  if (code !== 0) return null;
-  return waitForBackend(20_000);
+  // 启动进程返回非 0 可能是另一实例正在启动后端（单实例锁冲突）：继续等待其健康。
+  const backend = await waitForBackend(code === 0 ? 20_000 : 5_000);
+  return { backend, started: code === 0 && backend !== null };
 }
 
 async function launchTui() {
-  const backend = await ensureBackendRunning();
+  const { backend, started } = await ensureBackendRunning();
   if (!backend) {
     fail('后端启动超时，请查看 ~/.moss/logs');
     return 1;
@@ -332,18 +372,120 @@ async function launchTui() {
     return 1;
   }
   const runtime = process.execPath;
+  const stopStartedBackend = () => {
+    if (!started) return;
+    try {
+      runBackend(['stop']);
+    } catch {
+      // 忽略
+    }
+  };
+  const hostPidRaw = process.env.MOSS_GUI_PID?.trim() ?? '';
+  const hostPid = /^\d+$/.test(hostPidRaw) ? Number(hostPidRaw) : null;
   return await new Promise((resolve) => {
+    let childExited = false;
+    let backendGone = false;
+    let hostGone = false;
+    let downSince = 0;
+    let monitoring = false;
+    let terminating = false;
+
     const child = spawn(runtime, [TUI_ENTRY, '--api', backend.url], {
       stdio: 'inherit',
       cwd: process.cwd(),
       windowsHide: false,
       env: { ...process.env, MOSS_BOOT_AT: BOOT_AT },
     });
+    // 运行期间忽略父进程 SIGINT：Ctrl+C 由 TUI 自己处理（单次取消回合、双次退出）。
+    const ignoreSigint = () => {};
+    const onTerminate = () => {
+      if (terminating) return;
+      terminating = true;
+      terminateTuiChild(child);
+      stopStartedBackend();
+      process.exit(1);
+    };
+    process.on('SIGINT', ignoreSigint);
+    process.on('SIGTERM', onTerminate);
+    process.on('SIGHUP', onTerminate);
+    if (process.platform === 'win32') process.on('SIGBREAK', onTerminate);
+
+    // 后端健康监视：Electron 退出/独立守护停止后自动结束 TUI（终端标签随正常退出关闭）。
+    const monitor = setInterval(async () => {
+      if (childExited || monitoring || backendGone || hostGone) return;
+      monitoring = true;
+      let alive = false;
+      try {
+        const response = await fetch(`${backend.url}/api/health`, {
+          signal: AbortSignal.timeout(800),
+          cache: 'no-store',
+        });
+        alive = response.ok;
+      } catch {
+        alive = false;
+      }
+      monitoring = false;
+      if (childExited || hostGone) return;
+      if (alive) {
+        downSince = 0;
+        return;
+      }
+      if (downSince === 0) downSince = Date.now();
+      if (Date.now() - downSince >= 4000) {
+        backendGone = true;
+        clearInterval(monitor);
+        if (hostMonitor !== null) clearInterval(hostMonitor);
+        terminateTuiChild(child);
+      }
+    });
+    monitor.unref?.();
+
+    // 宿主存活监视：桌面托管模式下 Electron 退出后立即结束 TUI，不再等待后端健康检查超时。
+    const hostMonitor =
+      hostPid !== null
+        ? setInterval(() => {
+            if (childExited || hostGone) return;
+            if (isPidAlive(hostPid)) return;
+            hostGone = true;
+            clearInterval(hostMonitor);
+            clearInterval(monitor);
+            terminateTuiChild(child);
+          }, 150)
+        : null;
+    hostMonitor?.unref?.();
+
+    const cleanupListeners = () => {
+      clearInterval(monitor);
+      if (hostMonitor !== null) clearInterval(hostMonitor);
+      process.off('SIGINT', ignoreSigint);
+      process.off('SIGTERM', onTerminate);
+      process.off('SIGHUP', onTerminate);
+      if (process.platform === 'win32') process.off('SIGBREAK', onTerminate);
+    };
+    const finish = async (code) => {
+      if (childExited) return;
+      childExited = true;
+      cleanupListeners();
+      const exitCode = hostGone || backendGone ? 0 : code;
+      try {
+        if (hostPid !== null && !hostGone && !backendGone && code === 0) {
+          // 桌面托管模式下 TUI 正常退出：请求宿主 Electron 走 app.quit() 完整清理。
+          await queryGui('quit', 1200, hostPid);
+        }
+      } catch {
+        // 宿主控制通道不可用：不阻塞 TUI 退出
+      } finally {
+        stopStartedBackend();
+        resolve(exitCode);
+      }
+    };
     child.on('error', (error) => {
       fail(`启动 TUI 失败：${error.message}`);
-      resolve(1);
+      void finish(1);
     });
-    child.on('exit', (code) => resolve(code ?? 0));
+    child.on('exit', (code, signal) => {
+      void finish(code ?? (signal ? 1 : 0));
+    });
   });
 }
 
@@ -439,6 +581,7 @@ async function registerCliAliases(uiEnv) {
     const appMain = launch?.dev && fs.existsSync(devMain) ? devMain : undefined;
     const fingerprint = {
       platform: process.platform,
+      cliSyntax: 'space',
       guiEnvScheme: 'MOSS_GUI',
       mossJsPath: fileURLToPath(import.meta.url),
       bunPath: resolvedBun,
@@ -473,7 +616,7 @@ async function registerCliAliases(uiEnv) {
 }
 
 function printUsage() {
-  console.error('用法：moss | moss:tui | moss:gui | moss:webui');
+  console.error('用法：moss | moss tui | moss gui | moss webui');
 }
 
 async function main() {
@@ -513,6 +656,8 @@ async function main() {
 
   switch (route.ui) {
     case 'tui':
+      // 桌面环境：Electron 常驻托盘并托管后端，由它打开终端运行 TUI（防递归：MOSS_TUI_DIRECT=1 时直接运行）。
+      if (capabilities.gui && process.env.MOSS_TUI_DIRECT !== '1') return launchElectron('tui');
       return launchTui();
     case 'gui':
       return launchGui();

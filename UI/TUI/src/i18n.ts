@@ -761,8 +761,8 @@ const dict = {
   'session-mount-occupied-short': { zh: '占用 pid {{pid}}', en: 'held by pid {{pid}}' },
   'resume-failed': { zh: '恢复失败 | {{err}}', en: 'Resume failed | {{err}}' },
   'resume-owned-elsewhere': {
-    zh: '另一个 MOSS 进程正在写入此会话。请先在该进程（如 moss:webui）释放会话，再重试恢复；不要删除会话或锁文件。',
-    en: 'Another MOSS process is writing this session. Release it in that process (for example, moss:webui), then retry resume. Do not delete the session or lock files.',
+    zh: '另一个 MOSS 进程正在写入此会话。请先在该进程（如 moss webui）释放会话，再重试恢复；不要删除会话或锁文件。',
+    en: 'Another MOSS process is writing this session. Release it in that process (for example, moss webui), then retry resume. Do not delete the session or lock files.',
   },
   'resume-attach-failed': {
     zh: '已恢复会话，但工作区挂载失败 | {{err}}',
@@ -785,6 +785,17 @@ const dict = {
   'startup-not-ready': {
     zh: '{{backend}} 还在启动--就绪后按 Enter 发送',
     en: '{{backend}} is still starting - press Enter to send once it is ready',
+  },
+  'boot-starting-kernel': { zh: '正在启动内核…', en: 'Starting kernel…' },
+  'boot-waiting-kernel': { zh: '正在等待内核就绪…', en: 'Waiting for kernel…' },
+  'boot-auto-starting-kernel': {
+    zh: '未发现运行中的内核，正在自动启动…',
+    en: 'Kernel not running, starting it…',
+  },
+  'boot-connecting-kernel': { zh: '正在连接内核…', en: 'Connecting to kernel…' },
+  'runtime-ws-connect-timeout': {
+    zh: '无法连接后端实时通道（WebSocket）',
+    en: 'Cannot connect to backend realtime channel (WebSocket)',
   },
   'startup-open-failed': {
     zh: '{{backend}} 会话没能打开：{{err}}',
@@ -1202,8 +1213,8 @@ const dict = {
   'home-add-hint': { zh: '选择目录并加入列表', en: 'Pick a directory and add it to the list' },
   'home-workspace-missing': { zh: '缺失', en: 'gone' },
   'home-no-workspaces': {
-    zh: '还没有工作区 | 在任意目录启动 moss:tui 即可自动加入',
-    en: 'No workspaces yet | start `moss:tui` in a directory to add it',
+    zh: '还没有工作区 | 在任意目录启动 moss tui 即可自动加入',
+    en: 'No workspaces yet | start `moss tui` in a directory to add it',
   },
   'home-sessions-title': { zh: '{{name}} 的会话', en: 'Sessions in {{name}}' },
   'home-no-sessions': {
@@ -1425,7 +1436,7 @@ const dict = {
   'cost-now-peak': { zh: '峰', en: 'peak' },
   'cost-now-idle': { zh: '谷', en: 'idle' },  'doctor-example-config': { zh: '示例配置  {{path}}', en: 'Example config  {{path}}' },
   'doctor-user-config': { zh: '用户配置  {{path}}', en: 'User config  {{path}}' },
-  'doctor-launch-hint': { zh: '启动方式  moss:tui', en: 'Launch      moss:tui' },
+  'doctor-launch-hint': { zh: '启动方式  moss tui', en: 'Launch      moss tui' },
   'doctor-route-hint': {
     zh: '模型路由  由 MOSS 后端配置决定（/model 仅提示重启生效）',
     en: 'Model route  set by the MOSS backend configuration (/model only hints at restart)',
@@ -2681,8 +2692,8 @@ const dict = {
   // 第二行单独一条：转录里的报告行只留 preview 那么宽，把出口挤在第一行末尾等于看不见。
   // 也不承诺 CLI 没有的动词——enable / disable 是服务写 profile 自己的文件（决策 C）。
   'plugins-service-unavailable-route': {
-    zh: '装 / 卸走命令行：`插件面板`；启用 / 关闭没有命令行动词，请以 用 `moss:tui` 启动本应用后在 /plugin 里操作。',
-    en: 'Install and remove go through the CLI: `插件面板`. Enable and disable have no CLI verb - start this app with `moss:tui` and use /plugin.',
+    zh: '装 / 卸走命令行：`插件面板`；启用 / 关闭没有命令行动词，请以 用 `moss tui` 启动本应用后在 /plugin 里操作。',
+    en: 'Install and remove go through the CLI: `插件面板`. Enable and disable have no CLI verb - start this app with `moss tui` and use /plugin.',
   },
   'plugins-service-error': {
     zh: '插件服务调用失败：{{err}}（上面的诊断部分照常显示。重试一次；仍失败请用 `插件面板` 查看 CLI 侧的报错。）',

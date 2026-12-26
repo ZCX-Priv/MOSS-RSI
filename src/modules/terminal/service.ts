@@ -665,16 +665,7 @@ export class TerminalManager implements TerminalService {
     for (const w of Array.from(rt.waiters)) {
       this.settleWaiter(rt, w, { output: rt.buffer.slice(w.start), found: false });
     }
-    try {
-      rt.proc?.kill();
-    } catch {
-      /* 进程可能已退出 */
-    }
-    try {
-      rt.pty?.close();
-    } catch {
-      /* 静默 */
-    }
+    this.killTree(rt);
     this.disposeRuntime(rt);
     this.runtimes.delete(id);
     // 异步清除落盘条目（关闭后刷新不应复活该标签）；同时并入其余在线终端的最新缓冲
@@ -1340,6 +1331,26 @@ export class TerminalManager implements TerminalService {
       o: Record<string, unknown>,
     ) => SubprocessLike;
     return spawn(cmd, opts);
+  }
+
+  /** 内核停机：关闭所有终端并杀掉各自进程树（同步执行，供模块 destroy 调用）。 */
+  shutdown(): void {
+    for (const rt of [...this.runtimes.values()]) {
+      if (rt.closed) continue;
+      rt.closed = true;
+      this.flushEmit(rt);
+      for (const waiter of Array.from(rt.waiters)) {
+        this.settleWaiter(rt, waiter, { output: rt.buffer.slice(waiter.start), found: false });
+      }
+      this.killTree(rt);
+      this.disposeRuntime(rt);
+    }
+    this.runtimes.clear();
+    this.defaultIds.clear();
+    this.defaultByKind.clear();
+    this.activeRuns.clear();
+    this.interruptibles.clear();
+    this.commandCounts.clear();
   }
 
   /**

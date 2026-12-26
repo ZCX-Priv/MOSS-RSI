@@ -19,8 +19,8 @@ import { homedir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { type MossBackendTarget, MossHttpClient, resolveBackendTarget } from './http';
 import { mossDataDir } from '../store/prefs';
+import { type MossBackendTarget, MossHttpClient, resolveBackendTarget } from './http';
 
 /** 自举等待上限：后端冷启动 + 首次配置播种远低于该值。 */
 const AUTOSTART_TIMEOUT_MS = 30_000;
@@ -40,6 +40,17 @@ const IS_WIN = process.platform === 'win32';
 interface BackendResolution {
   readonly target?: MossBackendTarget;
   readonly error?: string;
+}
+
+/** 后端解析阶段提示（交互模式交给启动画面展示，非交互模式写 stderr）。 */
+export interface BackendNotice {
+  readonly kind: 'waiting' | 'fallback-port' | 'autostart';
+  readonly text: string;
+}
+
+/** 后端解析选项。 */
+interface EnsureBackendOptions {
+  readonly onNotice?: (notice: BackendNotice) => void;
 }
 
 /** 轮询命中的后端：地址 + 是否经由 PID 文件发现。 */
@@ -190,8 +201,16 @@ async function waitForReachable(
 /**
  * 解析可用后端：显式 `--api`（等待预算内轮询）→ PID 文件 → （仅未显式指定时）自举。
  * @param apiArg - `--api` 参数值（可选）。
+ * @param options - 可选的阶段提示回调（启动画面使用；未传时写 stderr）。
  */
-export async function ensureBackendTarget(apiArg?: string): Promise<BackendResolution> {
+export async function ensureBackendTarget(
+  apiArg?: string,
+  options: EnsureBackendOptions = {},
+): Promise<BackendResolution> {
+  const notify = (notice: BackendNotice): void => {
+    if (options.onNotice) options.onNotice(notice);
+    else process.stderr.write(notice.text);
+  };
   const explicit = apiArg?.trim();
   const hasExplicit = explicit !== undefined && explicit !== '';
   const explicitTarget = hasExplicit ? resolveBackendTarget(explicit) : undefined;
@@ -199,13 +218,17 @@ export async function ensureBackendTarget(apiArg?: string): Promise<BackendResol
   if (hasExplicit) {
     if (explicitTarget !== undefined) {
       const found = await waitForReachable(explicitTarget, EXPLICIT_WAIT_MS, () => {
-        process.stderr.write(`[moss-tui] 等待后端就绪：${explicitTarget.baseUrl}\n`);
+        notify({
+          kind: 'waiting',
+          text: `[moss-tui] 等待后端就绪：${explicitTarget.baseUrl}\n`,
+        });
       });
       if (found !== undefined) {
         if (found.viaPid && found.target.baseUrl !== explicitTarget.baseUrl) {
-          process.stderr.write(
-            `[moss-tui] --api ${explicitTarget.baseUrl} 不可达，改用 PID 文件中的 :${found.target.port}\n`,
-          );
+          notify({
+            kind: 'fallback-port',
+            text: `[moss-tui] --api ${explicitTarget.baseUrl} 不可达，改用 PID 文件中的 :${found.target.port}\n`,
+          });
         }
         return { target: found.target };
       }
@@ -223,6 +246,9 @@ export async function ensureBackendTarget(apiArg?: string): Promise<BackendResol
   const found = await waitForReachable(undefined, DISCOVER_GRACE_MS);
   if (found !== undefined) return { target: found.target };
 
-  process.stderr.write('[moss-tui] 未发现运行中的 MOSS 后端，正在自动启动...\n');
+  notify({
+    kind: 'autostart',
+    text: '[moss-tui] 未发现运行中的 MOSS 后端，正在自动启动...\n',
+  });
   return startManagedBackend();
 }

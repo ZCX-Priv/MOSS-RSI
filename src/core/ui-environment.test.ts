@@ -70,10 +70,13 @@ describe('ui-environment 能力矩阵', () => {
 });
 
 describe('ui-environment 命令与默认值', () => {
-  test('parseUiCommandToken 仅识别三个字面量', () => {
-    expect(parseUiCommandToken('moss:tui')).toBe('tui');
-    expect(parseUiCommandToken('moss:gui')).toBe('gui');
-    expect(parseUiCommandToken('moss:webui')).toBe('webui');
+  test('parseUiCommandToken 仅识别三个空格子命令字面量', () => {
+    expect(parseUiCommandToken('tui')).toBe('tui');
+    expect(parseUiCommandToken('gui')).toBe('gui');
+    expect(parseUiCommandToken('webui')).toBe('webui');
+    expect(parseUiCommandToken('moss:tui')).toBeNull();
+    expect(parseUiCommandToken('moss:gui')).toBeNull();
+    expect(parseUiCommandToken('moss:webui')).toBeNull();
     expect(parseUiCommandToken('moss tui')).toBeNull();
     expect(parseUiCommandToken('app')).toBeNull();
     expect(parseUiCommandToken('xmoss:tui')).toBeNull();

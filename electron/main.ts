@@ -1,11 +1,12 @@
 // electron/main.ts
-// MOSS Electron 主进程入口（GUI 客户端 + WebUI 服务面板 + 托盘 + 控制通道）。
+// MOSS Electron 主进程入口（GUI 客户端 + WebUI 服务面板 + TUI 托盘宿主 + 托盘 + 控制通道）。
 //
 // 启动模式：
 // - 图标入口（无 --ui 参数）：按 config.ui.default + 环境能力矩阵解析生效默认 UI；
 // - 显式内部参数 --ui=gui|webui|tui：由公开 CLI 分发器在能力校验后传入；
 // - GUI = 完整前端 GUI 客户端窗口（直接加载后端 HTTP / 开发态 Vite）；
-//   WebUI = ServerUI 服务面板 + 托盘 + 默认浏览器。
+//   WebUI = ServerUI 服务面板 + 托盘 + 默认浏览器；
+//   TUI = Electron 常驻托盘并托管后端 + 打开终端运行 `moss tui` 连接该后端。
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir, hostname, networkInterfaces, release, type } from 'node:os';
@@ -478,16 +479,22 @@ function parseLaunchPayload(value: unknown): LaunchResolution | null {
 }
 
 function buildTuiTerminalEnv(paths: GuiPaths): NodeJS.ProcessEnv {
+  const hostEnv = { MOSS_GUI_PID: String(process.pid) };
   if (paths.isPackaged) {
     return {
+      ...hostEnv,
       MOSS_GUI_EXE: process.execPath,
       MOSS_GUI_APP: dirname(process.execPath),
+      // 终端内 `moss tui` 直接运行 TUI 并连接 Electron 已托管的后端，禁止递归再启动 Electron
+      MOSS_TUI_DIRECT: '1',
     };
   }
   return {
+    ...hostEnv,
     ...(process.env.MOSS_GUI_EXE ? { MOSS_GUI_EXE: process.env.MOSS_GUI_EXE } : {}),
     MOSS_GUI_APP: paths.devRoot,
     MOSS_GUI_MAIN: join(paths.devRoot, 'electron-dist', 'main.cjs'),
+    MOSS_TUI_DIRECT: '1',
   };
 }
 
@@ -499,9 +506,7 @@ async function launchTuiTerminal(): Promise<void> {
   );
   if (!result.ok) {
     logMain('tui terminal launch failed', result.error ?? 'unknown');
-    if (windowManager || serverUiWindow) {
-      dialog.showErrorBox('MOSS', result.error ?? '启动 TUI 失败');
-    }
+    dialog.showErrorBox('MOSS', result.error ?? '启动 TUI 失败');
   }
 }
 
@@ -547,12 +552,20 @@ function showPrimaryUi(): void {
 }
 
 async function applyGuiIntent(ui: UiKind, options: { openBrowser?: boolean } = {}): Promise<void> {
+  if (!backendManager) return;
+  ensureBackendStarted();
   if (ui === 'tui') {
+    // 单实例切换主 UI：销毁旧的 GUI/ServerUI 窗口，保留托盘与托管后端
+    if (primaryUi === 'gui') windowManager?.destroy();
+    else if (primaryUi === 'webui') serverUiWindow?.destroy();
+    primaryUi = null;
+    activeModes.clear();
+    syncModes();
+    const ready = await backendManager.whenReady(30_000);
+    if (!ready) logMain('backend not ready before tui launch');
     await launchTuiTerminal();
     return;
   }
-  if (!backendManager) return;
-  ensureBackendStarted();
   const nextUi: 'gui' | 'webui' = ui === 'gui' ? 'gui' : 'webui';
 
   if (primaryUi === nextUi) {
@@ -620,6 +633,21 @@ function runCliRegistration(paths: GuiPaths): CliRegistrationResult {
     ...(paths.isPackaged ? {} : { appMain: join(paths.devRoot, 'electron-dist', 'main.cjs') }),
     ...(icon ? { iconPath: icon } : {}),
   });
+}
+
+/** DevTools 原生窗口辅助脚本路径：打包态必须位于 asar 外的 resources/assets。 */
+function resolveDevToolsScriptPath(paths: GuiPaths): string {
+  const candidates = app.isPackaged
+    ? [
+        join(paths.assetDir, 'win32-devtools-icon.ps1'),
+        join(process.resourcesPath, 'assets', 'win32-devtools-icon.ps1'),
+        join(__dirname, 'win32-devtools-icon.ps1'),
+      ]
+    : [join(__dirname, 'win32-devtools-icon.ps1'), join(paths.assetDir, 'win32-devtools-icon.ps1')];
+  for (const candidate of candidates) {
+    if (candidate && existsSync(candidate)) return candidate;
+  }
+  return join(__dirname, 'win32-devtools-icon.ps1');
 }
 
 async function cleanup(): Promise<void> {
@@ -705,19 +733,6 @@ async function bootstrap(initialLaunch: LaunchResolution): Promise<void> {
     return;
   }
 
-  if (initialLaunch.ui === 'tui') {
-    const result = await spawnTuiTerminal(
-      { bunPath: paths.bunPath, mossJsPath: paths.mossJsPath },
-      buildTuiTerminalEnv(paths),
-    );
-    if (!result.ok) {
-      logMain('tui terminal launch failed', result.error ?? 'unknown');
-      dialog.showErrorBox('MOSS', result.error ?? '启动 TUI 失败');
-    }
-    app.quit();
-    return;
-  }
-
   const config = new GuiConfig({ dataDir: paths.dataDir }, () => {
     trace.mark('config_changed');
     const nextLocale = config.getLocale();
@@ -732,6 +747,7 @@ async function bootstrap(initialLaunch: LaunchResolution): Promise<void> {
     profileDir: paths.profileDir,
     locale: config.getLocale(),
     iconPath: resolveWindowIcon(paths),
+    scriptPath: resolveDevToolsScriptPath(paths),
     initialTheme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
   });
   devToolsManager = devTools;
@@ -848,6 +864,40 @@ async function bootstrap(initialLaunch: LaunchResolution): Promise<void> {
     logMain('backend error', err);
   });
 
+  // 先创建托盘：TUI 模式需要等待后端就绪，期间托盘图标应立即可见
+  createGuiTray(paths, {
+    show: () => {
+      showPrimaryUi();
+    },
+    openWebUI: () => {
+      void shell.openExternal(backend.getOrigin());
+    },
+    restartBackend: () => {
+      void backend.restart().then((ok) => {
+        if (ok) {
+          trace.mark('backend_restarted');
+          return;
+        }
+        void dialog.showMessageBox({
+          type: 'info',
+          title: 'MOSS',
+          message: '当前内核由外部进程启动，无法从 GUI 重启。',
+          detail: '请先退出外部启动的后端进程后再重试。',
+        });
+      });
+    },
+    registerCli: () => {
+      const result = runCliRegistration(paths);
+      void dialog.showMessageBox({
+        type: result.ok ? 'info' : 'error',
+        title: 'MOSS 命令行工具',
+        message: result.ok ? 'moss 命令已就绪' : 'moss 命令注册失败',
+        detail: result.message,
+      });
+    },
+    quit: () => app.quit(),
+  });
+
   pendingOpenBrowser = false;
   ensureBackendStarted();
   await applyGuiIntent(initialLaunch.ui, { openBrowser: initialLaunch.ui === 'webui' });
@@ -898,39 +948,6 @@ async function bootstrap(initialLaunch: LaunchResolution): Promise<void> {
   } catch (err) {
     logMain('control server start failed', err);
   }
-
-  createGuiTray(paths, {
-    show: () => {
-      showPrimaryUi();
-    },
-    openWebUI: () => {
-      void shell.openExternal(backend.getOrigin());
-    },
-    restartBackend: () => {
-      void backend.restart().then((ok) => {
-        if (ok) {
-          trace.mark('backend_restarted');
-          return;
-        }
-        void dialog.showMessageBox({
-          type: 'info',
-          title: 'MOSS',
-          message: '当前内核由外部进程启动，无法从 GUI 重启。',
-          detail: '请先退出外部启动的后端进程后再重试。',
-        });
-      });
-    },
-    registerCli: () => {
-      const result = runCliRegistration(paths);
-      void dialog.showMessageBox({
-        type: result.ok ? 'info' : 'error',
-        title: 'MOSS 命令行工具',
-        message: result.ok ? 'moss 命令已就绪' : 'moss 命令注册失败',
-        detail: result.message,
-      });
-    },
-    quit: () => app.quit(),
-  });
 
   if (!devMode && process.env.MOSS_GUI_NO_CLI_REGISTER !== '1') {
     setTimeout(() => {

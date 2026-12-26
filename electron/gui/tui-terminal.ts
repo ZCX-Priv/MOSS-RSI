@@ -1,5 +1,5 @@
 // electron/gui/tui-terminal.ts
-// 图标入口默认 UI 为 TUI 时，拉起可见终端运行 moss:tui。
+// 进入 TUI 模式时，拉起可见终端运行 `moss tui`。
 // 命令构造为纯函数，spawn 独立封装，便于单测。
 
 import { spawn } from 'node:child_process';
@@ -54,7 +54,14 @@ export function buildTuiTerminalPlan(options: TuiTerminalOptions): TuiTerminalPl
   if (!bunPath) return null;
 
   if (platform === 'win32') {
-    const script = `& '${quotePowerShellSingle(bunPath)}' '${quotePowerShellSingle(options.mossJsPath)}' 'moss:tui'`;
+    // 正常退出（0）时 PowerShell 结束 → 终端标签自动关闭；非 0 错误暂停保留窗口便于查看。
+    const script = [
+      `& '${quotePowerShellSingle(bunPath)}' '${quotePowerShellSingle(options.mossJsPath)}' 'tui'`,
+      'if ($LASTEXITCODE -ne 0) {',
+      "  Write-Host ''",
+      "  Read-Host 'MOSS TUI 启动失败，按回车键关闭窗口'",
+      '}',
+    ].join('\n');
     const encoded = Buffer.from(script, 'utf16le').toString('base64');
     const wt = resolveExecutable('wt.exe', env);
     if (wt) {
@@ -67,7 +74,6 @@ export function buildTuiTerminalPlan(options: TuiTerminalOptions): TuiTerminalPl
           '--',
           'powershell.exe',
           '-NoProfile',
-          '-NoExit',
           '-EncodedCommand',
           encoded,
         ],
@@ -77,22 +83,13 @@ export function buildTuiTerminalPlan(options: TuiTerminalOptions): TuiTerminalPl
     }
     return {
       cmd: 'cmd.exe',
-      args: [
-        '/c',
-        'start',
-        '',
-        'powershell.exe',
-        '-NoProfile',
-        '-NoExit',
-        '-EncodedCommand',
-        encoded,
-      ],
+      args: ['/c', 'start', '', 'powershell.exe', '-NoProfile', '-EncodedCommand', encoded],
       detached: true,
       windowsHide: true,
     };
   }
 
-  const command = `${quoteSh(bunPath)} ${quoteSh(options.mossJsPath)} 'moss:tui'`;
+  const command = `${quoteSh(bunPath)} ${quoteSh(options.mossJsPath)} 'tui'`;
 
   if (platform === 'darwin') {
     const appleCommand = command.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
@@ -108,19 +105,19 @@ export function buildTuiTerminalPlan(options: TuiTerminalOptions): TuiTerminalPl
   const candidates: Array<{ name: string; build: (exe: string) => string[] }> = [
     {
       name: 'x-terminal-emulator',
-      build: (exe) => ['-e', exe, options.mossJsPath, 'moss:tui'],
+      build: (exe) => ['-e', exe, options.mossJsPath, 'tui'],
     },
     {
       name: 'gnome-terminal',
-      build: (exe) => ['--title=MOSS', '--', exe, options.mossJsPath, 'moss:tui'],
+      build: (exe) => ['--title=MOSS', '--', exe, options.mossJsPath, 'tui'],
     },
     {
       name: 'konsole',
-      build: (exe) => ['-e', exe, options.mossJsPath, 'moss:tui'],
+      build: (exe) => ['-e', exe, options.mossJsPath, 'tui'],
     },
     {
       name: 'xterm',
-      build: (exe) => ['-T', 'MOSS', '-e', exe, options.mossJsPath, 'moss:tui'],
+      build: (exe) => ['-T', 'MOSS', '-e', exe, options.mossJsPath, 'tui'],
     },
   ];
   for (const candidate of candidates) {

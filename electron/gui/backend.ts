@@ -4,7 +4,14 @@
 
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { createWriteStream, existsSync, mkdirSync, readFileSync, type WriteStream } from 'node:fs';
+import {
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  unlinkSync,
+  type WriteStream,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import type { GuiPaths } from './paths';
@@ -340,6 +347,7 @@ export class BackendManager extends EventEmitter {
     await this.killOwnedChild();
     await exited;
     this.child = null;
+    this.cleanupStalePidFile(child?.pid);
     this.quitting = false;
     this.owned = false;
     this.ready = false;
@@ -375,6 +383,7 @@ export class BackendManager extends EventEmitter {
         await exited;
         // onChildExit 在 quitting=true 期间已清理状态并触发 down；这里做兜底复位
         this.child = null;
+        this.cleanupStalePidFile(child.pid);
         this.ready = false;
         this.port = 0;
         this.owned = false;
@@ -385,6 +394,7 @@ export class BackendManager extends EventEmitter {
       }
 
       const stopped = await this.stopExternalProcess();
+      this.cleanupStalePidFile();
       if (!stopped) {
         return { ok: false, error: '无法停止外部后端进程' };
       }
@@ -460,28 +470,58 @@ export class BackendManager extends EventEmitter {
 
   async stop(): Promise<void> {
     this.quitting = true;
+    this.manualStopped = true;
     if (this.restartTimer) {
       clearTimeout(this.restartTimer);
       this.restartTimer = null;
     }
-    await this.killOwnedChild();
+    const ownedChild = this.child;
+    if (ownedChild) {
+      const exited = waitForChildExit(ownedChild, 5000);
+      await this.killOwnedChild();
+      await exited;
+      this.child = null;
+    } else if (this.ready || this.port > 0 || existsSync(this.paths.pidFile)) {
+      // 附着的外部守护后端同样在退出时停止，避免残留 daemon 及其子进程。
+      await this.stopExternalProcess();
+    }
     this.ready = false;
     this.port = 0;
     this.owned = false;
+    this.restartCount = 0;
     this.logStream?.end();
     this.logStream = null;
+    this.cleanupStalePidFile(ownedChild?.pid);
+  }
+
+  /** 清理残留 moss.pid：仅当 PID 匹配已停止子进程或该 PID 已不存活时删除。 */
+  private cleanupStalePidFile(expectedPid?: number): void {
+    const info = readPidInfo(this.paths.pidFile);
+    if (!info) return;
+    const pid = typeof info.pid === 'number' ? info.pid : 0;
+    const matchesExpected = expectedPid !== undefined && pid === expectedPid;
+    if (!matchesExpected && pid > 0 && isProcessAlive(pid)) return;
+    try {
+      unlinkSync(this.paths.pidFile);
+    } catch {
+      // 忽略
+    }
   }
 
   private async killOwnedChild(): Promise<void> {
     const child = this.child;
-    if (!child?.pid) return;
+    const pid = child?.pid;
+    if (!pid) return;
 
     if (process.platform === 'win32') {
-      spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
-        windowsHide: true,
-        stdio: 'ignore',
-      });
-      await sleep(200);
+      for (let attempt = 0; attempt < 3; attempt++) {
+        spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+          windowsHide: true,
+          stdio: 'ignore',
+        });
+        await sleep(250);
+        if (!isProcessAlive(pid)) return;
+      }
       return;
     }
 
@@ -492,7 +532,7 @@ export class BackendManager extends EventEmitter {
     }
     const deadline = Date.now() + 5000;
     while (Date.now() < deadline) {
-      if (!isProcessAlive(child.pid)) return;
+      if (!isProcessAlive(pid)) return;
       await sleep(100);
     }
     try {

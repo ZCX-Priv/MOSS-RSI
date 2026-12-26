@@ -107,6 +107,8 @@ export interface DevToolsManagerOptions {
   locale: GuiLocale;
   /** MOSS 窗口图标路径（DevTools 独立窗口 setIcon 使用） */
   iconPath?: string | null;
+  /** Win32 辅助脚本路径（打包态位于 resources/assets，外部 PowerShell 无法读取 asar 内路径） */
+  scriptPath?: string | null;
   /** 初始 MOSS 明暗主题（前端首次同步前使用；默认暗色） */
   initialTheme?: DevToolsTheme;
 }
@@ -267,6 +269,7 @@ const DOCK_CSS = [
 export class DevToolsManager {
   private readonly profileDir: string;
   private readonly iconPath: string | null;
+  private readonly scriptPath: string;
   private readonly initialTheme: DevToolsTheme;
   private locale: GuiLocale;
   private preferenceLanguage: string;
@@ -278,6 +281,7 @@ export class DevToolsManager {
   constructor(options: DevToolsManagerOptions) {
     this.profileDir = options.profileDir;
     this.iconPath = options.iconPath ?? null;
+    this.scriptPath = options.scriptPath ?? join(__dirname, 'win32-devtools-icon.ps1');
     this.initialTheme = options.initialTheme ?? 'dark';
     this.locale = options.locale;
     // 未设置过偏好时 DevTools 默认显示英文（等价于 en-US）
@@ -286,7 +290,7 @@ export class DevToolsManager {
     if (process.platform === 'win32') {
       // 提前启动常驻 Win32 辅助进程并完成 C# 编译，保证打开 DevTools / 切换主题时即时响应
       this.nativeHelper = new Win32DevToolsHelper({
-        scriptPath: join(__dirname, 'win32-devtools-icon.ps1'),
+        scriptPath: this.scriptPath,
         powershellPath: resolveWindowsPowerShellPath(),
       });
       this.nativeHelper.prewarm();
@@ -896,7 +900,7 @@ export class DevToolsManager {
       onResult(false);
       return;
     }
-    const scriptPath = join(__dirname, 'win32-devtools-icon.ps1');
+    const scriptPath = this.scriptPath;
     if (!existsSync(scriptPath)) {
       onResult(false);
       return;

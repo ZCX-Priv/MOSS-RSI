@@ -12,6 +12,7 @@ import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { Environment, Logger } from '../../core/types';
+import { killProcessTree } from '../../utils/process-tree';
 import { CdpConnection } from './cdp';
 import type { BrowserDirs, ChromeExecutable } from './paths';
 import { resolveBrowserExecutable } from './paths';
@@ -247,11 +248,7 @@ export class BuiltinChromeManager {
         await sleep(100);
       }
       if (proc.exitCode === null) {
-        try {
-          proc.kill();
-        } catch {
-          // ignore
-        }
+        killProcessTree(proc.pid);
       }
     }
     this.running = false;

@@ -2,6 +2,30 @@
 // MOSS 原生 TUI 运行时：直接对接 api/（HTTP/WS）与 view/ 视图投影。
 // - 视图折叠由 view/projection.ts 完成（MOSS 事件 → ChatRow）；
 // - 唯一实现在本模块，不再是多后端适配器，也不保留空能力桩。
+import type { MossHttpClient } from '../api/http';
+import type {
+  MossAgentEvent,
+  MossAppConfig,
+  MossMessage,
+  MossProvider,
+  MossProvidersResponse,
+  MossSessionHistory,
+  MossSessionState,
+  MossSessionSummary,
+  MossWsInbound,
+  MossWsOutbound,
+} from '../api/protocol';
+import type { MossWsClient } from '../api/ws';
+import type { SpinnerMode } from '../components/spinner/spinner-mode';
+import { t } from '../i18n';
+import { setMinimalUiMode } from '../minimal-ui-mode';
+import { readTuiPrefs, type TuiPrefs, writeTuiPrefs } from '../store/prefs';
+import {
+  applyPageMargin,
+  DEFAULT_STATUS_BAR,
+  normalizePageMargin,
+  normalizeStatusBar,
+} from '../tui-display-prefs';
 import type { AgentCapabilities } from './contracts/channel-capabilities';
 import type {
   CommandCompletion,
@@ -112,37 +136,14 @@ import type {
   PermissionRequestView,
   QuestionRequestView,
 } from './contracts/events';
-import { createChannelProjection, type ProjectionState } from './projection';
-import type { SpinnerMode } from '../components/spinner/spinner-mode';
-import { setMinimalUiMode } from '../minimal-ui-mode';
-import {
-  applyPageMargin,
-  DEFAULT_STATUS_BAR,
-  normalizePageMargin,
-  normalizeStatusBar,
-} from '../tui-display-prefs';
-import type { MossHttpClient } from '../api/http';
-import type {
-  MossAgentEvent,
-  MossAppConfig,
-  MossMessage,
-  MossProvider,
-  MossProvidersResponse,
-  MossSessionHistory,
-  MossSessionState,
-  MossSessionSummary,
-  MossWsInbound,
-  MossWsOutbound,
-} from '../api/protocol';
-import type { MossWsClient } from '../api/ws';
-import { readTuiPrefs, type TuiPrefs, writeTuiPrefs } from '../store/prefs';
-import { MossTerminalStore } from './terminal-store';
 import {
   countHistoryTurns,
   MossLiveTranslator,
   stripInjectBlock,
   translateHistory,
 } from './event-model';
+import { createChannelProjection, type ProjectionState } from './projection';
+import { MossTerminalStore } from './terminal-store';
 
 /** 视图类型统一从端口再导出，组件只从 channel 取类型（与 MOSS 门面同形）。 */
 export type {
@@ -703,6 +704,9 @@ class MossChannel implements Channel {
   async start() {
     this.options.ws.connect();
     try {
+      // 启动阶段先等实时通道真正 OPEN，避免界面可交互时 ws 仍在握手导致首条消息被拒。
+      const wsOpen = await this.options.ws.waitUntilOpen(10_000);
+      if (!wsOpen) throw new Error(t('runtime-ws-connect-timeout'));
       await this.refreshProviders();
       await this.refreshMcpStatus();
       void this.refreshMentionData();

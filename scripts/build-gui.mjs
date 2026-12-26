@@ -26,6 +26,9 @@ const MOSS_STAGE = path.join(RESOURCES, 'moss');
 const RUNTIME_STAGE = path.join(RESOURCES, 'runtime');
 const ASSETS_STAGE = path.join(RESOURCES, 'assets');
 const ELECTRON_DIST = path.join(ROOT, 'electron-dist');
+const INSTALLER_TEMPLATE = path.join(ROOT, 'scripts', 'installer', 'installer.nsh.template');
+const INSTALLER_HELPER = path.join(ROOT, 'scripts', 'installer', 'moss-check-running.ps1');
+const INSTALLER_NSH = path.join(ROOT, 'build', 'installer.nsh');
 const IS_WIN = process.platform === 'win32';
 
 function log(message) {
@@ -103,7 +106,7 @@ function writeAppPackageJson(version) {
     name: 'moss-gui',
     productName: 'MOSS',
     version,
-    description: 'MOSS GUI shell',
+    description: 'MOSS安装程序',
     author: 'MOSS',
     main: 'electron-dist/main.cjs',
     type: 'commonjs',
@@ -124,6 +127,39 @@ function copyAppFiles() {
   copyDir(ELECTRON_DIST, path.join(APP, 'electron-dist'));
   copyDir(path.join(ROOT, 'electron', 'assets'), path.join(APP, 'assets'));
   copyDir(path.join(ROOT, 'electron', 'assets'), ASSETS_STAGE);
+  // DevTools 原生窗口图标/标题栏辅助脚本：必须放在 asar 外的 resources/assets，
+  // 外部 PowerShell 进程无法读取 app.asar 内路径。
+  fs.copyFileSync(
+    path.join(ROOT, 'electron', 'gui', 'win32-devtools-icon.ps1'),
+    path.join(ASSETS_STAGE, 'win32-devtools-icon.ps1'),
+  );
+}
+
+/** NSIS 双引号字符串转义：$ → $$，双引号 → $\"。 */
+function escapeNsisString(value) {
+  return value.replace(/\$/g, () => '$$').replace(/"/g, () => '$\\"');
+}
+
+/** 生成 build/installer.nsh：注入标题与安装前进程清理脚本（PowerShell 逐行 FileWrite）。 */
+function generateInstallerNsh() {
+  if (!fs.existsSync(INSTALLER_TEMPLATE)) fail(`缺少 NSIS 模板：${INSTALLER_TEMPLATE}`);
+  if (!fs.existsSync(INSTALLER_HELPER)) fail(`缺少安装器辅助脚本：${INSTALLER_HELPER}`);
+  const helper = fs.readFileSync(INSTALLER_HELPER, 'utf8').replace(/\r\n/g, '\n');
+  if (/[^\x00-\x7F]/.test(helper)) {
+    fail('moss-check-running.ps1 必须为纯 ASCII（NSIS FileWrite 与 PowerShell 5.1 兼容）');
+  }
+  const writes = helper
+    .split('\n')
+    .map((line) => `  FileWrite $R9 "${escapeNsisString(line)}$\\r$\\n"`)
+    .join('\n');
+  const template = fs.readFileSync(INSTALLER_TEMPLATE, 'utf8');
+  const placeholder = '/*__MOSS_HELPER_WRITES__*/';
+  if (!template.includes(placeholder)) fail(`NSIS 模板缺少占位符 ${placeholder}`);
+  // 用函数 replacer：避免 String.replace 把 writes 里的 $$ 当成转义 $ 吃掉。
+  const output = template.replace(placeholder, () => writes);
+  fs.mkdirSync(path.dirname(INSTALLER_NSH), { recursive: true });
+  fs.writeFileSync(INSTALLER_NSH, output, 'utf8');
+  log(`installer script: ${INSTALLER_NSH}`);
 }
 
 function copyBackendFiles() {
@@ -189,6 +225,7 @@ function verify() {
     path.join(APP, 'electron-dist', 'preload.cjs'),
     path.join(APP, 'electron-dist', 'server-ui-preload.cjs'),
     path.join(APP, 'assets', 'tray-32.png'),
+    path.join(ASSETS_STAGE, 'win32-devtools-icon.ps1'),
     path.join(MOSS_STAGE, 'dist', 'main.js'),
     path.join(MOSS_STAGE, 'dist', 'webui', 'index.html'),
     path.join(MOSS_STAGE, 'dist', 'server-ui', 'index.html'),
@@ -200,6 +237,14 @@ function verify() {
   ];
   for (const item of required) {
     if (!fs.existsSync(item)) fail(`缺少产物：${item}`);
+  }
+  if (!fs.existsSync(INSTALLER_NSH)) fail(`缺少 NSIS 安装器脚本：${INSTALLER_NSH}`);
+  const installerNsh = fs.readFileSync(INSTALLER_NSH, 'utf8');
+  if (
+    !installerNsh.includes('customCheckAppRunning') ||
+    !installerNsh.includes('Caption "MOSS安装程序"')
+  ) {
+    fail('build/installer.nsh 内容不完整（缺少标题或 customCheckAppRunning）');
   }
 }
 
@@ -222,6 +267,7 @@ async function main() {
   cleanStage();
   writeAppPackageJson(rootPkg.version);
   copyAppFiles();
+  generateInstallerNsh();
   copyBackendFiles();
   installProductionDeps();
   copyBunRuntime();

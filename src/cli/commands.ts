@@ -23,6 +23,7 @@ import {
   removePidFile,
   writePidFile,
 } from '../utils/pid';
+import { killDescendantProcesses } from '../utils/process-tree';
 
 interface ParsedArgs {
   command: string;
@@ -194,13 +195,17 @@ async function startForeground(parsed: ParsedArgs): Promise<number> {
 
     console.log(t('cli.started', { pid: process.pid }));
 
-    // 注册退出钩子
+    // 注册退出钩子（幂等）：完整销毁模块与子进程后再退出
+    let cleaning = false;
     const cleanup = async () => {
+      if (cleaning) return;
+      cleaning = true;
       try {
         await kernel.stop();
       } finally {
         removePidFile(env.pidFile);
         lock.release();
+        killDescendantProcesses(process.pid);
         process.exit(0);
       }
     };
@@ -219,6 +224,7 @@ async function startForeground(parsed: ParsedArgs): Promise<number> {
     );
     await kernel.stop().catch(() => {});
     lock.release();
+    killDescendantProcesses(process.pid);
     return 1;
   }
 }
@@ -432,9 +438,13 @@ async function cmdMcp(parsed: ParsedArgs): Promise<number> {
     const server = await startMcpStdio(ctx);
     console.error(t('cli.mcpStarted'));
 
+    let cleaning = false;
     const cleanup = async (): Promise<void> => {
+      if (cleaning) return;
+      cleaning = true;
       await server.close().catch(() => {});
       await kernel.stop().catch(() => {});
+      killDescendantProcesses(process.pid);
       process.exit(0);
     };
     process.on('SIGINT', cleanup);
@@ -448,6 +458,7 @@ async function cmdMcp(parsed: ParsedArgs): Promise<number> {
   } catch (err) {
     console.error(t('cli.mcpFailed', { error: err instanceof Error ? err.message : String(err) }));
     await kernel.stop().catch(() => {});
+    killDescendantProcesses(process.pid);
     return 1;
   }
 }

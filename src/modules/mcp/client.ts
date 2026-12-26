@@ -16,6 +16,7 @@
 import { APP_VERSION } from '../../core/app-version';
 import { t } from '../../core/i18n';
 import type { EventBus, Logger } from '../../core/types';
+import { killProcessTree } from '../../utils/process-tree';
 
 // ============================================================================
 // 类型定义
@@ -174,6 +175,8 @@ interface McpSdkClient {
 interface McpSdkTransport {
   // 仅作占位，具体构造由 SDK 完成；close 用于超时/中止时清理子进程
   close?(): Promise<void>;
+  /** stdio 子进程 PID（StdioClientTransport 的 getter），用于杀整棵进程树 */
+  pid?: number;
   /** stdio 子进程 stderr（仅在 stderr: 'pipe' 时存在） */
   stderr?: { on(event: 'data', listener: (chunk: unknown) => void): void } | null;
 }
@@ -392,7 +395,7 @@ export class McpClient {
             error: message,
           }),
         );
-        await client.close().catch(() => {});
+        await this.closeClientAndTransport(client, transport);
         if (this.sdkClient === client) this.sdkClient = null;
         if (this.transport === transport) {
           this.transport = null;
@@ -406,7 +409,7 @@ export class McpClient {
 
       // 超时/取消后迟到的连接：立刻关闭本次拥有的 client，避免“超时后客户端又悄悄连上”
       if (this.cancelled || generation !== this.connectGeneration) {
-        await client.close().catch(() => {});
+        await this.closeClientAndTransport(client, transport);
         if (this.sdkClient === client) this.sdkClient = null;
         if (this.transport === transport) {
           this.transport = null;
@@ -450,13 +453,16 @@ export class McpClient {
     return this.createSseTransport();
   }
 
-  async disconnect(): Promise<void> {
-    // 主动断开：onclose 不再触发“意外关闭”重连
-    this.manualClose = true;
-    const client = this.sdkClient;
-    this.sdkClient = null;
-    this.tools = [];
-    this.effectiveTransport = null;
+  /**
+   * 关闭 transport/client，并终止 stdio 子进程整棵进程树。
+   * 先杀树再 close：npx 会派生 cmd→node→node 多层孙进程，仅 close 直接子进程会留下孤儿。
+   */
+  private async closeClientAndTransport(
+    client: McpSdkClient | null,
+    transport: McpSdkTransport | null,
+  ): Promise<void> {
+    const pid = transport?.pid;
+    if (typeof pid === 'number' && pid > 0) killProcessTree(pid);
     if (client) {
       try {
         await client.close();
@@ -464,8 +470,6 @@ export class McpClient {
         // 静默
       }
     }
-    const transport = this.transport;
-    this.transport = null;
     if (transport?.close) {
       try {
         await transport.close();
@@ -473,6 +477,18 @@ export class McpClient {
         // 已随 client.close 关闭时再关一次可能报错，忽略
       }
     }
+  }
+
+  async disconnect(): Promise<void> {
+    // 主动断开：onclose 不再触发“意外关闭”重连
+    this.manualClose = true;
+    const client = this.sdkClient;
+    this.sdkClient = null;
+    this.tools = [];
+    this.effectiveTransport = null;
+    const transport = this.transport;
+    this.transport = null;
+    await this.closeClientAndTransport(client, transport);
   }
 
   getTools(): McpToolInfo[] {

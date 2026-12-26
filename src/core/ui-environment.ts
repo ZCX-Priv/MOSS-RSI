@@ -14,9 +14,9 @@ const UI_PRIORITY: readonly UiKind[] = ['gui', 'tui', 'webui'];
 export const UI_UNSUPPORTED_ERROR = '错误：当前环境不支持该类型的UI';
 
 const UI_COMMAND_TOKENS: Readonly<Record<string, UiKind>> = {
-  'moss:tui': 'tui',
-  'moss:gui': 'gui',
-  'moss:webui': 'webui',
+  tui: 'tui',
+  gui: 'gui',
+  webui: 'webui',
 };
 
 export interface UiCapabilities {
@@ -43,7 +43,7 @@ export function isUiKind(value: unknown): value is UiKind {
   return value === 'tui' || value === 'gui' || value === 'webui';
 }
 
-/** 仅识别规范锁定的三个完整命令字面量。 */
+/** 仅识别空格子命令字面量（`moss tui` / `moss gui` / `moss webui`）。 */
 export function parseUiCommandToken(token: string): UiKind | null {
   return UI_COMMAND_TOKENS[token] ?? null;
 }

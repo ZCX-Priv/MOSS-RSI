@@ -21,16 +21,19 @@ function withTempDir(run: (dir: string) => void): void {
 }
 
 describe('cli-registration Windows', () => {
-  test('生成 shim、PowerShell 标记块与 cmd AutoRun，并幂等更新', () => {
+  test('生成空格命令 shim 与 PowerShell function moss，清理旧 AutoRun 并幂等更新', () => {
     withTempDir((dir) => {
       const mossJsPath = join(dir, 'moss.js');
       const bunPath = join(dir, 'bun.exe');
       writeFileSync(mossJsPath, '// moss', 'utf8');
       writeFileSync(bunPath, '', 'utf8');
 
+      const shimDir = join(dir, 'localappdata', 'MOSS', 'bin');
+      const aliasPath = join(shimDir, 'moss-aliases.cmd');
+      const legacyInvoke = `if exist "${aliasPath}" call "${aliasPath}"`;
       let userPath = 'C:\\existing';
       let autoRun: { value: string; type: 'REG_SZ' | 'REG_EXPAND_SZ' } | null = {
-        value: 'echo keep',
+        value: `echo keep & ${legacyInvoke}`,
         type: 'REG_SZ',
       };
       let autoRunWrites = 0;
@@ -67,14 +70,12 @@ describe('cli-registration Windows', () => {
       expect(first.ok).toBe(true);
       expect(first.pathUpdated).toBe(true);
       expect(first.shimPath).not.toBeNull();
-      const shimDir = join(dir, 'localappdata', 'MOSS', 'bin');
       expect(existsSync(join(shimDir, 'moss.cmd'))).toBe(true);
-      expect(existsSync(join(shimDir, 'moss-aliases.cmd'))).toBe(true);
+      expect(existsSync(aliasPath)).toBe(true);
 
-      const aliases = readFileSync(join(shimDir, 'moss-aliases.cmd'), 'utf8');
-      expect(aliases).toContain('doskey moss:tui="%~dp0moss.cmd" moss:tui $*');
-      expect(aliases).toContain('doskey moss:gui="%~dp0moss.cmd" moss:gui $*');
-      expect(aliases).toContain('doskey moss:webui="%~dp0moss.cmd" moss:webui $*');
+      const aliases = readFileSync(aliasPath, 'utf8');
+      expect(aliases).not.toContain('doskey');
+      expect(aliases).not.toContain('moss:');
 
       for (const profile of [
         join(dir, 'home', 'Documents', 'WindowsPowerShell', 'profile.ps1'),
@@ -83,13 +84,12 @@ describe('cli-registration Windows', () => {
         expect(existsSync(profile)).toBe(true);
         const content = readFileSync(profile, 'utf8');
         expect(content).toContain('# >>> MOSS CLI aliases >>>');
-        expect(content).toContain('function moss:tui');
-        expect(content).toContain("'moss:webui' @args");
+        expect(content).toContain("function moss { & '");
+        expect(content).not.toContain('function moss:tui');
       }
 
       expect(autoRunWrites).toBe(1);
-      expect(autoRun?.value.startsWith('echo keep & ')).toBe(true);
-      expect(autoRun?.value).toContain('moss-aliases.cmd');
+      expect(autoRun?.value).toBe('echo keep');
       expect(userPath).toContain(shimDir);
 
       const second = registerShellCommands(options);
@@ -104,13 +104,53 @@ describe('cli-registration Windows', () => {
     });
   });
 
-  test('保留已有 PowerShell profile 内容并替换旧标记块', () => {
+  test('全新环境不新增 cmd AutoRun', () => {
+    withTempDir((dir) => {
+      const mossJsPath = join(dir, 'moss.js');
+      writeFileSync(mossJsPath, '// moss', 'utf8');
+      let autoRunWrites = 0;
+      registerShellCommands({
+        platform: 'win32',
+        homeDir: join(dir, 'home'),
+        localAppDataDir: join(dir, 'localappdata'),
+        env: {},
+        mossJsPath,
+        bunPath: join(dir, 'bun.exe'),
+        appRoot: join(dir, 'app'),
+        registry: {
+          readUserPath: () => join(dir, 'localappdata', 'MOSS', 'bin'),
+          writeUserPath: () => true,
+          notifyEnvironment: () => {},
+        },
+        autoRun: {
+          read: () => null,
+          write: () => {
+            autoRunWrites += 1;
+            return true;
+          },
+        },
+      });
+      expect(autoRunWrites).toBe(0);
+    });
+  });
+
+  test('保留已有 PowerShell profile 内容并替换旧冒号标记块', () => {
     withTempDir((dir) => {
       const mossJsPath = join(dir, 'moss.js');
       writeFileSync(mossJsPath, '// moss', 'utf8');
       const profilePath = join(dir, 'home', 'Documents', 'WindowsPowerShell', 'profile.ps1');
       mkdirSync(join(dir, 'home', 'Documents', 'WindowsPowerShell'), { recursive: true });
-      writeFileSync(profilePath, 'Set-Alias ll Get-ChildItem\n', 'utf8');
+      writeFileSync(
+        profilePath,
+        [
+          'Set-Alias ll Get-ChildItem',
+          '# >>> MOSS CLI aliases >>>',
+          "function moss:tui { & 'x' 'moss:tui' @args }",
+          '# <<< MOSS CLI aliases <<<',
+          '',
+        ].join('\r\n'),
+        'utf8',
+      );
 
       registerShellCommands({
         platform: 'win32',
@@ -130,16 +170,23 @@ describe('cli-registration Windows', () => {
       const content = readFileSync(profilePath, 'utf8');
       expect(content).toContain('Set-Alias ll Get-ChildItem');
       expect(content).toContain('# >>> MOSS CLI aliases >>>');
+      expect(content).toContain("function moss { & '");
+      expect(content).not.toContain('function moss:tui');
+      expect(content.split('# >>> MOSS CLI aliases >>>').length - 1).toBe(1);
     });
   });
 });
 
 describe('cli-registration POSIX', () => {
-  test('生成 moss 与三个冒号可执行 shim', () => {
+  test('仅生成 moss shim 并清理旧冒号 shim', () => {
     withTempDir((dir) => {
       const mossJsPath = join(dir, 'moss.js');
       writeFileSync(mossJsPath, '// moss', 'utf8');
       const shimDir = join(dir, 'bin');
+      mkdirSync(shimDir, { recursive: true });
+      for (const token of ['moss:tui', 'moss:gui', 'moss:webui']) {
+        writeFileSync(join(shimDir, token), '#!/bin/sh\n', 'utf8');
+      }
       const result = registerShellCommands({
         platform: 'linux',
         homeDir: join(dir, 'home'),
@@ -152,17 +199,11 @@ describe('cli-registration POSIX', () => {
       });
       expect(result.ok).toBe(true);
       expect(result.shimPath).toBe(join(shimDir, 'moss'));
-      for (const token of ['moss', 'moss:tui', 'moss:gui', 'moss:webui']) {
-        const filePath = join(shimDir, token);
-        expect(existsSync(filePath)).toBe(true);
-        const content = readFileSync(filePath, 'utf8');
-        if (token === 'moss') {
-          expect(content).toContain('/usr/bin/bun');
-          expect(content).toContain(mossJsPath);
-        } else {
-          expect(content).toContain(`'${token}'`);
-          expect(content).toContain(join(shimDir, 'moss'));
-        }
+      const content = readFileSync(join(shimDir, 'moss'), 'utf8');
+      expect(content).toContain('/usr/bin/bun');
+      expect(content).toContain(mossJsPath);
+      for (const token of ['moss:tui', 'moss:gui', 'moss:webui']) {
+        expect(existsSync(join(shimDir, token))).toBe(false);
       }
     });
   });

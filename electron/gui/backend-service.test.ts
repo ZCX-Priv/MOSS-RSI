@@ -1,5 +1,6 @@
 // electron/gui/backend-service.test.ts
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -25,10 +26,17 @@ function writeFakeBackend(dir: string, port: number, pidFile: string): string {
   const scriptPath = join(dir, 'fake-backend.mjs');
   const script = `
 import { createServer } from 'node:http';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 
 const port = ${port};
 const pidFile = ${JSON.stringify(pidFile)};
+if (process.argv[2] === 'stop') {
+  try {
+    const info = JSON.parse(readFileSync(pidFile, 'utf8'));
+    process.kill(info.pid, 'SIGTERM');
+  } catch {}
+  process.exit(0);
+}
 const server = createServer((req, res) => {
   if (req.url === '/api/health') {
     res.writeHead(200, { 'content-type': 'application/json' });
@@ -48,6 +56,9 @@ server.listen(port, '127.0.0.1', () => {
   );
 });
 const shutdown = () => {
+  try {
+    unlinkSync(pidFile);
+  } catch {}
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 200);
 };
@@ -56,6 +67,18 @@ process.on('SIGINT', shutdown);
 `;
   writeFileSync(scriptPath, script, 'utf8');
   return scriptPath;
+}
+
+async function waitFor(
+  predicate: () => boolean | Promise<boolean>,
+  timeoutMs: number,
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await predicate()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return false;
 }
 
 function makePaths(dir: string, mainEntry: string, pidFile: string): GuiPaths {
@@ -112,6 +135,47 @@ describe('BackendManager 服务生命周期', () => {
       expect(thirdPid).toBeGreaterThan(0);
       expect(thirdPid).not.toBe(secondPid);
     } finally {
+      await manager.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30000);
+
+  test('stop() 停止外部附着的后端并清理 moss.pid', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'moss-backend-external-'));
+    const port = await getFreePort();
+    const pidFile = join(dir, 'moss.pid');
+    const mainEntry = writeFakeBackend(dir, port, pidFile);
+    const external = spawn(process.execPath, [mainEntry], { stdio: 'ignore', windowsHide: true });
+    const manager = new BackendManager(makePaths(dir, mainEntry, pidFile), () => port);
+    try {
+      const ready = await waitFor(async () => {
+        if (!existsSync(pidFile)) return false;
+        try {
+          const resp = await fetch(`http://127.0.0.1:${port}/api/health`, {
+            signal: AbortSignal.timeout(300),
+          });
+          return resp.ok;
+        } catch {
+          return false;
+        }
+      }, 15000);
+      expect(ready).toBe(true);
+
+      expect(await manager.start()).toBe(true);
+      expect(manager.isReady()).toBe(true);
+      expect(manager.isOwned()).toBe(false);
+
+      await manager.stop();
+      expect(manager.isReady()).toBe(false);
+      const exited = await waitFor(() => external.exitCode !== null, 8000);
+      expect(exited).toBe(true);
+      expect(existsSync(pidFile)).toBe(false);
+    } finally {
+      try {
+        external.kill('SIGKILL');
+      } catch {
+        // 已退出
+      }
       await manager.stop();
       rmSync(dir, { recursive: true, force: true });
     }

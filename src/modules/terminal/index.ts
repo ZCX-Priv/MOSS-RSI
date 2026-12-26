@@ -13,6 +13,8 @@ import { migrateLegacyTerminalLayout } from './persistence';
 import { TerminalManager } from './service';
 
 class TerminalModule implements Module {
+  private manager: TerminalManager | null = null;
+
   async initialize(ctx: ModuleContext): Promise<void> {
     // 旧目录（terminal-output/terminal-cmds/terminals）一次性归并到 ~/.moss/terminal/
     migrateLegacyTerminalLayout(ctx.env.dataDir, ctx.logger);
@@ -36,7 +38,13 @@ class TerminalModule implements Module {
       scope: 'terminal',
     });
 
+    this.manager = manager;
     ctx.logger.info(t('terminal.moduleInitialized'));
+  }
+
+  async destroy(): Promise<void> {
+    this.manager?.shutdown();
+    this.manager = null;
   }
 }
 

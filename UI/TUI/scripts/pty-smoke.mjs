@@ -243,11 +243,7 @@ async function chatFlow(api) {
   const session = spawnTui(api, []);
   const { p, term } = session;
   try {
-    const ready = await waitForScreen(
-      term,
-      (lines) => lines.some((line) => line.includes('MOSS')),
-      BOOT_TIMEOUT_MS,
-    );
+    const ready = await waitForScreen(term, (lines) => hasComposer(lines), BOOT_TIMEOUT_MS);
     check('boot: 首帧已渲染', ready);
     if (!ready) {
       dumpScreen(term, 'boot');

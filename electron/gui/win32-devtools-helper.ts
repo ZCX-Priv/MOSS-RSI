@@ -21,7 +21,6 @@ export interface NativeChromeTargetParams {
 
 const DEFAULT_SPAWN_TIMEOUT_MS = 6000;
 const APPLY_TIMEOUT_MS = 2500;
-const DISPOSE_KILL_DELAY_MS = 500;
 
 interface PendingCommand {
   resolve: (line: string) => void;
@@ -116,14 +115,12 @@ export class Win32DevToolsHelper {
     } catch {
       // 忽略
     }
-    const killTimer = setTimeout(() => {
-      try {
-        child.kill();
-      } catch {
-        // 忽略
-      }
-    }, DISPOSE_KILL_DELAY_MS);
-    child.once('exit', () => clearTimeout(killTimer));
+    // 立即回收：Electron cleanup 随后马上 app.exit(0)，延迟定时器不会再触发。
+    try {
+      child.kill();
+    } catch {
+      // 忽略
+    }
   }
 
   private ensureProcess(): Promise<void> {

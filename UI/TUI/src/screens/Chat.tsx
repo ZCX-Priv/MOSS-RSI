@@ -3182,7 +3182,7 @@ export function Chat({
       case 'config': {
         const userHome = process.env.USERPROFILE ?? '';
         const lines = [
-          t('doctor-example-config', { path: 'moss:tui' }),
+          t('doctor-example-config', { path: 'moss tui' }),
           t('doctor-user-config', { path: `${userHome}/.moss/tui/prefs.json` }),
           '',
           t('doctor-launch-hint'),

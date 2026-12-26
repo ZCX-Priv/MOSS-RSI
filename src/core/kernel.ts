@@ -194,6 +194,8 @@ export class Microkernel {
   private readonly modules: ModuleEntry[] = [];
   private i18nWatcher?: FSWatcher;
   private started = false;
+  /** 停机幂等：信号/清理并发触发时复用同一次销毁流程。 */
+  private stopping: Promise<void> | null = null;
 
   async start(options: KernelStartOptions = {}): Promise<KernelContext> {
     if (this.started) {
@@ -565,9 +567,17 @@ export class Microkernel {
   }
 
   async stop(): Promise<void> {
+    if (this.stopping) return this.stopping;
     if (!this.started) {
       return;
     }
+    this.stopping = this.doStop().finally(() => {
+      this.stopping = null;
+    });
+    return this.stopping;
+  }
+
+  private async doStop(): Promise<void> {
     this.logger?.info(t('kernel.stopping'));
     await this.eventBus?.broadcast('kernel:shutdown', {});
 

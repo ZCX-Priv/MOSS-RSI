@@ -152,7 +152,7 @@ MOSS/
 │   ├── check-style.mjs          # 统一风格硬约束检查
 │   ├── install-ui.mjs           # 安装 WebUI + TUI + ServerUI 依赖
 │   └── transparent-workspace-icons.mjs
-├── bin/moss.js                  # 公开 CLI 分发器（moss / moss:tui / moss:gui / moss:webui）
+├── bin/moss.js                  # 公开 CLI 分发器（moss / moss tui / moss gui / moss webui）
 ├── package.json                 # 根 package.json（后端依赖与统一脚本）
 └── tsconfig.json                # TypeScript 配置（exclude: UI）
 ```

@@ -20,6 +20,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 import { cachedRankMirrors, githubAssetCandidates, mirrorLabel } from '../../utils/mirror';
+import { killProcessTree } from '../../utils/process-tree';
 
 /** 快速隧道 URL：https://<随机子域>.trycloudflare.com（负向前瞻排除保留子域 api.） */
 const QUICK_TUNNEL_URL_RE = /https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/i;
@@ -381,11 +382,7 @@ async function installCloudflaredViaPkg(
       fn();
     };
     const onAbort = (): void => {
-      try {
-        child.kill();
-      } catch {
-        // 忽略
-      }
+      killProcessTree(child.pid ?? 0);
       finish(() => reject(new Error('已取消 | cancelled')));
     };
     child.once('error', (err) => {
@@ -566,12 +563,12 @@ export async function startQuickTunnel(opts: {
     };
     const onAbort = (): void => {
       cleanup?.();
-      child.kill();
+      killProcessTree(child.pid ?? 0);
       reject(new Error('已取消 | cancelled'));
     };
     const timer = setTimeout(() => {
       cleanup?.();
-      child.kill();
+      killProcessTree(child.pid ?? 0);
       reject(
         new Error(
           'cloudflared 启动超时（30s）——请检查是否开着代理/VPN（Clash 等 TUN 模式会掐断隧道连接），退出代理后重试',
@@ -594,11 +591,7 @@ export async function startQuickTunnel(opts: {
   return {
     url,
     kill: () => {
-      try {
-        child.kill();
-      } catch {
-        // 忽略
-      }
+      killProcessTree(child.pid ?? 0);
     },
     onExit: (cb) => {
       exitListeners.add(cb);

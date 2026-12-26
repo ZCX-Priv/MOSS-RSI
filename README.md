@@ -6,7 +6,7 @@
 
 **微内核 · 模块化 · 可扩展的 AI Agent 操作系统**
 
-[![Version: 2.0.0](https://img.shields.io/badge/Version-2.0.0-brightgreen.svg)](#)
+[![Version: 2.0.1](https://img.shields.io/badge/Version-2.0.1-brightgreen.svg)](#)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Runtime: Bun](https://img.shields.io/badge/Runtime-Bun%20%3E%3D%201.1.0-orange.svg)](https://bun.sh)
 [![UI: React 19](https://img.shields.io/badge/UI-React%2019-61dafb.svg)](https://react.dev)
@@ -31,7 +31,7 @@ MOSS 是一个基于**微内核 + 模组化架构**的本地 AI Agent 应用，�
 ## 核心特性
 
 - **微内核架构** —— ConfigService / EventBus / ServiceRegistry / Logger 四大核心服务；25 个模组由内核注册表编排（critical 静态 import / deferred 动态 import，依赖拓扑波次并行初始化，critical 失败中止启动，停机反向销毁）
-- **多形态界面** —— WebUI（浏览器）、GUI（Electron 桌面端 + ServerUI 服务面板 + 托盘）、TUI（终端）共用同一套 Web API；默认 UI 可切换，`moss` 分发器按环境能力路由，并自动注册 `moss` / `moss:tui` / `moss:gui` / `moss:webui` 命令别名
+- **多形态界面** —— WebUI（浏览器）、GUI（Electron 桌面端 + ServerUI 服务面板 + 托盘）、TUI（终端）共用同一套 Web API；默认 UI 可切换，`moss` 分发器按环境能力路由，公开命令为 `moss` / `moss tui` / `moss gui` / `moss webui`
 - **ReAct Agent 引擎** —— 流式文本与思维链输出、多轮工具调用循环、只读工具并行执行、任务引导/中断、上下文自动压缩与溢出兜底裁剪、工具调用自愈、侧边对话、自动审查
 - **多 LLM Provider 路由** —— 内置 openai-chat / openai-responses / anthropic / gemini 等接口格式，支持 DeepSeek、Anthropic、OpenAI、Gemini、Qwen、GLM、Kimi 等主流模型；按模型自动解析路由，支持 thinking 推理挡位与自定义等级、上下文/输出窗口、余额查询与远程模型列表拉取
 - **模型档案与自动选模** —— 生成并保存模型档案（Markdown），自动选模 AI 基于档案选择模型与推理挡位；支持会话级自动/手动选模
@@ -200,15 +200,16 @@ MOSS 首次启动会自动在 `~/.moss/config/` 下生成配置模板（`api.jso
 
 ```bash
 moss            # 按默认 UI 启动（优先 GUI > TUI > WebUI，受当前环境能力限制）
-moss:tui        # 临时启动 TUI（不修改默认配置）
-moss:gui        # 临时启动 GUI（不修改默认配置）
-moss:webui      # 临时启动 WebUI（不修改默认配置）
+moss tui        # 临时启动 TUI（不修改默认配置）
+moss gui        # 临时启动 GUI（不修改默认配置）
+moss webui      # 临时启动 WebUI（不修改默认配置）
 ```
 
-- 首次运行 `moss` 会自动注册命令别名：Windows 生成 `moss.cmd`、PowerShell 函数与 cmd AutoRun 宏；POSIX 生成 `moss` 与 `moss:tui` / `moss:gui` / `moss:webui` shim。
+- 首次运行 `moss` 会自动注册命令入口：Windows 生成 `moss.cmd` 与 PowerShell `moss` 函数；POSIX 生成 `moss` shim；子命令统一用空格传递（`moss tui` / `moss gui` / `moss webui`），旧版冒号别名会在注册时清理。
 - 默认 UI 可在「设置」的下拉菜单中切换；下拉只显示当前环境支持的 UI。
 - 支持 GUI 的 WebUI 形态显示 1Panel 风格 ServerUI 服务面板与托盘图标，并打开浏览器访问 WebUI 地址；面板提供运行概览、服务地址与启停/复制/打开控制，以及扩展设置。
-- 仅支持 CLI 的环境下，WebUI 后端以命令行形式运行并打印访问地址，不创建托盘或窗口。
+- 支持 GUI 的桌面环境进入 TUI（图标入口默认 UI 为 TUI 或执行 `moss tui`）时，Electron 常驻托盘并托管后端，同时打开终端运行 TUI 连接该后端；关闭终端后托盘与后端仍保留，可随时从托盘再开 TUI、打开 WebUI 或切回 GUI。
+- 仅支持 CLI 的环境下，WebUI 后端以命令行形式运行并打印访问地址，不创建托盘或窗口；TUI 直接在终端运行并自举后端。
 
 开发调试脚本：`npm run dev`（WebUI）、`npm run dev:gui`（GUI）、`npm run dev:serverui`（ServerUI）、`npm run dev:tui`（TUI），详见下方「开发指南」。
 
@@ -343,7 +344,7 @@ MOSS/
 ├── config/                      # 配置模板（config.json / api.json）
 ├── docs/                        # 架构、API、代码规范与 OpenAPI 契约
 ├── scripts/                     # 构建/开发/风格检查/OpenAPI 生成脚本
-└── bin/moss.js                  # 公开 CLI 分发器（moss / moss:tui / moss:gui / moss:webui）
+└── bin/moss.js                  # 公开 CLI 分发器（moss / moss tui / moss gui / moss webui）
 ```
 
 ## 开发指南

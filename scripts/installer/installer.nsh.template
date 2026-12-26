@@ -1,0 +1,27 @@
+; scripts/installer/installer.nsh.template
+; electron-builder 自定义 NSIS 头：安装器标题、安装/卸载前彻底关闭已有 MOSS 进程。
+; 由 scripts/build-gui.mjs 生成 build/installer.nsh（注入 moss-check-running.ps1 的 FileWrite 行）。
+
+!macro customHeader
+  Caption "MOSS安装程序"
+!macroend
+
+!macro customCheckAppRunning
+  StrCpy $R8 0
+  moss_check_loop:
+  IntOp $R8 $R8 + 1
+  DetailPrint "正在检查并关闭已运行的 MOSS 进程..."
+  FileOpen $R9 "$TEMP\moss-check-running.ps1" w
+  /*__MOSS_HELPER_WRITES__*/
+  FileClose $R9
+  nsExec::ExecToStack `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$TEMP\moss-check-running.ps1" "$INSTDIR"`
+  Pop $R0
+  Pop $R1
+  Delete "$TEMP\moss-check-running.ps1"
+  ${If} $R0 == 0
+    Goto moss_check_done
+  ${EndIf}
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "无法完全关闭正在运行的 MOSS 进程，请手动结束后重试。" /SD IDCANCEL IDRETRY moss_check_loop
+  Quit
+  moss_check_done:
+!macroend
