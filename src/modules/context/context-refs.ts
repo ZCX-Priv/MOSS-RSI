@@ -120,3 +120,54 @@ export function resolveRefRange(
 export function sortRefs(refs: readonly string[]): string[] {
   return [...refs].sort((a, b) => (parseRef(a) ?? 0) - (parseRef(b) ?? 0));
 }
+
+/**
+ * ref 标签（模型可能模仿输出的 `[m00001]` 前缀）。
+ * 与 REF_RE 同口径（m + 1~7 位数字），并排除后跟 `(`/`[` 的 markdown 链接文本。
+ */
+const REF_TAG_GLOBAL_RE = /\[m\d{1,7}\](?![(\[])[ \t]*/g;
+
+/** 剥离文本中的全部 ref 标签（及其后的水平空白）；热路径无标签时零成本返回原串 */
+export function stripRefTags(text: string): string {
+  if (!text || !text.includes('[m')) return text;
+  return text.replace(REF_TAG_GLOBAL_RE, '');
+}
+
+/** 尾部「可能是未完成 ref 标签」的起点下标；无则返回 -1 */
+function findPartialRefTagStart(text: string): number {
+  const lastOpen = text.lastIndexOf('[');
+  if (lastOpen < 0) return -1;
+  const tail = text.slice(lastOpen);
+  if (tail === '[') return lastOpen;
+  // "[m" 或 "[m" + 1~7 位数字：等待后续分片补全（超过 7 位数字则不可能是合法 ref）
+  if (!/^\[m\d*$/.test(tail)) return -1;
+  return tail.length - 2 <= 7 ? lastOpen : -1;
+}
+
+/**
+ * 流式 ref 标签剥离器（跨分片安全）：
+ * - push(chunk) 返回可立即安全输出的文本（尾部可能是标签前缀的部分先暂存）；
+ * - flush() 返回结束时仍暂存的残余（未构成标签则原样放行，避免吞字）。
+ */
+export function createRefTagStripper(): { push: (chunk: string) => string; flush: () => string } {
+  let buffer = '';
+  return {
+    push(chunk: string): string {
+      if (!chunk) return '';
+      buffer += chunk;
+      const out = buffer.replace(REF_TAG_GLOBAL_RE, '');
+      const holdStart = findPartialRefTagStart(out);
+      if (holdStart >= 0) {
+        buffer = out.slice(holdStart);
+        return out.slice(0, holdStart);
+      }
+      buffer = '';
+      return out;
+    },
+    flush(): string {
+      const rest = buffer;
+      buffer = '';
+      return stripRefTags(rest);
+    },
+  };
+}

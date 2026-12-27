@@ -61,8 +61,11 @@ function lightenHistoryMessage(message: unknown): unknown {
   // agentRun 体积极小（id/名称/状态），历史轻投影必须保留：
   // SubagentCard 依赖它显示自定义 Agent 名称，而不是回退成模板 id。
   const agentRun = isRecord(metadata.agentRun) ? metadata.agentRun : null;
+  // healer 参数校验拒绝标记：前端据此隐藏无效调用卡片（体积 1 字段，必须保留）
+  const healRejected = metadata.healRejected === true;
   const lightMetadata: Record<string, unknown> = {
     [LAZY_RESULT_FLAG]: true,
+    ...(healRejected ? { healRejected: true } : {}),
     ...(codeRun ? { codeRun: lightenCodeRun(codeRun) } : {}),
     ...(agentRun ? { agentRun } : {}),
   };

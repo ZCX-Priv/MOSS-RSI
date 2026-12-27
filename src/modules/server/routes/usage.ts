@@ -673,17 +673,31 @@ async function loadTaskMeta(env: Environment): Promise<Map<string, TaskMeta>> {
     }
   }
   for (const [gid, group] of groupIndex) {
-    const tasksRaw = await readJsonOrNull(join(tasksDir, group.dir, 'task.json'));
-    for (const taskItem of asArray(tasksRaw)) {
-      const task = asRecord(taskItem);
-      const sid = asString(task?.sessionId) ?? asString(task?.id);
-      if (!sid) continue;
-      map.set(sid, {
-        title: asString(task?.title) ?? '',
-        groupId: gid,
-        groupName: group.name,
-        hidden: group.hidden,
-      });
+    const recordGroupTaskFile = (tasksRaw: unknown): void => {
+      for (const taskItem of asArray(tasksRaw)) {
+        const task = asRecord(taskItem);
+        const sid = asString(task?.sessionId) ?? asString(task?.id);
+        if (!sid) continue;
+        map.set(sid, {
+          title: asString(task?.title) ?? '',
+          groupId: gid,
+          groupName: group.name,
+          hidden: group.hidden,
+        });
+      }
+    };
+    recordGroupTaskFile(await readJsonOrNull(join(tasksDir, group.dir, 'task.json')));
+    // v8：sidechat/subagent 按父/根会话聚合目录，task.json 位于 <group.dir>/<父或根会话ID>/task.json（TaskItem[]）
+    if (group.dir === 'sidechat' || group.dir === 'subagent') {
+      const subEntries = await readdir(join(tasksDir, group.dir), { withFileTypes: true }).catch(
+        () => null,
+      );
+      for (const entry of subEntries ?? []) {
+        if (!entry.isDirectory()) continue;
+        recordGroupTaskFile(
+          await readJsonOrNull(join(tasksDir, group.dir, entry.name, 'task.json')),
+        );
+      }
     }
   }
   return map;

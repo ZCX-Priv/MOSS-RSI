@@ -3,6 +3,8 @@
 // 独立成模块的原因：http.ts 顶部 import i18n（模块加载时有 navigator 副作用），
 // 纯函数抽离后可在 bun:test 环境下直接单测（不引入浏览器依赖）。
 
+import { isHealRejectedToolResult } from '../lib/heal-rejected';
+import { stripRefTags } from '../lib/ref-tags';
 import type { MessageRole, TaskMessage, ToolResult } from '../types/api';
 
 /**
@@ -32,6 +34,8 @@ export function adaptAgentMessages(raw: unknown[]): TaskMessage[] {
   const orphanToolResults: Array<{ toolCallId: string; result: ToolResult }> = [];
   /** 已使用的消息 id（重复防御：见函数头注释） */
   const seenIds = new Set<string>();
+  /** 被 healer 参数校验拒绝的无效调用 id（效果：不展示该调用，模型修正后的那次仍保留） */
+  const rejectedToolCallIds = new Set<string>();
   for (let i = 0; i < list.length; i++) {
     const m = list[i] as {
       role?: string;
@@ -131,6 +135,17 @@ export function adaptAgentMessages(raw: unknown[]): TaskMessage[] {
       continue;
     }
     if (m.role === 'tool') {
+      // healer 参数校验拒绝的调用（从未执行）：不进入 toolResults，稍后从 assistant.toolCalls 移除
+      if (
+        isHealRejectedToolResult({
+          isError: m.isError,
+          metadata: m.metadata as { healRejected?: boolean } | undefined,
+          content: [{ type: 'text', text: m.content ?? '' }],
+        })
+      ) {
+        if (m.toolCallId) rejectedToolCallIds.add(m.toolCallId);
+        continue;
+      }
       const entry = {
         toolCallId: m.toolCallId ?? '',
         result: {
@@ -155,7 +170,8 @@ export function adaptAgentMessages(raw: unknown[]): TaskMessage[] {
     result.push({
       id: msgId,
       role: m.role as MessageRole,
-      content: m.content ?? '',
+      // 模型会模仿上下文引用前缀输出 `[m00001]`：assistant 正文展示层剥离（不改旧会话文件）
+      content: m.role === 'assistant' ? stripRefTags(m.content ?? '') : (m.content ?? ''),
       ...(typeof m.index === 'number' ? { historyIndex: m.index } : {}),
       // 附件结构化字段：仅 user 消息且为有效数组时透传（老会话无此字段 → 渲染端回退解析正文）
       ...(m.role === 'user' && Array.isArray(m.attachments) && m.attachments.length > 0
@@ -169,12 +185,12 @@ export function adaptAgentMessages(raw: unknown[]): TaskMessage[] {
       ...(m.role === 'assistant' && typeof m.messageId === 'string' && m.messageId
         ? { serverMessageId: m.messageId }
         : {}),
-      thinking: m.thinking,
+      thinking: typeof m.thinking === 'string' ? stripRefTags(m.thinking) : m.thinking,
       // 旧版本译文可能被模型回答污染：只有当前翻译器版本（2）才展示
       ...(typeof m.thinkingTranslation === 'string' &&
       m.thinkingTranslation &&
       m.thinkingTranslationVersion === 2
-        ? { thinkingTranslation: m.thinkingTranslation }
+        ? { thinkingTranslation: stripRefTags(m.thinkingTranslation) }
         : {}),
       ...(typeof m.thinkingTranslationLang === 'string' && m.thinkingTranslationLang
         ? { thinkingTranslationLang: m.thinkingTranslationLang }
@@ -195,6 +211,16 @@ export function adaptAgentMessages(raw: unknown[]): TaskMessage[] {
     if (!owner) continue; // 无归属（如已被截断）：丢弃，避免污染其他消息
     owner.toolResults = owner.toolResults ?? [];
     owner.toolResults.push(entry);
+  }
+  // 从 assistant.toolCalls 中移除被 healer 拒绝的无效调用（避免失败调用与修正后的重试各显示一张卡）
+  if (rejectedToolCallIds.size > 0) {
+    for (const msg of result) {
+      if (msg.role !== 'assistant' || !msg.toolCalls) continue;
+      const kept = msg.toolCalls.filter((tc) => !rejectedToolCallIds.has(tc.id));
+      if (kept.length === msg.toolCalls.length) continue;
+      if (kept.length > 0) msg.toolCalls = kept;
+      else delete msg.toolCalls;
+    }
   }
   return result;
 }

@@ -299,7 +299,12 @@ export interface AgentEngine {
    * 创建真实任务（侧边栏可见；task.id 即 sessionId）。
    * automation 等后台模块用它把运行挂到真实任务上。
    */
-  createTask(title: string, groupId?: string, id?: string): import('./agent/task-store').TaskItem;
+  createTask(
+    title: string,
+    groupId?: string,
+    id?: string,
+    opts?: { rootSessionId?: string },
+  ): import('./agent/task-store').TaskItem;
 
   /** 列出全部分组（含隐藏分组，供内部按 id/名查找；HTTP 边界另行过滤） */
   listTaskGroups(): import('./agent/task-store').TaskGroup[];

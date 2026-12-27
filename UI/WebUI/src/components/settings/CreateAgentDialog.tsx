@@ -1,14 +1,16 @@
 // UI/WebUI/src/components/settings/CreateAgentDialog.tsx
-// 创建/编辑 Agent 对话话框：名称/描述/系统提示词/模型。
+// 创建/编辑 Agent 对话话框：头像/名称/描述/系统提示词/模型。
 // 创建走 useAgents().createAgent；编辑走 updateAgent（传入 agent 时为编辑模式）。
 
-import { Loader2 } from 'lucide-react';
+import { Loader2, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import { api } from '../../api/http';
+import { agentAvatarSeed, generateAgentAvatarSeed } from '../../lib/agent-avatars';
 import type { AgentDetail } from '../../types/api';
+import { HumationAvatar } from '../subagent/HumationAvatar';
 import { Button } from '../ui/Button';
 import {
   Dialog,
@@ -42,6 +44,10 @@ export function CreateAgentDialog({
   const [systemPrompt, setSystemPrompt] = useState('');
   const [model, setModel] = useState('');
   const [toolsInput, setToolsInput] = useState('');
+  /** 头像种子（Humation 头像；新建时随机生成，可手动刷新） */
+  const [avatarSeed, setAvatarSeed] = useState('');
+  /** 编辑模式：是否手动刷新过头像（未刷新不写回，保持旧数据原样） */
+  const [avatarDirty, setAvatarDirty] = useState(false);
   const [models, setModels] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const isEdit = Boolean(editing);
@@ -54,6 +60,9 @@ export function CreateAgentDialog({
     setSystemPrompt(editing?.systemPrompt ?? '');
     setModel(editing?.model ?? '');
     setToolsInput(editing?.tools?.join(', ') ?? '');
+    // 新建：每次打开随机生成一个头像；编辑：展示该智能体当前头像
+    setAvatarSeed(editing ? agentAvatarSeed(editing) : generateAgentAvatarSeed());
+    setAvatarDirty(false);
     setSubmitting(false);
     void (async () => {
       try {
@@ -70,6 +79,11 @@ export function CreateAgentDialog({
       }
     })();
   }, [open, editing]);
+
+  const regenerateAvatar = () => {
+    setAvatarSeed(generateAgentAvatarSeed());
+    setAvatarDirty(true);
+  };
 
   const submit = async () => {
     const trimmedName = name.trim();
@@ -89,6 +103,8 @@ export function CreateAgentDialog({
             .split(',')
             .map((name) => name.trim())
             .filter((name) => name !== '') || undefined,
+        // 新建总是带头像种子；编辑仅在刷新过头像时写回
+        ...(isEdit ? (avatarDirty ? { avatarSeed } : {}) : { avatarSeed }),
       };
       if (isEdit && editing) {
         await api.updateAgent(editing.id, payload);
@@ -117,6 +133,20 @@ export function CreateAgentDialog({
           </DialogTitle>
         </DialogHeader>
         <DialogBody className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
+          {/* 头像预览 + 刷新：换一个随机头像 */}
+          <div className="flex items-center gap-3">
+            <HumationAvatar seed={avatarSeed} size={56} />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={submitting}
+              onClick={regenerateAvatar}
+            >
+              <RefreshCw />
+              <span>{t('settings.agent.regenerateAvatar')}</span>
+            </Button>
+          </div>
           <div className="space-y-1.5">
             <Label htmlFor="agent-name">{t('settings.agent.name')}</Label>
             <Input

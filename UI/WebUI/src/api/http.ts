@@ -827,8 +827,14 @@ export const api = {
   // ==========================================================================
   listAgents: () => request<{ agents: AgentItem[]; default: string }>('GET', '/api/agents'),
   getAgent: (id: string) => request<AgentDetail>('GET', `/api/agents/${id}`),
-  createAgent: (data: { name: string; systemPrompt?: string; model?: string; tools?: string[] }) =>
-    request<AgentItem>('POST', '/api/agents', data),
+  createAgent: (data: {
+    name: string;
+    description?: string;
+    systemPrompt?: string;
+    model?: string;
+    tools?: string[];
+    avatarSeed?: string;
+  }) => request<AgentItem>('POST', '/api/agents', data),
   updateAgent: (id: string, patch: Partial<AgentDetail>) =>
     request<AgentItem>('PATCH', `/api/agents/${id}`, patch),
   deleteAgent: (id: string) => request<{ deleted: boolean }>('DELETE', `/api/agents/${id}`),

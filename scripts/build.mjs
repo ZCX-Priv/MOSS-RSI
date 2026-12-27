@@ -356,18 +356,22 @@ function generateToolConfigManifest() {
   log(`Tool manifests written: ${tools.length} tools -> ${destDir}`);
 }
 
-function copyToolsModule() {
-  const src = resolve(ROOT, 'src', 'modules', 'tools');
-  const dest = resolve(DIST, 'modules', 'tools');
-  if (!existsSync(src)) {
-    throw new BuildFailure(`Tools module source not found: ${src}`);
+function copyRuntimeSources() {
+  const srcRoot = resolve(ROOT, 'src');
+  // 工具以 dist/modules/tools/<tool>/index.ts 懒加载，其相对 import 会解析到
+  // dist/core、dist/utils、dist/modules 等路径。Bun 运行时可直接执行 .TS，
+  // 因此把工具运行期依赖的源码目录镜像到 dist 对应位置即可（排除测试文件）。
+  const dirs = ['core', 'utils', 'types', 'modules'];
+  for (const dir of dirs) {
+    const src = resolve(srcRoot, dir);
+    if (!existsSync(src)) {
+      throw new BuildFailure(`Runtime source directory not found: ${src}`);
+    }
+    cpSync(src, resolve(DIST, dir), {
+      recursive: true,
+      filter: (srcPath) => !srcPath.endsWith('.test.ts'),
+    });
   }
-  // dist 已在 cleanDist 创建；Bun 运行时可直接 import .TS，故复制源码即可。
-  // 排除 *.test.ts：测试文件相对路径在 dist 结构下失效，会被 bun test 误扫报错。
-  cpSync(src, dest, {
-    recursive: true,
-    filter: (srcPath) => !srcPath.endsWith('.test.ts'),
-  });
 }
 
 function copyBrowserExtension() {
@@ -557,6 +561,22 @@ function verifyReleaseArtifacts() {
     }
     log(`release artifact: ${artifact} (${(size / 1024 / 1024).toFixed(2)} MB)`);
   }
+  if (process.platform === 'win32') {
+    // 安装版工具懒加载 dist/modules/tools 的 TS 源码，需要：
+    // 1) 源码依赖闭包镜像到 dist/{core,utils,modules}；2) 生产依赖 node_modules 随包携带。
+    const backendRoot = join(RELEASE_DIR, 'win-unpacked', 'resources', 'moss');
+    const requiredBackendPaths = [
+      join(backendRoot, 'dist', 'core', 'i18n.ts'),
+      join(backendRoot, 'dist', 'utils', 'fs.ts'),
+      join(backendRoot, 'dist', 'modules', 'tools', '_tools.json'),
+      join(backendRoot, 'node_modules'),
+    ];
+    for (const item of requiredBackendPaths) {
+      if (!existsSync(item)) {
+        throw new BuildFailure(`Missing packaged backend resource: ${item}`);
+      }
+    }
+  }
 }
 
 async function packageGui() {
@@ -617,9 +637,9 @@ async function main() {
   const electronTask = buildElectron();
   const serverUiTask = buildServerUi();
   const assetsTask = Promise.resolve().then(() => {
-    runSyncTask('copy tools', () => {
-      log('Copying tools module...');
-      copyToolsModule();
+    runSyncTask('copy runtime sources', () => {
+      log('Copying runtime sources...');
+      copyRuntimeSources();
     });
     runSyncTask('tool manifest', generateToolConfigManifest);
     runSyncTask('copy browser extension', () => {

@@ -1,25 +1,35 @@
 // src/modules/agent/task-store.ts
-// 任务持久化存储（v4 体系）：
+// 任务持久化存储（v8 体系）：
 //   ~/.moss/task.json                            总管：分组定义 + task↔session 索引（调度入口）
-//   ~/.moss/tasks/<groupId>/task.json            组内任务元信息（TaskItem[]）
-//   ~/.moss/tasks/<groupId>/<sessionId>.json     组内各任务的消息历史（由 SessionStore 写入）
+//   ~/.moss/tasks/main/<groupId>/task.json       普通分组任务元信息（TaskItem[]）
+//   ~/.moss/tasks/main/<groupId>/<sessionId>.json 组内各任务的消息历史（由 SessionStore 写入）
+//   ~/.moss/tasks/sidechat/<父主会话ID>/task.json 同一主会话下的全部侧边对话元信息（TaskItem[]）
+//   ~/.moss/tasks/sidechat/<父主会话ID>/<scId>.json 侧边对话会话历史 + .tools.ndjson
+//   ~/.moss/tasks/subagent/<根会话ID>/task.json   同一根会话下的全部子代理元信息（TaskItem[]）
+//   ~/.moss/tasks/subagent/<根会话ID>/<subId>.json 子代理会话历史 + .tools.ndjson
+//   ~/.moss/tasks/subagent/<subId>/...            历史无血缘子代理保持原独立目录
+//   ~/.moss/tasks/im/...                          IM 连接分组（保持组级 task.json + 扁平会话文件）
 // TaskItem.id 即 sessionId（简化模型，1 task ↔ 1 session）
 // 旧版单文件 tasks.json + sessions/ 目录在启动时一次性迁移并删除（可重入/幂等）。
 
 import {
+  type Dirent,
   existsSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   renameSync,
   rmdirSync,
   rmSync,
+  statSync,
   unlinkSync,
 } from 'node:fs';
 import { join } from 'node:path';
 
 import { t } from '../../core/i18n';
 import type { Environment, Logger } from '../../core/types';
-import { readJsonStore, writeJsonStore } from '../filesys/store-io';
+import { readJsonStore, safeSessionId, writeJsonStore } from '../filesys/store-io';
+import { moveToolResultJournal } from './tool-result-journal';
 
 export interface TaskItem {
   id: string;
@@ -36,6 +46,10 @@ export interface TaskItem {
   sideChatParentId?: string;
   /** 侧边对话状态（open = 标签页打开；closed = 仅保留记录） */
   sideChatStatus?: 'open' | 'closed';
+  /** 侧边对话是否已选择过「保留」（每个侧边对话只首次关闭时询问） */
+  sideChatKeepConfirmed?: boolean;
+  /** 子代理所属根会话 id（按根会话聚合目录；历史无血缘项可缺失） */
+  subagentRootSessionId?: string;
 }
 
 export interface TaskGroup {
@@ -56,12 +70,14 @@ interface TaskRootStore {
   /**
    * 数据版本：4 = 分散存储体系（总管 + 按组目录）；
    * 5 = 分组 expanded 状态后端化；
-   * 6 = 类别目录布局：tasks/main/<groupId>、tasks/subagent、tasks/im
+   * 6 = 类别目录布局：tasks/main/<groupId>、tasks/subagent、tasks/im；
+   * 7 = sidechat/subagent 每会话独立目录；
+   * 8 = sidechat/subagent 按父/根会话 ID 聚合目录
    */
   version?: number;
   groups: TaskGroup[];
-  /** taskId → { groupId, sessionId }（调度索引：不读组文件即可解析归属） */
-  index: Record<string, { groupId: string; sessionId: string }>;
+  /** taskId → { groupId, sessionId, ownerId? }（调度索引：不读组文件即可解析归属） */
+  index: Record<string, { groupId: string; sessionId: string; ownerId?: string }>;
 }
 
 /** 旧版单文件结构（仅迁移时读取） */
@@ -71,10 +87,11 @@ interface LegacyTaskStore {
   tasks: TaskItem[];
 }
 
-const STORE_VERSION = 6;
+const STORE_VERSION = 8;
 const DEFAULT_GROUP_ID = 'default';
 const DEFAULT_GROUP_NAME = '默认任务';
 const SUBAGENT_GROUP_ID = 'subagent';
+const SUBAGENT_GROUP_NAME = 'Subagent';
 const SIDE_CHAT_GROUP_ID = 'sidechat';
 const SIDE_CHAT_GROUP_NAME = 'Side Chat';
 const SIDE_CHAT_TITLE = '侧边对话';
@@ -84,6 +101,9 @@ const IM_GROUP_NAME = 'IM 连接';
 const MAIN_CATEGORY = 'main';
 /** 组内任务元信息文件名（与根总管 task.json 同名，不同层级） */
 const GROUP_TASKS_FILE = 'task.json';
+
+/** 使用“按父/根会话 ID 聚合目录”布局的隐藏分组 id */
+const OWNER_GROUPED_GROUPS = new Set<string>([SIDE_CHAT_GROUP_ID, SUBAGENT_GROUP_ID]);
 
 /** 组目录名清洗：UUID 与 'default' 均满足；防 `../` 等路径穿越 */
 function safeGroupId(id: string): string {
@@ -111,9 +131,11 @@ export class TaskStore {
   private readonly tasksDir: string;
   /** 旧版会话目录：~/.moss/sessions（迁移源，迁移后删除） */
   private readonly legacySessionsDir: string;
+  /** 多智能体总线审计目录：~/.moss/agent-bus（迁移旧 subagent 根归属时读取） */
+  private readonly agentBusDir: string;
   private readonly logger: Logger;
   private groups!: TaskGroup[];
-  private index!: Record<string, { groupId: string; sessionId: string }>;
+  private index!: Record<string, { groupId: string; sessionId: string; ownerId?: string }>;
   /** groupId → 该组任务列表 */
   private readonly tasksByGroup = new Map<string, TaskItem[]>();
   /** 后台分组加载 promise（惰性启动） */
@@ -126,6 +148,7 @@ export class TaskStore {
     this.legacyPath = join(env.dataDir, 'tasks.json');
     this.tasksDir = join(env.dataDir, 'tasks');
     this.legacySessionsDir = join(env.dataDir, 'sessions');
+    this.agentBusDir = join(env.dataDir, 'agent-bus');
     this.logger = logger;
     this.migrateFromLegacy();
     // 启动只同步读总管 task.json（小文件）；分组扫描与自愈加到 whenReady() 后台执行
@@ -147,18 +170,72 @@ export class TaskStore {
     );
     this.groups = Array.isArray(root.groups) ? root.groups.map((g) => ({ ...g })) : [];
     this.index = root.index && typeof root.index === 'object' ? { ...root.index } : {};
-    const needsMigration = root.version !== STORE_VERSION;
-    if (needsMigration) {
+    const version =
+      typeof root.version === 'number' && Number.isFinite(root.version) ? root.version : 0;
+    const needsLayoutV6 = version < 6;
+    if (needsLayoutV6) {
       this.migrateLayoutV6();
     } else {
       this.normalizeGroupDirs();
     }
+    // 第一阶段：v6 扁平会话 → v7 每会话独立目录（无旧文件时立即跳过）。
+    const migratedV7 = this.migratePerSessionFolders();
+    // 第二阶段：v7 每会话独立目录 → v8 按父/根会话 ID 聚合目录。
+    // 每次启动都做轻量扫描，以支持上次部分失败后的幂等续迁。
+    const migratedV8 = this.migrateOwnerFolders();
     this.tasksByGroup.clear();
     for (const g of this.groups) {
       if (!this.tasksByGroup.has(g.id)) this.tasksByGroup.set(g.id, []);
     }
-    // 迁移结果落盘（saveRoot 内部写 STORE_VERSION）；仅在版本不符时触发，后续启动零开销
-    if (needsMigration) this.saveRoot();
+    // 迁移结果落盘（saveRoot 内部写 STORE_VERSION）；版本不符或有迁移变更时触发
+    if (needsLayoutV6 || root.version !== STORE_VERSION || migratedV7 || migratedV8) {
+      this.saveRoot();
+    }
+  }
+
+  /** 是否使用“按父/根会话 ID 聚合目录”布局的隐藏分组 */
+  private isOwnerGroupedGroup(groupId: string): boolean {
+    return OWNER_GROUPED_GROUPS.has(groupId);
+  }
+
+  /** 任务所属父/根会话原始 id（sidechat=父主会话；subagent=根会话；缺失回落任务自身） */
+  private ownerIdOfTask(groupId: string, task: TaskItem): string {
+    if (groupId === SIDE_CHAT_GROUP_ID) {
+      return (task.sideChatParentId ?? '').trim() || task.id;
+    }
+    if (groupId === SUBAGENT_GROUP_ID) {
+      return (task.subagentRootSessionId ?? '').trim() || task.id;
+    }
+    return '';
+  }
+
+  /** 聚合目录名：安全清洗后的 owner id；为空回落任务自身 id */
+  private ownerDirName(ownerId: string, fallbackTaskId: string): string {
+    const owner = safeSessionId(ownerId);
+    if (owner) return owner;
+    return safeSessionId(fallbackTaskId);
+  }
+
+  /** 会话所在相对目录：聚合隐藏组为 <category>/<owner>，其余为分组目录 */
+  private sessionDirOfTask(task: TaskItem): string {
+    const base = this.dirOf(task.groupId);
+    if (!this.isOwnerGroupedGroup(task.groupId)) return base;
+    const owner = this.ownerDirName(this.ownerIdOfTask(task.groupId, task), task.id);
+    return owner ? `${base}/${owner}` : base;
+  }
+
+  /** 按任务 id + 可选已知 ownerId 解析会话目录（兼容索引未加载任务时） */
+  private sessionDirFor(groupId: string, taskId: string, ownerId?: string): string {
+    const base = this.dirOf(groupId);
+    if (!this.isOwnerGroupedGroup(groupId)) return base;
+    if (ownerId) {
+      const owner = this.ownerDirName(ownerId, taskId);
+      if (owner) return `${base}/${owner}`;
+    }
+    const task = this.findTask(taskId);
+    if (task) return this.sessionDirOfTask(task);
+    const sid = safeSessionId(taskId);
+    return sid ? `${base}/${sid}` : base;
   }
 
   /** 分组相对目录：main/<groupId> / subagent / sidechat / im（类别目录布局） */
@@ -255,6 +332,452 @@ export class TaskStore {
       kept.push(g);
     }
     this.groups = kept;
+  }
+
+  /**
+   * v6 → v7：把 sidechat/subagent 的扁平会话文件迁移到按 sessionId 隔离的子目录：
+   *   tasks/<category>/task.json + <sid>.json + <sid>.tools.ndjson
+   *   → tasks/<category>/<sid>/{task.json,[sid].json,[sid].tools.ndjson}
+   * 幂等可重入：单任务搬移失败时保留该任务在旧组 task.json 中，下次启动续迁。
+   * 返回是否有磁盘变更（用于决定是否回写根 task.json 的版本号）。
+   */
+  private migratePerSessionFolders(): boolean {
+    let changed = false;
+    for (const category of [SIDE_CHAT_GROUP_ID, SUBAGENT_GROUP_ID]) {
+      const catDir = join(this.tasksDir, category);
+      if (!existsSync(catDir)) continue;
+      let entries: Dirent[];
+      try {
+        entries = readdirSync(catDir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      const legacyFile = join(catDir, GROUP_TASKS_FILE);
+      const hasLegacyFile = existsSync(legacyFile);
+      const flatSessionIds = new Set<string>();
+      const flatJournalIds = new Set<string>();
+      for (const entry of entries) {
+        if (!entry.isFile() || entry.name === GROUP_TASKS_FILE) continue;
+        if (entry.name.endsWith('.json')) {
+          flatSessionIds.add(entry.name.slice(0, -'.json'.length));
+        } else if (entry.name.endsWith('.tools.ndjson')) {
+          flatJournalIds.add(entry.name.slice(0, -'.tools.ndjson'.length));
+        }
+      }
+      if (!hasLegacyFile && flatSessionIds.size === 0 && flatJournalIds.size === 0) continue;
+
+      const legacyTasks: TaskItem[] = [];
+      if (hasLegacyFile) {
+        const rawLegacy = readJsonStore<unknown>(legacyFile, [], this.logger);
+        if (Array.isArray(rawLegacy)) {
+          for (const item of rawLegacy) {
+            const normalized = this.normalizeTaskRecord(item, category);
+            if (normalized) legacyTasks.push(normalized);
+          }
+        }
+      }
+      const legacyIds = new Set(legacyTasks.map((tk) => tk.id));
+      const taskMap = new Map<string, TaskItem>();
+      for (const tk of legacyTasks) {
+        if (!taskMap.has(tk.id)) taskMap.set(tk.id, tk);
+      }
+
+      // 索引与扁平会话文件兜底：旧 task.json 缺失该任务时合成最小 TaskItem，避免会话成孤儿
+      const indexIds = Object.keys(this.index).filter((id) => this.index[id]?.groupId === category);
+      for (const rawSid of new Set([...flatSessionIds, ...indexIds])) {
+        const sid = safeSessionId(rawSid);
+        if (!sid || taskMap.has(sid) || taskMap.has(rawSid)) continue;
+        const flatSessionPath = join(catDir, `${rawSid}.json`);
+        const times = this.readSessionTimes(flatSessionPath);
+        const now = new Date().toISOString();
+        const task: TaskItem = {
+          id: sid,
+          title: category === SIDE_CHAT_GROUP_ID ? SIDE_CHAT_TITLE : SUBAGENT_GROUP_NAME,
+          groupId: category,
+          createdAt: times.createdAt ?? now,
+          updatedAt: times.updatedAt ?? times.createdAt ?? now,
+          sessionId: sid,
+        };
+        taskMap.set(sid, task);
+        if (!this.index[sid] || this.index[sid].groupId !== category) {
+          this.index[sid] = { groupId: category, sessionId: sid };
+          changed = true;
+        }
+      }
+
+      const remainingLegacy: TaskItem[] = [];
+      for (const task of taskMap.values()) {
+        const rawId = task.id;
+        const sid = safeSessionId(rawId);
+        if (!sid) continue;
+        const flatSession = join(catDir, `${rawId}.json`);
+        const flatJournal = join(catDir, `${rawId}.tools.ndjson`);
+        if (existsSync(flatSession) || existsSync(flatJournal)) changed = true;
+
+        const sessionDir = join(catDir, sid);
+        let failed = false;
+        try {
+          mkdirSync(sessionDir, { recursive: true });
+          const taskJsonPath = join(sessionDir, GROUP_TASKS_FILE);
+          if (!existsSync(taskJsonPath)) {
+            const normalized: TaskItem = {
+              ...task,
+              id: sid,
+              groupId: category,
+              sessionId: task.sessionId ?? sid,
+              title:
+                typeof task.title === 'string' && task.title.trim()
+                  ? task.title
+                  : category === SIDE_CHAT_GROUP_ID
+                    ? SIDE_CHAT_TITLE
+                    : SUBAGENT_GROUP_NAME,
+            };
+            writeJsonStore(taskJsonPath, [normalized]);
+            changed = true;
+          }
+        } catch (err) {
+          failed = true;
+          this.logger.warn(t('agent.taskStoreMigrationFailed'), {
+            taskId: task.id,
+            category,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+        if (!this.moveFileIntoDir(flatSession, join(sessionDir, `${sid}.json`))) failed = true;
+        if (!this.moveFileIntoDir(flatJournal, join(sessionDir, `${sid}.tools.ndjson`))) {
+          failed = true;
+        }
+        if (failed && legacyIds.has(task.id)) remainingLegacy.push(task);
+      }
+
+      // 未被任务列表覆盖的残留扁平文件：对应会话目录已存在则搬入，否则保留并告警
+      try {
+        const latestEntries = readdirSync(catDir, { withFileTypes: true });
+        for (const entry of latestEntries) {
+          if (!entry.isFile() || entry.name === GROUP_TASKS_FILE) continue;
+          const isSession = entry.name.endsWith('.json');
+          const isJournal = entry.name.endsWith('.tools.ndjson');
+          if (!isSession && !isJournal) continue;
+          const rawBase = isSession
+            ? entry.name.slice(0, -'.json'.length)
+            : entry.name.slice(0, -'.tools.ndjson'.length);
+          const sid = safeSessionId(rawBase);
+          const targetDir = join(catDir, sid);
+          if (!sid || !existsSync(targetDir)) {
+            this.logger.warn('agent: orphan legacy session file kept', {
+              category,
+              file: entry.name,
+            });
+            continue;
+          }
+          const src = join(catDir, entry.name);
+          const dest = join(targetDir, isSession ? `${sid}.json` : `${sid}.tools.ndjson`);
+          if (this.moveFileIntoDir(src, dest)) changed = true;
+        }
+      } catch (err) {
+        this.logger.warn('agent: failed scanning legacy session files', {
+          category,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+
+      if (hasLegacyFile) {
+        try {
+          if (remainingLegacy.length === 0) {
+            unlinkSync(legacyFile);
+          } else {
+            writeJsonStore(legacyFile, remainingLegacy);
+          }
+          changed = true;
+        } catch (err) {
+          this.logger.warn(t('agent.taskStoreMigrationFailed'), {
+            category,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    }
+    return changed;
+  }
+
+  /**
+   * 读取 agent-bus 成员账本，建立「子代理 sessionId → 根会话 rootSessionId」映射。
+   * 仅用于迁移旧 v7 per-session 目录；账本缺失/坏行静默跳过，不阻断启动。
+   */
+  private readAgentBusSubagentRoots(): Map<string, string> {
+    const roots = new Map<string, string>();
+    if (!existsSync(this.agentBusDir)) return roots;
+    let files: Dirent[];
+    try {
+      files = readdirSync(this.agentBusDir, { withFileTypes: true });
+    } catch {
+      return roots;
+    }
+    for (const entry of files) {
+      if (!entry.isFile() || !entry.name.endsWith('.members.jsonl')) continue;
+      let raw: string;
+      try {
+        raw = readFileSync(join(this.agentBusDir, entry.name), 'utf8');
+      } catch {
+        continue;
+      }
+      for (const line of raw.split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        try {
+          const parsed = JSON.parse(line) as {
+            kind?: unknown;
+            sessionId?: unknown;
+            rootSessionId?: unknown;
+          };
+          if (
+            parsed.kind === 'subagent' &&
+            typeof parsed.sessionId === 'string' &&
+            parsed.sessionId &&
+            typeof parsed.rootSessionId === 'string' &&
+            parsed.rootSessionId
+          ) {
+            roots.set(parsed.sessionId, parsed.rootSessionId);
+          }
+        } catch {
+          // 坏行忽略
+        }
+      }
+    }
+    return roots;
+  }
+
+  /**
+   * v7 → v8：把 per-session 目录迁移到按父/根会话 ID 聚合的目录。
+   * - sidechat 按 sideChatParentId 聚合；
+   * - subagent 优先用 subagentRootSessionId，其次 agent-bus rootSessionId，最后回落自身 id；
+   * - 无血缘子代理（owner === 自身 id）保持原独立目录与文件原样不动；
+   * - 目标目录已有 task.json 时按 id 合并（self-root 场景不覆盖既有任务）。
+   * 幂等可重入：单任务失败保留源目录与源元数据，下次启动重试。
+   */
+  private migrateOwnerFolders(): boolean {
+    let changed = false;
+    const busRoots = this.readAgentBusSubagentRoots();
+    for (const category of [SIDE_CHAT_GROUP_ID, SUBAGENT_GROUP_ID]) {
+      const catDir = join(this.tasksDir, category);
+      if (!existsSync(catDir)) continue;
+      let dirs: Dirent[];
+      try {
+        dirs = readdirSync(catDir, { withFileTypes: true }).filter((entry) => entry.isDirectory());
+      } catch {
+        continue;
+      }
+      for (const dirEntry of dirs) {
+        const sourceDirName = dirEntry.name;
+        const sourceDirAbs = join(catDir, sourceDirName);
+        const sourceTaskFile = join(sourceDirAbs, GROUP_TASKS_FILE);
+        if (!existsSync(sourceTaskFile)) continue;
+        const raw = readJsonStore<unknown>(sourceTaskFile, [], this.logger);
+        if (!Array.isArray(raw)) continue;
+        const sourceTasks: TaskItem[] = [];
+        for (const item of raw) {
+          const normalized = this.normalizeTaskRecord(item, category);
+          if (normalized) sourceTasks.push(normalized);
+        }
+        if (sourceTasks.length === 0) continue;
+
+        const remainingSource: TaskItem[] = [];
+        let sourceDirty = false;
+        for (const task of sourceTasks) {
+          const sid = safeSessionId(task.id);
+          if (!sid) {
+            remainingSource.push(task);
+            continue;
+          }
+          const ownerRaw =
+            category === SIDE_CHAT_GROUP_ID
+              ? (task.sideChatParentId ?? '').trim() || task.id
+              : (task.subagentRootSessionId ?? '').trim() ||
+                (busRoots.get(task.id) ?? '').trim() ||
+                task.id;
+          const ownerDir = this.ownerDirName(ownerRaw, task.id);
+          // 已位于正确聚合目录（含无血缘独立目录 / self-root）：不改动会话文件。
+          if (!ownerDir || ownerDir === sourceDirName) {
+            if (category === SUBAGENT_GROUP_ID && !task.subagentRootSessionId && ownerDir !== sid) {
+              // 聚合目录内任务缺少根字段：补字段（会落盘）
+              task.subagentRootSessionId = ownerRaw;
+              sourceDirty = true;
+            }
+            const cur = this.index[task.id];
+            if (!cur || cur.groupId !== category || cur.ownerId !== ownerRaw) {
+              this.index[task.id] = {
+                groupId: category,
+                sessionId: cur?.sessionId ?? task.sessionId ?? task.id,
+                ownerId: ownerRaw,
+              };
+              changed = true;
+            }
+            remainingSource.push(task);
+            continue;
+          }
+
+          const targetDirAbs = join(catDir, ownerDir);
+          const targetTaskFile = join(targetDirAbs, GROUP_TASKS_FILE);
+          const targetSessionFile = join(targetDirAbs, `${sid}.json`);
+          const targetJournalFile = join(targetDirAbs, `${sid}.tools.ndjson`);
+          try {
+            mkdirSync(targetDirAbs, { recursive: true });
+            const movedSession = this.moveFileIntoDir(
+              join(sourceDirAbs, `${sourceDirName}.json`),
+              targetSessionFile,
+            );
+            const movedJournal = this.moveFileIntoDir(
+              join(sourceDirAbs, `${sourceDirName}.tools.ndjson`),
+              targetJournalFile,
+            );
+            if (!movedSession || !movedJournal) throw new Error('session file move failed');
+
+            const existingRaw = existsSync(targetTaskFile)
+              ? readJsonStore<unknown>(targetTaskFile, [], this.logger)
+              : [];
+            const byId = new Map<string, TaskItem>();
+            if (Array.isArray(existingRaw)) {
+              for (const item of existingRaw) {
+                const normalized = this.normalizeTaskRecord(item, category);
+                if (normalized && !byId.has(normalized.id)) byId.set(normalized.id, normalized);
+              }
+            }
+            const migrated: TaskItem = {
+              ...task,
+              groupId: category,
+              sessionId: task.sessionId ?? task.id,
+              ...(category === SUBAGENT_GROUP_ID ? { subagentRootSessionId: ownerRaw } : {}),
+            };
+            byId.set(migrated.id, migrated);
+            writeJsonStore(targetTaskFile, [...byId.values()]);
+            this.index[migrated.id] = {
+              groupId: category,
+              sessionId: migrated.sessionId ?? migrated.id,
+              ownerId: ownerRaw,
+            };
+            changed = true;
+            sourceDirty = true; // 从源 task.json 移除（成功后才删源元数据）
+          } catch (err) {
+            this.logger.warn(t('agent.taskStoreMigrationFailed'), {
+              taskId: task.id,
+              category,
+              error: err instanceof Error ? err.message : String(err),
+            });
+            // 失败：保持源目录/源元数据；索引 owner 回落自身，避免按未迁移目录解析
+            const cur = this.index[task.id];
+            this.index[task.id] = {
+              groupId: category,
+              sessionId: cur?.sessionId ?? task.sessionId ?? task.id,
+              ownerId: task.id,
+            };
+            remainingSource.push(task);
+          }
+        }
+
+        if (sourceDirty) {
+          try {
+            if (remainingSource.length === 0) {
+              unlinkSync(sourceTaskFile);
+              try {
+                rmdirSync(sourceDirAbs);
+              } catch {
+                // 源目录仍含其它文件：保留
+              }
+            } else {
+              writeJsonStore(sourceTaskFile, remainingSource);
+            }
+            changed = true;
+          } catch (err) {
+            this.logger.warn(t('agent.taskStoreMigrationFailed'), {
+              category,
+              dir: sourceDirName,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+        }
+      }
+    }
+    return changed;
+  }
+
+  /** 规整任务记录：校验 id 并强制归属指定 owner-grouped 分组 */
+  private normalizeTaskRecord(raw: unknown, category: string): TaskItem | null {
+    if (!raw || typeof raw !== 'object') return null;
+    const record = raw as Partial<TaskItem>;
+    if (typeof record.id !== 'string' || !record.id) return null;
+    const now = new Date().toISOString();
+    const normalized: TaskItem = {
+      ...(record as TaskItem),
+      id: record.id,
+      title:
+        typeof record.title === 'string' && record.title.trim()
+          ? record.title
+          : category === SIDE_CHAT_GROUP_ID
+            ? SIDE_CHAT_TITLE
+            : SUBAGENT_GROUP_NAME,
+      groupId: category,
+      createdAt: typeof record.createdAt === 'string' ? record.createdAt : now,
+      updatedAt: typeof record.updatedAt === 'string' ? record.updatedAt : now,
+      sessionId:
+        typeof record.sessionId === 'string' && record.sessionId ? record.sessionId : record.id,
+    };
+    if (
+      category === SIDE_CHAT_GROUP_ID &&
+      normalized.sideChatStatus === 'closed' &&
+      normalized.sideChatKeepConfirmed !== true
+    ) {
+      normalized.sideChatKeepConfirmed = true;
+    }
+    return normalized;
+  }
+
+  /** 读取会话文件中的创建/更新时间（用于缺失任务记录时的兜底合成；损坏返回空） */
+  private readSessionTimes(filePath: string): { createdAt?: string; updatedAt?: string } {
+    if (!existsSync(filePath)) return {};
+    try {
+      const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as {
+        createdAt?: unknown;
+        updatedAt?: unknown;
+      };
+      return {
+        ...(typeof parsed.createdAt === 'string' ? { createdAt: parsed.createdAt } : {}),
+        ...(typeof parsed.updatedAt === 'string' ? { updatedAt: parsed.updatedAt } : {}),
+      };
+    } catch {
+      return {};
+    }
+  }
+
+  /** 把源文件搬入目标（目标已存在时保留较新者并清理旧者）；成功/无需搬移返回 true */
+  private moveFileIntoDir(src: string, dest: string): boolean {
+    if (!existsSync(src)) return true;
+    try {
+      const srcStat = statSync(src);
+      if (!srcStat.isFile()) {
+        throw new Error('source is not a regular file');
+      }
+      if (existsSync(dest)) {
+        const destStat = statSync(dest);
+        if (!destStat.isFile()) {
+          throw new Error('destination exists and is not a regular file');
+        }
+        if (srcStat.mtimeMs > destStat.mtimeMs) {
+          unlinkSync(dest);
+          renameSync(src, dest);
+        } else {
+          unlinkSync(src);
+        }
+      } else {
+        renameSync(src, dest);
+      }
+      return true;
+    } catch (err) {
+      this.logger.warn(t('agent.taskStoreMigrationFailed'), {
+        src,
+        dest,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return false;
+    }
   }
 
   /** 读取某目录 task.json 的任务数（不存在视为 0） */
@@ -362,12 +885,20 @@ export class TaskStore {
           if (!entry.isDirectory()) continue;
           const d1 = safeGroupId(entry.name);
           if (!d1) continue;
-          this.loadGroupDir(d1);
-          for (const sub of readdirSync(join(this.tasksDir, entry.name), { withFileTypes: true })) {
-            if (!sub.isDirectory()) continue;
-            const d2 = safeGroupId(sub.name);
-            if (!d2) continue;
-            this.loadGroupDir(`${d1}/${d2}`);
+          if (this.isOwnerGroupedGroup(d1)) {
+            // sidechat/subagent：tasks/<category>/<父或根会话ID>/task.json，
+            // 子目录是聚合目录（历史无血缘子代理为独立目录），不是分组
+            this.loadOwnerGroupedGroup(d1);
+          } else {
+            this.loadGroupDir(d1);
+            for (const sub of readdirSync(join(this.tasksDir, entry.name), {
+              withFileTypes: true,
+            })) {
+              if (!sub.isDirectory()) continue;
+              const d2 = safeGroupId(sub.name);
+              if (!d2) continue;
+              this.loadGroupDir(`${d1}/${d2}`);
+            }
           }
           await new Promise<void>((resolve) => setImmediate(resolve));
         }
@@ -384,13 +915,78 @@ export class TaskStore {
     }
   }
 
+  /** 加载聚合隐藏分组：扫描 tasks/<category>/<ownerDir>/task.json（兼容残留旧组文件） */
+  private loadOwnerGroupedGroup(category: string): void {
+    let group = this.groups.find((g) => g.id === category);
+    if (!group) {
+      group = {
+        id: category,
+        name: category === SIDE_CHAT_GROUP_ID ? SIDE_CHAT_GROUP_NAME : SUBAGENT_GROUP_NAME,
+        expanded: false,
+        source: 'manual',
+        dir: category,
+        hidden: true,
+      };
+      this.groups.push(group);
+    }
+    const catAbs = join(this.tasksDir, category);
+    const tasks = new Map<string, TaskItem>();
+    // 迁移失败/外部残留时的旧组级 task.json 兜底
+    const legacyFile = join(catAbs, GROUP_TASKS_FILE);
+    if (existsSync(legacyFile)) {
+      const raw = readJsonStore<unknown>(legacyFile, [], this.logger);
+      if (Array.isArray(raw)) {
+        for (const item of raw) {
+          const tk = this.normalizeTaskRecord(item, category);
+          if (tk) tasks.set(tk.id, tk);
+        }
+      }
+    }
+    try {
+      for (const sub of readdirSync(catAbs, { withFileTypes: true })) {
+        if (!sub.isDirectory()) continue;
+        const file = join(catAbs, sub.name, GROUP_TASKS_FILE);
+        if (!existsSync(file)) continue;
+        const raw = readJsonStore<unknown>(file, [], this.logger);
+        if (!Array.isArray(raw)) continue;
+        for (const item of raw) {
+          const tk = this.normalizeTaskRecord(item, category);
+          if (!tk) continue;
+          // 聚合目录内缺少根字段的子代理：用目录名（根会话 ID）补齐，保证路径可复现
+          if (
+            category === SUBAGENT_GROUP_ID &&
+            !tk.subagentRootSessionId &&
+            sub.name !== safeSessionId(tk.id)
+          ) {
+            tk.subagentRootSessionId = sub.name;
+          }
+          tasks.set(tk.id, tk);
+        }
+      }
+    } catch (err) {
+      this.logger.warn('agent: task store load owner-grouped group failed', {
+        category,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+    this.tasksByGroup.set(group.id, [...tasks.values()]);
+  }
+
   /** 以磁盘任务为准自愈索引（有变化回写总管），并清理空文件夹分组 */
   private rebuildIndexFromDisk(): void {
     let dirty = false;
     for (const [gid, tasks] of this.tasksByGroup) {
       for (const tk of tasks) {
-        if (!this.index[tk.id] || this.index[tk.id].groupId !== gid) {
-          this.index[tk.id] = { groupId: gid, sessionId: tk.sessionId ?? tk.id };
+        const ownerId = this.isOwnerGroupedGroup(gid) ? this.ownerIdOfTask(gid, tk) : undefined;
+        const cur = this.index[tk.id];
+        const needsUpdate =
+          !cur ||
+          cur.groupId !== gid ||
+          (ownerId !== undefined ? cur.ownerId !== ownerId : cur.ownerId !== undefined);
+        if (needsUpdate) {
+          this.index[tk.id] = ownerId
+            ? { groupId: gid, sessionId: tk.sessionId ?? tk.id, ownerId }
+            : { groupId: gid, sessionId: tk.sessionId ?? tk.id };
           dirty = true;
         }
       }
@@ -454,13 +1050,18 @@ export class TaskStore {
 
   /**
    * 查询 taskId 的存储相对目录（供 SessionStore 解析 session 文件路径）。
-   * v6 布局：main/<groupId> / subagent / im。未知返回 null。
+   * v8 布局：main/<groupId> / im / sidechat/<父主会话ID> / subagent/<根会话ID>。
+   * 历史无血缘子代理回落 subagent/<自身ID>。未知返回 null。
    */
   getDirOf(taskId: string): string | null {
     // 索引可能在极端时序下缺失（创建/移组与首次落盘并发）→ 回落到任务实体，
     // 避免 SessionStore 把会话文件兜底写进 default 目录。
-    const gid = this.index[taskId]?.groupId ?? this.findTask(taskId)?.groupId;
+    const entry = this.index[taskId];
+    const gid = entry?.groupId ?? this.findTask(taskId)?.groupId;
     if (!gid) return null;
+    if (this.isOwnerGroupedGroup(gid)) {
+      return this.sessionDirFor(gid, taskId, entry?.ownerId);
+    }
     return this.dirOf(gid);
   }
 
@@ -472,7 +1073,96 @@ export class TaskStore {
     return this.dirForId(groupId);
   }
 
-  createTask(title: string, groupId?: string, id?: string): TaskItem {
+  /**
+   * 重写某 owner 聚合目录的 task.json（该目录下全部任务，TaskItem[]）。
+   * 任务清空时删除 task.json 并尝试回收空目录（仍含会话文件则保留目录）。
+   */
+  private writeOwnerTasks(groupId: string, relDir: string): void {
+    const dirAbs = join(this.tasksDir, relDir);
+    const file = join(dirAbs, GROUP_TASKS_FILE);
+    const tasks = (this.tasksByGroup.get(groupId) ?? []).filter(
+      (tk) => this.sessionDirOfTask(tk) === relDir,
+    );
+    try {
+      if (tasks.length === 0) {
+        if (existsSync(file)) unlinkSync(file);
+        try {
+          rmdirSync(dirAbs);
+        } catch {
+          // 目录不存在或仍含会话文件（由 SessionStore 负责）/被占用：保留
+        }
+        return;
+      }
+      writeJsonStore(file, tasks);
+    } catch (err) {
+      this.logger.error(t('agent.saveTasksFailed'), {
+        groupId,
+        dir: relDir,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  /** 写入 owner 聚合目录的全部任务元信息 */
+  private writeTaskMetaFile(task: TaskItem): void {
+    const relDir = this.sessionDirOfTask(task);
+    this.writeOwnerTasks(task.groupId, relDir);
+  }
+
+  /** 持久化单个任务变更：聚合隐藏组写所属 owner 目录 task.json，其余分组重写组任务文件 */
+  private persistTaskMeta(task: TaskItem): void {
+    if (this.isOwnerGroupedGroup(task.groupId)) {
+      this.writeTaskMetaFile(task);
+    } else {
+      this.saveGroupTasks(task.groupId);
+    }
+  }
+
+  /** 插入新任务（创建时即带入额外字段，避免首次落盘写错 owner 目录） */
+  private insertTask(
+    title: string,
+    groupId: string,
+    id?: string,
+    extra?: Partial<Omit<TaskItem, 'id' | 'groupId'>>,
+  ): TaskItem {
+    const now = new Date().toISOString();
+    // 前端可预分配会话 id（乐观导航：点发送即刻进入任务页，task.id 即 sessionId）。
+    // 传入且未被占用则沿用；缺失时回退新 UUID。
+    const taskId = id ?? crypto.randomUUID();
+    const groupTasks = this.tasksByGroup.get(groupId) ?? [];
+    // 新任务置于分组顶部：取分组内现有最小 order - 1（无任务时 0）
+    const nextOrder = groupTasks.length
+      ? Math.min(...groupTasks.map((tk) => tk.order ?? Number.MAX_SAFE_INTEGER)) - 1
+      : 0;
+    const task: TaskItem = {
+      ...extra,
+      id: taskId,
+      title: title || '新任务',
+      groupId,
+      createdAt: now,
+      updatedAt: now,
+      sessionId: taskId, // task.id 即 sessionId
+      order: nextOrder,
+    };
+    groupTasks.push(task);
+    this.tasksByGroup.set(groupId, groupTasks);
+    const ownerId = this.isOwnerGroupedGroup(groupId)
+      ? this.ownerIdOfTask(groupId, task)
+      : undefined;
+    this.index[taskId] = ownerId
+      ? { groupId, sessionId: taskId, ownerId }
+      : { groupId, sessionId: taskId };
+    this.persistTaskMeta(task);
+    this.saveRoot();
+    return task;
+  }
+
+  createTask(
+    title: string,
+    groupId?: string,
+    id?: string,
+    opts?: { rootSessionId?: string },
+  ): TaskItem {
     // 幂等：同 id 已存在 → 直接返回现有任务（显式给了不同合法分组则移组）。
     // 前端会先建任务再开跑，HTTP 重试 / WS 重放 / 并发创建都可能用同一 id 再次到达；
     // 旧实现会静默新建一个随机 UUID 的幽灵任务，并让调用方以为 id 未命中。
@@ -487,32 +1177,19 @@ export class TaskStore {
         return { ...existing };
       }
     }
-    const now = new Date().toISOString();
-    // 前端可预分配会话 id（乐观导航：点发送即刻进入任务页，task.id 即 sessionId）。
-    // 传入且未被占用则沿用；缺失时回退新 UUID。
-    const taskId = id ?? crypto.randomUUID();
     // 默认分组按需创建：只有任务确实需要落到 default 时才建立 main/default
     const gid = this.validGroupId(groupId) ?? this.ensureDefaultGroup().id;
-    const groupTasks = this.tasksByGroup.get(gid) ?? [];
-    // 新任务置于分组顶部：取分组内现有最小 order - 1（无任务时 0）
-    const nextOrder = groupTasks.length
-      ? Math.min(...groupTasks.map((tk) => tk.order ?? Number.MAX_SAFE_INTEGER)) - 1
-      : 0;
-    const task: TaskItem = {
-      id: taskId,
-      title: title || '新任务',
-      groupId: gid,
-      createdAt: now,
-      updatedAt: now,
-      sessionId: taskId, // task.id 即 sessionId
-      order: nextOrder,
-    };
-    groupTasks.push(task);
-    this.tasksByGroup.set(gid, groupTasks);
-    this.index[taskId] = { groupId: gid, sessionId: taskId };
-    this.saveGroupTasks(gid);
-    this.saveRoot();
-    this.logger.debug(t('agent.taskCreated', { id: taskId }), { title, groupId: gid });
+    const rootSessionId =
+      gid === SUBAGENT_GROUP_ID && typeof opts?.rootSessionId === 'string'
+        ? opts.rootSessionId.trim()
+        : '';
+    const task = this.insertTask(
+      title,
+      gid,
+      id,
+      rootSessionId ? { subagentRootSessionId: rootSessionId } : undefined,
+    );
+    this.logger.debug(t('agent.taskCreated', { id: task.id }), { title, groupId: gid });
     return { ...task };
   }
 
@@ -551,14 +1228,11 @@ export class TaskStore {
       }
     }
     const group = this.ensureSideChatGroup();
-    const task = this.createTask(SIDE_CHAT_TITLE, group.id, requestedId);
-    const stored = this.findTask(task.id);
-    if (!stored) return null;
-    stored.sideChatParentId = parentId;
-    stored.sideChatStatus = 'open';
-    this.saveGroupTasks(group.id);
-    this.saveRoot();
-    return { ...stored };
+    const task = this.insertTask(SIDE_CHAT_TITLE, group.id, requestedId, {
+      sideChatParentId: parentId,
+      sideChatStatus: 'open',
+    });
+    return { ...task };
   }
 
   /** 某主对话下的全部侧边对话任务（按 createdAt 升序，平局按 id） */
@@ -587,12 +1261,17 @@ export class TaskStore {
       }
     }
     if (patch.status === 'open' || patch.status === 'closed') {
+      // 每个侧边对话只首次关闭时询问：一旦关闭过（选择保留）即永久记住；
+      // 重新打开再关闭不再询问；旧版本已 closed 但无标记的记录重开时也补记。
+      if (patch.status === 'closed' || task.sideChatStatus === 'closed') {
+        task.sideChatKeepConfirmed = true;
+      }
       task.sideChatStatus = patch.status;
       changed = true;
     }
     if (changed) {
       task.updatedAt = new Date().toISOString();
-      this.saveGroupTasks(task.groupId);
+      this.persistTaskMeta(task);
     }
     return { ...task };
   }
@@ -601,15 +1280,16 @@ export class TaskStore {
     const task = this.findTask(id);
     if (!task) return null;
     const oldGid = task.groupId;
+    const oldDir = this.sessionDirOfTask(task);
+    const oldIndex = this.index[id] ? { ...this.index[id] } : undefined;
     if (patch.title !== undefined) task.title = patch.title;
-    if (
-      patch.groupId !== undefined &&
-      this.validGroupId(patch.groupId) &&
-      patch.groupId !== oldGid
-    ) {
+    const requestedGid = this.validGroupId(patch.groupId);
+    const attemptedMove = requestedGid !== null && requestedGid !== oldGid;
+    let movedTo: string | null = null;
+    if (attemptedMove) {
       // 移动分组：从旧组移除、加入新组，并同步搬移磁盘上的 session 文件。
       // 搬移失败（源文件存在但 renameSync 异常）时回滚内存状态，保证索引与文件不错位
-      const newGid = patch.groupId;
+      const newGid = requestedGid;
       const oldOrder = task.order;
       const oldList = this.tasksByGroup.get(oldGid) ?? [];
       this.tasksByGroup.set(
@@ -625,7 +1305,8 @@ export class TaskStore {
       const newList = this.tasksByGroup.get(newGid) ?? [];
       newList.push(task);
       this.tasksByGroup.set(newGid, newList);
-      const moveResult = this.moveSessionFile(id, oldGid, newGid);
+      const newDir = this.sessionDirOfTask(task);
+      const moveResult = this.moveSessionFileBetween(id, oldDir, newDir);
       if (moveResult === 'failed') {
         // 回滚：任务留在原组（title 更新保留），索引/组列表/顺序恢复
         this.tasksByGroup.set(
@@ -637,25 +1318,44 @@ export class TaskStore {
         const rollbackList = this.tasksByGroup.get(oldGid) ?? [];
         rollbackList.push(task);
         this.tasksByGroup.set(oldGid, rollbackList);
-        this.index[id] = { groupId: oldGid, sessionId: task.sessionId ?? id };
+        this.index[id] = oldIndex ?? { groupId: oldGid, sessionId: task.sessionId ?? id };
         this.logger.warn(t('agent.taskStoreCleanupFailed'), {
           taskId: id,
           reason: 'move rolled back',
         });
       } else {
         // moved / absent（新会话未落盘）均视为成功：absent 时文件由后续 saveSession 按新索引写
-        this.index[id] = { groupId: newGid, sessionId: task.sessionId ?? id };
+        const ownerId = this.isOwnerGroupedGroup(newGid)
+          ? this.ownerIdOfTask(newGid, task)
+          : undefined;
+        this.index[id] = ownerId
+          ? { groupId: newGid, sessionId: task.sessionId ?? id, ownerId }
+          : { groupId: newGid, sessionId: task.sessionId ?? id };
+        movedTo = newGid;
       }
-      this.saveGroupTasks(oldGid);
-      this.saveGroupTasks(newGid);
+    }
+    task.updatedAt = new Date().toISOString();
+    if (movedTo !== null) {
+      if (this.isOwnerGroupedGroup(oldGid)) {
+        // 旧 owner 目录：移除该任务并重写剩余任务（无剩余则删 task.json/回收空目录）
+        this.writeOwnerTasks(oldGid, oldDir);
+      } else {
+        this.saveGroupTasks(oldGid);
+      }
+      this.persistTaskMeta(task);
       this.saveRoot();
       // 移出后源组若为空文件夹分组则自动销毁
       this.pruneEmptyFolderGroups();
     } else {
-      this.saveGroupTasks(oldGid);
+      if (attemptedMove) {
+        // 移组失败回滚：索引/分组未变，但仍需持久化回滚后的状态与 title/updatedAt
+        this.persistTaskMeta(task);
+        this.saveRoot();
+        this.pruneEmptyFolderGroups();
+      } else {
+        this.persistTaskMeta(task);
+      }
     }
-    task.updatedAt = new Date().toISOString();
-    this.saveGroupTasks(task.groupId);
     return { ...task };
   }
 
@@ -677,7 +1377,7 @@ export class TaskStore {
     if (task.order === undefined || task.order >= minOther) {
       task.order = minOther - 1;
     }
-    this.saveGroupTasks(task.groupId);
+    this.persistTaskMeta(task);
     return { ...task };
   }
 
@@ -685,12 +1385,17 @@ export class TaskStore {
     const task = this.findTask(id);
     if (!task) return false;
     const gid = task.groupId;
+    const dir = this.sessionDirOfTask(task);
     this.tasksByGroup.set(
       gid,
       (this.tasksByGroup.get(gid) ?? []).filter((tk) => tk.id !== id),
     );
     delete this.index[id];
-    this.saveGroupTasks(gid);
+    if (this.isOwnerGroupedGroup(gid)) {
+      this.writeOwnerTasks(gid, dir);
+    } else {
+      this.saveGroupTasks(gid);
+    }
     this.saveRoot();
     // 删除后源组若为空文件夹分组则自动销毁
     this.pruneEmptyFolderGroups();
@@ -714,7 +1419,18 @@ export class TaskStore {
       task.order = idx;
       dirtyGroups.add(task.groupId);
     });
-    for (const gid of dirtyGroups) this.saveGroupTasks(gid);
+    for (const gid of dirtyGroups) {
+      if (this.isOwnerGroupedGroup(gid)) {
+        const dirs = new Set<string>();
+        for (const id of taskIds) {
+          const task = idToTask.get(id);
+          if (task && task.groupId === gid) dirs.add(this.sessionDirOfTask(task));
+        }
+        for (const dir of dirs) this.writeOwnerTasks(gid, dir);
+      } else {
+        this.saveGroupTasks(gid);
+      }
+    }
     return true;
   }
 
@@ -865,17 +1581,30 @@ export class TaskStore {
     const targetList = this.tasksByGroup.get(targetGroup) ?? [];
     const now = new Date().toISOString();
     let failedMoves = 0;
+    const movedTasks: TaskItem[] = [];
+    const oldOwnerDirs = new Set<string>();
     for (const task of moving) {
+      const oldIndex = this.index[task.id] ? { ...this.index[task.id] } : undefined;
+      const oldDir = this.isOwnerGroupedGroup(id) ? this.sessionDirOfTask(task) : this.dirOf(id);
       task.groupId = targetGroup;
       task.updatedAt = now;
       targetList.push(task);
-      this.index[task.id] = { groupId: targetGroup, sessionId: task.sessionId ?? task.id };
+      const newOwnerId = this.isOwnerGroupedGroup(targetGroup)
+        ? this.ownerIdOfTask(targetGroup, task)
+        : undefined;
+      const newIndex = newOwnerId
+        ? { groupId: targetGroup, sessionId: task.sessionId ?? task.id, ownerId: newOwnerId }
+        : { groupId: targetGroup, sessionId: task.sessionId ?? task.id };
+      this.index[task.id] = newIndex;
       // 搬移失败保留索引原指向（回退本任务的组归属，与磁盘物理位置保持一致）
-      const moveResult = this.moveSessionFile(task.id, id, targetGroup);
+      const moveResult = this.moveSessionFileBetween(task.id, oldDir, this.sessionDirOfTask(task));
       if (moveResult === 'failed') {
         failedMoves++;
         task.groupId = id;
-        this.index[task.id] = { groupId: id, sessionId: task.sessionId ?? task.id };
+        this.index[task.id] = oldIndex ?? { groupId: id, sessionId: task.sessionId ?? task.id };
+      } else {
+        movedTasks.push(task);
+        if (this.isOwnerGroupedGroup(id)) oldOwnerDirs.add(oldDir);
       }
     }
     // 搬移失败的任务回退后仍留在原组列表（不随组删除）
@@ -889,8 +1618,19 @@ export class TaskStore {
       this.tasksByGroup.delete(id);
     }
     this.groups.splice(idx, 1);
-    if (moving.length > 0) this.saveGroupTasks(targetGroup);
-    if (failedMoves === 0) this.saveGroupTasks(id);
+    if (moving.length > 0) {
+      if (this.isOwnerGroupedGroup(targetGroup)) {
+        const targetDirs = new Set(movedTasks.map((task) => this.sessionDirOfTask(task)));
+        for (const relDir of targetDirs) this.writeOwnerTasks(targetGroup, relDir);
+      } else {
+        this.saveGroupTasks(targetGroup);
+      }
+    }
+    if (this.isOwnerGroupedGroup(id)) {
+      for (const relDir of oldOwnerDirs) this.writeOwnerTasks(id, relDir);
+    } else if (failedMoves === 0) {
+      this.saveGroupTasks(id);
+    }
     this.saveRoot();
     // 仅在全部 session 文件搬移成功时清理旧组目录；失败时保留（防物理删除未搬走的
     // session JSON），残留文件由 SessionStore.loadAll 错位自愈在下次启动归位
@@ -1096,7 +1836,8 @@ export class TaskStore {
 
   /**
    * 按相对目录定位分组定义；缺失则补占位分组（保留 dir，保证路径可复现）。
-   * v6 目录语义：main/<groupId> / subagent / im；外部新建目录时也按此规则归组。
+   * v8 目录语义：main/<groupId> / im / sidechat/<父主会话ID> / subagent/<根会话ID>；
+   * 聚合隐藏分组由 loadOwnerGroupedGroup 单独扫描，不经过此方法。
    */
   private groupByDir(relDir: string): TaskGroup {
     const found = this.groups.find((g) => this.dirOf(g.id) === relDir);
@@ -1164,8 +1905,12 @@ export class TaskStore {
     }
   }
 
-  /** 写组文件 tasks/<dir>/task.json（dir 由分组定义解析，支持嵌套目录） */
+  /**
+   * 写组文件 tasks/<dir>/task.json（dir 由分组定义解析，支持嵌套目录）。
+   * 聚合隐藏组（sidechat/subagent）没有组级 task.json，任务元信息由 writeOwnerTasks 写入各 owner 目录。
+   */
   private saveGroupTasks(groupId: string): void {
+    if (this.isOwnerGroupedGroup(groupId)) return;
     try {
       writeJsonStore(
         join(this.tasksDir, this.dirOf(groupId), GROUP_TASKS_FILE),
@@ -1179,20 +1924,22 @@ export class TaskStore {
     }
   }
 
-  /** 搬移磁盘 session 文件 tasks/<fromDir>/<sid>.json → tasks/<toDir>/<sid>.json。
+  /** 搬移磁盘 session 文件（及工具结果 journal）到目标相对目录。
    *  返回三态：'moved' 成功搬移 / 'absent' 源不存在（新会话未落盘，非失败） / 'failed' 搬移异常 */
-  private moveSessionFile(
+  private moveSessionFileBetween(
     sessionId: string,
-    fromGid: string,
-    toGid: string,
+    fromDirRel: string,
+    toDirRel: string,
   ): 'moved' | 'absent' | 'failed' {
     try {
-      const sid = sessionId;
-      const src = join(this.tasksDir, this.dirOf(fromGid), `${sid}.json`);
+      const sid = safeSessionId(sessionId);
+      const src = join(this.tasksDir, fromDirRel, `${sid}.json`);
       if (!existsSync(src)) return 'absent';
-      const destDir = join(this.tasksDir, this.dirOf(toGid));
+      const destDir = join(this.tasksDir, toDirRel);
       mkdirSync(destDir, { recursive: true });
-      renameSync(src, join(destDir, `${sid}.json`));
+      const dest = join(destDir, `${sid}.json`);
+      renameSync(src, dest);
+      moveToolResultJournal(src, dest);
       return 'moved';
     } catch (err) {
       this.logger.warn(t('agent.taskStoreCleanupFailed'), {

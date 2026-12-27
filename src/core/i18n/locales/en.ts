@@ -608,7 +608,8 @@ export const en = {
     askAttachmentsLabel: 'Attachments:',
     askInvalidAnswerType: 'invalid answerType "{{type}}" (must be text/single/multi/boolean/form)',
     askOptionsRequired: 'options with 2-6 items are required when answerType is single/multi',
-    askOptionInvalid: 'each option must have non-empty value and label',
+    askOptionInvalid:
+      'each option must have a non-empty label (value is optional and defaults to label)',
     askNoChannel: 'ask not supported in this context (no interactive channel)',
     askFailed: 'ask failed: {{message}}',
     askQuestionLabel: 'Question: ',

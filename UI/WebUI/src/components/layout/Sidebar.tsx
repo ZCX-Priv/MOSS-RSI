@@ -197,6 +197,7 @@ export function Sidebar({ onOpenOverlay }: SidebarProps) {
 
   // 点击侧边对话子条目：在父会话右侧边栏打开/激活该侧边对话标签并展开面板，同时进入父主对话路由
   const openSideChat = useStore((s) => s.openSideChat);
+  const focusMainConversation = useStore((s) => s.focusMainConversation);
   const handleOpenSideChat = useCallback(
     (sideChat: SideChatMeta, parentId: string) => {
       openSideChat(sideChat.id);
@@ -210,10 +211,12 @@ export function Sidebar({ onOpenOverlay }: SidebarProps) {
   // 任务行操作（useCallback 稳定引用：ConversationListItem memo 的浅比较依赖）
   const handleTaskNavigate = useCallback(
     (id: string) => {
+      // 点击主会话条目：即使已在同一路由上，也立即恢复主条目高亮（右侧面板内容保持不动）
+      focusMainConversation(id);
       closeMobile();
       navigate(`/task/${id}`);
     },
-    [closeMobile, navigate],
+    [focusMainConversation, closeMobile, navigate],
   );
   const handleTaskRename = useCallback((tk: TaskItem) => {
     setRenameTitle(tk.title);
@@ -1242,7 +1245,17 @@ const ConversationListItem = memo(function ConversationListItem({
   const sid = task.sessionId ?? task.id;
   const generating = useStore((s) => s.generatingBySession[sid] ?? false);
   const errored = useStore((s) => s.errorBySession[sid] ?? false);
-  const active = pathname === `/task/${task.id}`;
+  // 右侧面板激活的是正式侧边对话标签、且未被“点击主条目”覆盖时：
+  // 高亮交给对应侧边对话子条目，父主对话条目让出高亮；草稿标签不抢占主条目高亮。
+  const sideChatFocused = useStore((s) => {
+    if (s.sidebarMainFocusParentId === task.id) return false;
+    if (!s.rightPanelOpenBySession[task.id]) return false;
+    const tabs = s.sidebarTabsBySession[task.id];
+    if (!tabs) return false;
+    const current = tabs.tabs.find((tab) => tab.id === tabs.activeId);
+    return current?.type === 'sidechat' && current.sideChatDraft !== true;
+  });
+  const active = pathname === `/task/${task.id}` && !sideChatFocused;
   // 仅垂直拖拽：剥离 x 分量（列表语义，跨组也是纵向移入）
   const restrictedTransform = transform ? { ...transform, x: 0 } : null;
   // 被拖行原位作占位（半透明 + 虚线框），DragOverlay 浮起卡片跟随指针
@@ -1313,6 +1326,7 @@ const ConversationListItem = memo(function ConversationListItem({
         {expanded && hasSideChats && (
           <SideChatSubList
             sideChats={sideChats}
+            parentId={task.id}
             onOpen={(sideChat) => onOpenSideChat(sideChat, task.id)}
           />
         )}
@@ -1399,6 +1413,7 @@ const ConversationListItem = memo(function ConversationListItem({
       {expanded && hasSideChats && (
         <SideChatSubList
           sideChats={sideChats}
+          parentId={task.id}
           onOpen={(sideChat) => onOpenSideChat(sideChat, task.id)}
         />
       )}

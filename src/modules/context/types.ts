@@ -654,7 +654,7 @@ export interface PreparedRequest {
 // ============================================================================
 
 export interface HealLogEntry {
-  kind: 'args-repair' | 'tool-name' | 'schema-fix' | 'template-fallback';
+  kind: 'args-repair' | 'tool-name' | 'schema-fix' | 'arg-normalize' | 'template-fallback';
   detail: string;
 }
 

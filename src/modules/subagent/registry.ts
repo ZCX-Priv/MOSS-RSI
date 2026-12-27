@@ -113,6 +113,7 @@ export class AgentRegistryImpl implements AgentRegistry {
       name: a.name,
       description: a.description,
       icon: a.icon,
+      avatarSeed: a.avatarSeed,
       builtIn: a.builtIn,
       default: a.id === this.data.defaultAgentId,
     }));
@@ -130,6 +131,7 @@ export class AgentRegistryImpl implements AgentRegistry {
     model?: string;
     tools?: string[];
     icon?: string;
+    avatarSeed?: string;
     maxTurns?: number;
     maxTokens?: number;
   }): AgentItem {
@@ -139,6 +141,7 @@ export class AgentRegistryImpl implements AgentRegistry {
       name: data.name,
       description: data.description,
       icon: data.icon ?? 'Bot',
+      avatarSeed: data.avatarSeed,
       builtIn: false,
       default: false,
       systemPrompt: data.systemPrompt,
@@ -155,6 +158,7 @@ export class AgentRegistryImpl implements AgentRegistry {
       name: agent.name,
       description: agent.description,
       icon: agent.icon,
+      avatarSeed: agent.avatarSeed,
       builtIn: agent.builtIn,
       default: false,
     };

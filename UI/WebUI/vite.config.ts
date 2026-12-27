@@ -7,7 +7,7 @@ import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
 import { type ManifestOptions, VitePWA } from 'vite-plugin-pwa';
 
-import { mossCompat } from './compat/vite-plugin-compat';
+import { mossCompat } from './compat/vite-plugin-compat.ts';
 import { copyMusicAssets } from './scripts/copy-music-assets.mjs';
 
 // Vite 配置参考：https://vite.dev/config/

@@ -42,6 +42,7 @@ export function createCreateAgentHandler(services: ServiceRegistry): RouteHandle
       model?: string;
       tools?: string[];
       icon?: string;
+      avatarSeed?: string;
       maxTurns?: number;
       maxTokens?: number;
     };
@@ -55,6 +56,7 @@ export function createCreateAgentHandler(services: ServiceRegistry): RouteHandle
       model: body.model,
       tools: body.tools,
       icon: body.icon,
+      avatarSeed: body.avatarSeed,
       maxTurns: body.maxTurns,
       maxTokens: body.maxTokens,
     });

@@ -48,8 +48,8 @@
                 "properties": {
                   "value": {
                     "type": "string",
-                    "description": "选项标识（如 \"a\"、\"postgres\"）",
-                    "description_en": "Option identifier (e.g. \"a\", \"postgres\")"
+                    "description": "选项标识（如 \"a\"、\"postgres\"）；可省略，省略时自动取 label",
+                    "description_en": "Option identifier (e.g. \"a\", \"postgres\"); optional, defaults to label"
                   },
                   "label": {
                     "type": "string",
@@ -63,7 +63,6 @@
                   }
                 },
                 "required": [
-                  "value",
                   "label"
                 ],
                 "additionalProperties": false
@@ -123,8 +122,8 @@
           "properties": {
             "value": {
               "type": "string",
-              "description": "选项标识（如 \"a\"、\"postgres\"）",
-              "description_en": "Option identifier (e.g. \"a\", \"postgres\")"
+              "description": "【单题兼容用法】选项标识（可省略，省略时自动取 label）",
+              "description_en": "[Single-question compatibility] Option identifier (optional, defaults to label)"
             },
             "label": {
               "type": "string",
@@ -133,7 +132,6 @@
             }
           },
           "required": [
-            "value",
             "label"
           ],
           "additionalProperties": false

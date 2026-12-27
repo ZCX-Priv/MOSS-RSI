@@ -114,3 +114,98 @@ describe('adaptAgentMessages 工具结果合并', () => {
     expect(owner?.toolResults?.[0].toolCallId).toBe('call_9');
   });
 });
+
+describe('adaptAgentMessages 展示层清洗', () => {
+  it('metadata.healRejected 的 tool 结果：对应 toolCall 被移除且不进入 toolResults', () => {
+    const out = adaptAgentMessages([
+      { role: 'user', content: 'q', index: 0 },
+      {
+        role: 'assistant',
+        content: '',
+        messageId: 's#1',
+        index: 1,
+        toolCalls: [{ id: 'call_bad', name: 'ask', arguments: '{}' }],
+      },
+      {
+        role: 'tool',
+        content: '[工具调用失败]\n\n工具: ask',
+        isError: true,
+        metadata: { healRejected: true },
+        toolCallId: 'call_bad',
+        index: 2,
+      },
+      {
+        role: 'assistant',
+        content: '',
+        messageId: 's#2',
+        index: 3,
+        toolCalls: [{ id: 'call_good', name: 'ask', arguments: '{}' }],
+      },
+      { role: 'tool', content: '问题：...', toolCallId: 'call_good', index: 4 },
+    ]);
+    const first = out.find((m) => m.id === 's#1');
+    expect(first?.toolCalls).toBeUndefined();
+    expect(first?.toolResults).toBeUndefined();
+    const second = out.find((m) => m.id === 's#2');
+    expect(second?.toolCalls?.map((tc) => tc.id)).toEqual(['call_good']);
+    expect(second?.toolResults?.map((tr) => tr.toolCallId)).toEqual(['call_good']);
+  });
+
+  it('旧数据无 metadata：文本以 [工具调用失败] 开头的 isError 结果同样移除调用', () => {
+    const out = adaptAgentMessages([
+      {
+        role: 'assistant',
+        content: '',
+        messageId: 's#1',
+        index: 0,
+        toolCalls: [{ id: 'call_bad', name: 'terminal', arguments: '{}' }],
+      },
+      {
+        role: 'tool',
+        content: '[工具调用失败]\n\n工具: terminal',
+        isError: true,
+        toolCallId: 'call_bad',
+        index: 1,
+      },
+    ]);
+    expect(out[0].toolCalls).toBeUndefined();
+    expect(out[0].toolResults).toBeUndefined();
+  });
+
+  it('普通执行失败保留（不误删）', () => {
+    const out = adaptAgentMessages([
+      {
+        role: 'assistant',
+        content: '',
+        messageId: 's#1',
+        index: 0,
+        toolCalls: [{ id: 'call_err', name: 'read', arguments: '{}' }],
+      },
+      {
+        role: 'tool',
+        content: 'Error: file not found',
+        isError: true,
+        toolCallId: 'call_err',
+        index: 1,
+      },
+    ]);
+    expect(out[0].toolCalls?.map((tc) => tc.id)).toEqual(['call_err']);
+    expect(out[0].toolResults?.[0].toolCallId).toBe('call_err');
+  });
+
+  it('assistant 正文/思考中的 [mxxxx] 剥离；user 原文不动', () => {
+    const out = adaptAgentMessages([
+      { role: 'user', content: '保留 [m00012]', index: 0 },
+      {
+        role: 'assistant',
+        content: '[m00087] [m00087] 脚本已写好',
+        thinking: '[m00002] 先想想',
+        messageId: 's#1',
+        index: 1,
+      },
+    ]);
+    expect(out[0].content).toBe('保留 [m00012]');
+    expect(out[1].content).toBe('脚本已写好');
+    expect(out[1].thinking).toBe('先想想');
+  });
+});

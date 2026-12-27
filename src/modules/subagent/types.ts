@@ -7,6 +7,8 @@ export interface AgentItem {
   name: string;
   description?: string;
   icon?: string;
+  /** 头像种子（前端 Humation 头像；缺省回退模板固定 seed / agent id） */
+  avatarSeed?: string;
   builtIn: boolean;
   default?: boolean;
 }
@@ -38,6 +40,7 @@ export interface AgentRegistry {
     model?: string;
     tools?: string[];
     icon?: string;
+    avatarSeed?: string;
     maxTurns?: number;
     maxTokens?: number;
   }): AgentItem;

@@ -1,13 +1,24 @@
 // UI/WebUI/src/components/side-chat/CloseSideChatModal.tsx
-// 关闭侧边对话确认弹窗：复用项目既有 Dialog；文案、按钮顺序、焦点与禁止关闭方式严格按 PRD。
+// 关闭侧边对话确认弹窗：复用 AlertDialog 视觉结构（与 ConfirmDialog 一致）；
+// 文案、按钮顺序、焦点与禁止关闭方式严格按 PRD。
 
+import { InfoIcon } from 'lucide-react';
 import { useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { useStore } from '../../store';
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '../ui/AlertDialog';
 import { Button } from '../ui/Button';
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '../ui/Dialog';
 
 export function CloseSideChatModal() {
+  const { t } = useTranslation();
   const closeConfirmSideChatId = useStore((s) => s.closeConfirmSideChatId);
   const sideChatsByParent = useStore((s) => s.sideChatsByParent);
   const tasks = useStore((s) => s.tasks);
@@ -57,24 +68,29 @@ export function CloseSideChatModal() {
   };
 
   return (
-    <Dialog open={open}>
-      <DialogContent
-        size="sm"
-        className="h-auto max-h-[90dvh]"
+    <AlertDialog open={open} onOpenChange={() => {}}>
+      <AlertDialogContent
+        size="md"
         data-testid="close-side-chat-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="close-side-chat-modal-title"
         onEscapeKeyDown={(e) => e.preventDefault()}
-        onPointerDownOutside={(e) => e.preventDefault()}
-        onInteractOutside={(e) => e.preventDefault()}
       >
-        <DialogHeader showCloseButton={false}>
-          <DialogTitle id="close-side-chat-modal-title">是否保留对话记录</DialogTitle>
-        </DialogHeader>
-        <DialogFooter className="flex-col">
+        <AlertDialogHeader>
+          <div className="flex items-start gap-3">
+            <InfoIcon className="size-5 shrink-0 translate-y-0.5 text-primary-strong" />
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <AlertDialogTitle id="close-side-chat-modal-title">
+                {t('sideChat.keepTitle')}
+              </AlertDialogTitle>
+              <AlertDialogDescription>{t('sideChat.keepDescription')}</AlertDialogDescription>
+            </div>
+          </div>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
           <Button type="button" autoFocus data-testid="keep-button" onClick={handleKeep}>
-            保留
+            {t('sideChat.keep')}
           </Button>
           <Button
             type="button"
@@ -82,10 +98,10 @@ export function CloseSideChatModal() {
             data-testid="discard-button"
             onClick={handleDiscard}
           >
-            不保留
+            {t('sideChat.discard')}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }

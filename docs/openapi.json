@@ -17112,6 +17112,9 @@
           "icon": {
             "type": "string"
           },
+          "avatarSeed": {
+            "type": "string"
+          },
           "builtIn": {
             "type": "boolean"
           },

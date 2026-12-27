@@ -343,7 +343,7 @@ export function parseBackupSessions(entries: BackupEntry[]): BackupSessionItem[]
   const groups = Array.isArray(root.groups) ? root.groups : [];
   const index = root.index ?? {};
 
-  // 组目录 → 组内 task.json（TaskItem[]，用于取标题）
+  // 组/聚合目录 → task.json（TaskItem[]，用于按会话 id 取标题；v8 下同一父/根目录含多条任务）
   const groupTasks = new Map<string, Array<{ id?: unknown; title?: unknown }>>();
   for (const entry of entries) {
     const rel = entry.path.slice(DATA_PREFIX.length);
@@ -366,13 +366,20 @@ export function parseBackupSessions(entries: BackupEntry[]): BackupSessionItem[]
     if (!session) continue;
 
     const dir = rel.slice('tasks/'.length, rel.lastIndexOf('/'));
+    const matchedGroupByDir = groups
+      .filter((g) => {
+        const groupDir = typeof g.dir === 'string' ? g.dir : typeof g.id === 'string' ? g.id : '';
+        return Boolean(groupDir) && (groupDir === dir || dir.startsWith(`${groupDir}/`));
+      })
+      .sort((a, b) => {
+        const da = typeof a.dir === 'string' ? a.dir : typeof a.id === 'string' ? a.id : '';
+        const db = typeof b.dir === 'string' ? b.dir : typeof b.id === 'string' ? b.id : '';
+        return db.length - da.length;
+      })[0];
     const groupId =
       (typeof index[session.id]?.groupId === 'string'
         ? (index[session.id].groupId as string)
-        : undefined) ??
-      (groups.find(
-        (g) => (typeof g.dir === 'string' ? g.dir : typeof g.id === 'string' ? g.id : '') === dir,
-      )?.id as string | undefined);
+        : undefined) ?? (matchedGroupByDir?.id as string | undefined);
     const group = groups.find((g) => g.id === groupId);
     const groupName = typeof group?.name === 'string' ? group.name : '默认任务';
 

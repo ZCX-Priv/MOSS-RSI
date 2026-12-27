@@ -7,12 +7,14 @@
 import type { Environment } from '../../../core/types';
 import { loadPromptFileOrNull, renderTemplate } from '../prompt-loader';
 import type { HealerConfig, HealLogEntry, HealResult } from '../types';
+import { normalizeToolArgs } from './arg-normalize';
 import { repairToolCallArguments } from './args-repair';
 import { validateAndFixSchema } from './schema-fix';
 import { fuzzyMatchToolName } from './tool-match';
 
 export { sanitizeMessages, alignWindowBoundaries } from './pair-sanitize';
 export type { SanitizeResult } from './pair-sanitize';
+export { normalizeToolArgs } from './arg-normalize';
 export { repairToolCallArguments } from './args-repair';
 export { fuzzyMatchToolName } from './tool-match';
 export { validateAndFixSchema } from './schema-fix';
@@ -121,6 +123,16 @@ export function healToolCall(input: HealToolCallInput): HealResult {
 
   // ===== 3. schema 校验 + 类型修正 =====
   const tool = registry.get(resolvedName);
+
+  // 工具参数语义归一化（近义字段/枚举动作错位等确定性修复）先于 schema 校验执行，
+  // 避免模型常见笔误导致首次调用被拒→重试→界面出现重复调用卡片
+  const normalized = normalizeToolArgs(resolvedName, args);
+  if (normalized.fixes.length > 0) {
+    args = normalized.args;
+    for (const fix of normalized.fixes) {
+      healLog.push({ kind: 'arg-normalize', detail: fix });
+    }
+  }
   if (tool?.inputSchema && typeof args === 'object' && args !== null && !Array.isArray(args)) {
     const schemaResult = validateAndFixSchema(
       args as Record<string, unknown>,

@@ -20,6 +20,10 @@ files:
 extraResources:
   - from: build/gui/resources/moss
     to: moss
+  # electron-builder 的 createFilter 会硬编码跳过源根 node_modules；
+  # 单独映射 node_modules 以保留后端外部依赖与工具动态 import 的运行期包。
+  - from: build/gui/resources/moss/node_modules
+    to: moss/node_modules
   - from: build/gui/resources/runtime
     to: runtime
   - from: build/gui/resources/assets

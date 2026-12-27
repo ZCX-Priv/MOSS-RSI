@@ -315,6 +315,8 @@ export function localizeSchema(schema: JSONSchema): JSONSchema {
 /**
  * 探测内置工具目录：优先 src/modules/tools，回退 dist/modules/tools。
  * 双路径扫描（src 优先，dist 回退）。
+ * 生产构建会把 src/{core,utils,types,modules} 源码闭包镜像到 dist/ 对应位置，
+ * 保证 dist/modules/tools 内工具源码的相对 import（../../../core/* 等）可解析。
  */
 export function resolveBuiltinDir(env: Environment): string | null {
   const candidates = [

@@ -811,6 +811,7 @@ export interface AgentItem {
   name: string;
   description?: string;
   icon?: string;
+  avatarSeed?: string;
   builtIn: boolean;
   default?: boolean;
 }

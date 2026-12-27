@@ -4,12 +4,14 @@
 import { describe, expect, it } from 'bun:test';
 
 import {
+  createRefTagStripper,
   ensureMessageRefs,
   formatRef,
   latestRef,
   parseRef,
   parseRefRange,
   resolveRefRange,
+  stripRefTags,
 } from './context-refs';
 import type { ContextMessage, ContextSessionLike } from './types';
 
@@ -60,5 +62,48 @@ describe('context refs', () => {
     expect(r!.endIndex).toBe(3);
     expect(r!.refs).toEqual(['m00002', 'm00003', 'm00004']);
     expect(latestRef(s)).toBe('m00005');
+  });
+});
+
+describe('ref 标签剥离', () => {
+  it('stripRefTags：行首 / 重复 / 句中 / 换行', () => {
+    expect(stripRefTags('[m00079] 作业要求')).toBe('作业要求');
+    expect(stripRefTags('[m00087] [m00087] 脚本已写好')).toBe('脚本已写好');
+    expect(stripRefTags('根据 [m00012] 的内容')).toBe('根据 的内容');
+    // 只删水平空白，不吃换行
+    expect(stripRefTags('[m00001]\n正文')).toBe('\n正文');
+    expect(stripRefTags('no tag')).toBe('no tag');
+    expect(stripRefTags('')).toBe('');
+  });
+
+  it('stripRefTags 不误伤 markdown 链接文本', () => {
+    expect(stripRefTags('[m12345](https://example.com)')).toBe('[m12345](https://example.com)');
+  });
+
+  it('createRefTagStripper：标签跨分片', () => {
+    const s = createRefTagStripper();
+    expect(s.push('[m0')).toBe('');
+    expect(s.push('0079] 正文')).toBe('正文');
+    expect(s.flush()).toBe('');
+  });
+
+  it('createRefTagStripper：尾部非标签前缀 flush 不吞字', () => {
+    const s = createRefTagStripper();
+    expect(s.push('abc [m')).toBe('abc ');
+    expect(s.flush()).toBe('[m');
+  });
+
+  it('createRefTagStripper：连续多个标签 + 后续分片', () => {
+    const s = createRefTagStripper();
+    expect(s.push('[m00087] ')).toBe('');
+    expect(s.push('[m00087] 脚本')).toBe('脚本');
+    expect(s.push('已写好')).toBe('已写好');
+    expect(s.flush()).toBe('');
+  });
+
+  it('createRefTagStripper：超过 7 位数字不是 ref，不暂存不删除', () => {
+    const s = createRefTagStripper();
+    expect(s.push('[m12345678]')).toBe('[m12345678]');
+    expect(s.flush()).toBe('');
   });
 });

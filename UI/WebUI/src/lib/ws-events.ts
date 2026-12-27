@@ -46,6 +46,7 @@ import {
   applyAgentBusMessage,
 } from './agent-bus';
 import { diag, diagAlways } from './diag';
+import { isHealRejectedToolResult } from './heal-rejected';
 import { emitInsightEvent } from './insight-bus';
 import { pendingAssistant, pendingGuideRunIds, pendingRunId } from './pending-assistant';
 import {
@@ -671,6 +672,18 @@ export function applyWsMessage(msg: WSMessage, opts?: { silent?: boolean }): voi
         pendingAssistant.get(sessionId)?.id ?? event.messageId,
       );
       if (target?.toolCalls) {
+        // healer 参数校验拒绝的无效调用（从未执行）：从界面移除该卡片，
+        // 避免模型自我修正重试成功后同一个操作出现两张卡片（pending 同步清理，防 done 写回）
+        if (isHealRejectedToolResult(event.result)) {
+          const remaining = target.toolCalls.filter((tc) => tc.id !== event.toolCallId);
+          const nextToolCalls = remaining.length > 0 ? remaining : undefined;
+          s.updateMessage(sessionId, target.id, { toolCalls: nextToolCalls });
+          const pending = pendingAssistant.get(sessionId);
+          if (pending && pending.id === target.id) {
+            pendingAssistant.set(sessionId, { ...pending, toolCalls: nextToolCalls });
+          }
+          break;
+        }
         const updatedToolCalls = target.toolCalls.map((tc) =>
           tc.id === event.toolCallId
             ? { ...tc, name: event.toolName, status: 'done' as const }

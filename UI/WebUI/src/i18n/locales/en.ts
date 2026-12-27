@@ -314,6 +314,7 @@ export const en = {
       defaultBadge: 'Default',
       createAgent: 'Create Agent',
       editAgent: 'Edit Agent',
+      regenerateAvatar: 'New avatar',
       name: 'Name',
       nameRequired: 'Agent name is required',
       description: 'Description',
@@ -2555,6 +2556,13 @@ export const en = {
     agentsDesc: 'View the agent tree and communication log',
     sideChatDesc: 'Start a side chat without interrupting the main conversation',
   },
+  sideChat: {
+    keepTitle: 'Keep this conversation?',
+    keepDescription:
+      'Kept side chats can be reopened from the sidebar later; discarding permanently deletes this side chat record.',
+    keep: 'Keep',
+    discard: "Don't keep",
+  },
   fileBrowser: {
     parent: 'Go to parent',
     refresh: 'Refresh',
@@ -3331,7 +3339,7 @@ export const en = {
     thinkingLevelHint: 'Drag to switch levels; it saves automatically on release.',
   },
   taskInput: {
-    placeholder: 'Use # to reference files, / to run commands, @ to summon agents',
+    placeholder: 'Use # to reference files, / to run commands, @ to switch workspace',
     voiceStop: 'Stop voice input',
     voiceFailed: 'Voice input failed',
     voiceUnavailableTitle: 'Voice unavailable (runtime or model not ready)',

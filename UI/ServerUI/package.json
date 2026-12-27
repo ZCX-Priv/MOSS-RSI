@@ -1,7 +1,7 @@
 {
   "name": "@moss/serverui",
   "private": true,
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "MOSS ServerUI 服务面板（1Panel 风格桌面服务管理界面）",
   "type": "module",
   "scripts": {

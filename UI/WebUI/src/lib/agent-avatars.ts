@@ -21,3 +21,19 @@ export function templateAvatarSeed(agentId?: string | null): string | null {
 export function fallbackAvatarSeed(agentId?: string | null, name?: string | null): string {
   return templateAvatarSeed(agentId) ?? agentId ?? name ?? 'moss';
 }
+
+/** 随机生成新的头像 seed（新建智能体 / 手动刷新头像用；不同 seed → 不同头像） */
+export function generateAgentAvatarSeed(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `agent-avatar-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/**
+ * Agent 头像 seed：优先持久化的 avatarSeed；缺省回退内置模板固定 seed 或 agent id
+ * （旧数据无 avatarSeed 也各自稳定、互不相同）。
+ */
+export function agentAvatarSeed(agent: { id: string; name?: string; avatarSeed?: string }): string {
+  return agent.avatarSeed?.trim() || fallbackAvatarSeed(agent.id, agent.name);
+}

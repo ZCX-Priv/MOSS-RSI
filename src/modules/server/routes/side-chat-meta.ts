@@ -8,6 +8,8 @@ export interface SideChatMeta {
   parentConversationId: string;
   title: string;
   status: SideChatStatus;
+  /** 是否已选择过「保留」（每个侧边对话仅首次关闭询问；重开后仍保持） */
+  keepConfirmed: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -19,6 +21,7 @@ export interface SideChatTaskLike {
   updatedAt: string;
   sideChatParentId?: string;
   sideChatStatus?: SideChatStatus;
+  sideChatKeepConfirmed?: boolean;
 }
 
 /** 默认标题：仅用于历史脏数据标题为空时兜底（正常创建时为「侧边对话」） */
@@ -37,6 +40,7 @@ export function toSideChatMeta(task: SideChatTaskLike, fallbackParentId = ''): S
     parentConversationId: task.sideChatParentId || fallbackParentId,
     title,
     status: task.sideChatStatus === 'closed' ? 'closed' : 'open',
+    keepConfirmed: task.sideChatKeepConfirmed === true || task.sideChatStatus === 'closed',
     createdAt: toMs(task.createdAt),
     updatedAt: toMs(task.updatedAt),
   };

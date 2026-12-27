@@ -152,18 +152,22 @@ function normalizeQuestions(
       ) {
         return { ok: false, errorKey: 'askOptionsRequired' };
       }
-      for (const opt of r.options as AskOption[]) {
-        if (
-          !opt ||
-          typeof opt.value !== 'string' ||
-          !opt.value.trim() ||
-          typeof opt.label !== 'string' ||
-          !opt.label.trim()
-        ) {
+      const normalized: AskOption[] = [];
+      for (const opt of r.options as Array<Record<string, unknown>>) {
+        const label = opt && typeof opt.label === 'string' ? opt.label.trim() : '';
+        if (!opt || !label) {
           return { ok: false, errorKey: 'askOptionInvalid' };
         }
+        // 模型常漏写 value：缺省时用 label 补齐（避免首次调用被 schema 拒绝后重复调用）
+        const rawValue = typeof opt.value === 'string' ? opt.value.trim() : '';
+        const description = typeof opt.description === 'string' ? opt.description : '';
+        normalized.push({
+          value: rawValue || label,
+          label,
+          ...(description ? { description } : {}),
+        });
       }
-      options = r.options as AskOption[];
+      options = normalized;
     }
 
     let attachments: string[] | undefined;

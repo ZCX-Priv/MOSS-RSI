@@ -1,6 +1,6 @@
 // src/modules/subagent/runner.ts
 // SubagentRunner：一次性子代理运行服务（sync/async）。
-// 职责：创建隐藏 subagent 会话（落盘 tasks/subagent/）、嵌套深度保护、
+// 职责：创建隐藏 subagent 会话（按根会话聚合落盘 tasks/subagent/<rootSessionId>/）、嵌套深度保护、
 // 权限模式继承、中断级联（sync 随工具调用；async 随父 run abort / 删除会话 / 手动终止）、
 // 子代理事件广播（subagent:event）、多智能体总线注册与 async 结果回执。
 // 生命周期：父 run 正常完成不终止 async（后台跑完并回执）；只有 abort/删除/手动终止才级联取消。
@@ -21,7 +21,7 @@ import type { PermissionMode } from '../safety/types';
 import type { ServerInstance } from '../server/types';
 import type { AgentRegistry } from './types';
 
-/** subagent 隐藏分组固定 id（dir=subagent，平坦存放每次会话） */
+/** subagent 隐藏分组固定 id（dir=subagent，按根会话聚合目录 tasks/subagent/<rootSessionId>/） */
 const SUBAGENT_GROUP_ID = 'subagent';
 
 /** 子代理默认最大嵌套深度（配置缺失时的兜底；0=不限制，用户可在设置中调整） */
@@ -321,7 +321,13 @@ export class SubagentRunner {
     }
 
     const group = this.ensureSubagentGroup();
-    const task = this.engine.createTask(`Subagent · ${input.template}`, group.id);
+    const rootSessionId = this.resolveSubagentRootSessionId(input.parentSessionId);
+    const task = this.engine.createTask(
+      `Subagent · ${input.template}`,
+      group.id,
+      undefined,
+      rootSessionId ? { rootSessionId } : undefined,
+    );
     const depth = parentDepth + 1;
     this.sessionDepth.set(task.id, depth);
     // 出身血缘：子代理可沿父链只读检索父会话的压缩归档（不复制内容）
@@ -546,7 +552,21 @@ export class SubagentRunner {
     return registry?.get(template)?.name || template;
   }
 
-  /** 获取/创建 subagent 隐藏分组（id='subagent'，dir=subagent，hidden；平坦存放每次会话） */
+  /**
+   * 解析子代理所属根会话 id（按根会话聚合目录）：
+   * 优先总线成员的 rootSessionId；其次父任务已记录的 subagentRootSessionId；最后回落父会话 id。
+   * 无父会话时返回 undefined（TaskStore 回落新任务自身 id）。
+   */
+  private resolveSubagentRootSessionId(parentSessionId?: string): string | undefined {
+    if (!parentSessionId) return undefined;
+    const fromBus = this.bus()?.get(parentSessionId)?.rootSessionId;
+    if (fromBus) return fromBus;
+    const parentTask = this.engine.getTask?.(parentSessionId);
+    if (parentTask?.subagentRootSessionId) return parentTask.subagentRootSessionId;
+    return parentSessionId;
+  }
+
+  /** 获取/创建 subagent 隐藏分组（id='subagent'，dir=subagent，hidden；按根会话聚合目录） */
   private ensureSubagentGroup(): { id: string } {
     const groups = this.engine.listTaskGroups();
     const existing = groups.find((g) => g.id === SUBAGENT_GROUP_ID);

@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next';
 
 import { api } from '../../api/http';
 import { formatDuration } from '../../lib/format-duration';
+import { stripRefTags } from '../../lib/ref-tags';
 import { cn } from '../../lib/utils';
 import type { CompactionRecord } from '../../types/api';
 import { Button } from '../ui/Button';
@@ -134,7 +135,9 @@ export const CompactionCard = memo(function CompactionCard({
               </div>
             ) : null}
             <div className="max-h-64 overflow-y-auto rounded-md bg-background/60 p-2 leading-relaxed">
-              <div className="whitespace-pre-wrap break-words">{compaction.summary}</div>
+              <div className="whitespace-pre-wrap break-words">
+                {stripRefTags(compaction.summary)}
+              </div>
             </div>
           </div>
         )}

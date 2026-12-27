@@ -302,6 +302,7 @@ export const zh = {
       defaultBadge: '默认',
       createAgent: '创建智能体',
       editAgent: '编辑智能体',
+      regenerateAvatar: '换一个头像',
       name: '名称',
       nameRequired: '请填写智能体名称',
       description: '描述',
@@ -2441,6 +2442,12 @@ export const zh = {
     agentsDesc: '查看智能体树与通信记录',
     sideChatDesc: '在当前对话旁临时讨论，不打断主线',
   },
+  sideChat: {
+    keepTitle: '是否保留对话记录',
+    keepDescription: '保留后可在左侧会话列表再次打开；不保留将永久删除该侧边对话记录。',
+    keep: '保留',
+    discard: '不保留',
+  },
   fileBrowser: {
     parent: '返回上级',
     refresh: '刷新',
@@ -3210,7 +3217,7 @@ export const zh = {
     thinkingLevelHint: '拖动滑块切换等级，释放后自动保存。',
   },
   taskInput: {
-    placeholder: '用 # 引用文件，用 / 调起命令，用 @ 召唤智能体',
+    placeholder: '用 # 引用文件，用 / 调起命令，用 @ 切换工作台',
     voiceStop: '停止语音输入',
     voiceFailed: '语音输入失败',
     voiceUnavailableTitle: '语音当前不可用（运行时或模型未就绪）',

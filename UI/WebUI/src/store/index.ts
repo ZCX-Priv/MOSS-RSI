@@ -321,6 +321,8 @@ interface UIState {
   expandedParentIds: Set<string>;
   /** 关闭弹窗当前目标侧边对话 id（非 null 时弹窗必须可见） */
   closeConfirmSideChatId: string | null;
+  /** 主动点击主条目后的主条目高亮覆盖；null=跟随右栏激活标签 */
+  sidebarMainFocusParentId: string | null;
   /** 启动里程碑：当前路由页面（Suspense 内）是否已真正挂载 */
   bootPageReady: boolean;
   /** 启动里程碑：已就绪的会话 id（有 taskId 的路由据此判定首屏消息是否加载完） */
@@ -638,6 +640,8 @@ interface UIActions {
   updateTask: (id: string, patch: Partial<TaskItem>) => void;
   removeTask: (id: string) => void;
   setActiveTaskId: (id: string | null) => void;
+  /** 点击左侧主会话条目：覆盖高亮主条目（右侧面板内容保持不动） */
+  focusMainConversation: (parentId: string | null) => void;
 
   // 侧边对话（全部对 undefined/null 入参安全 no-op/默认值）
   /** 在右侧边栏打开/聚焦草稿侧边对话标签（不落库、不写左侧列表；同父会话草稿单例） */
@@ -1336,6 +1340,7 @@ function emptySideChat(parentId: string): SideChat {
     title: DEFAULT_SIDE_CHAT_TITLE,
     messages: [],
     status: 'open',
+    keepConfirmed: false,
     createdAt: 0,
     updatedAt: 0,
   };
@@ -1353,7 +1358,8 @@ function normalizeSideChatMeta(raw: SideChatMeta | null | undefined): SideChatMe
   const title =
     typeof raw.title === 'string' && raw.title.trim() ? raw.title : DEFAULT_SIDE_CHAT_TITLE;
   const status: SideChatStatus = raw.status === 'closed' ? 'closed' : 'open';
-  return { id: raw.id, parentConversationId, title, status, createdAt, updatedAt };
+  const keepConfirmed = raw.keepConfirmed === true || status === 'closed';
+  return { id: raw.id, parentConversationId, title, status, keepConfirmed, createdAt, updatedAt };
 }
 
 function normalizeSideChatList(raw: unknown, parentId: string): SideChatMeta[] {
@@ -1625,6 +1631,16 @@ function settleSideChatState(state: UIState, patch: Partial<UIState>): Partial<U
     out.sidebarTabsBySession = tabs;
     persistSidebarTabs(tabs);
   }
+  // 侧边对话标签收敛导致激活标签变化（保留/删除/远端关闭）：左侧高亮跟随新激活标签
+  const effectiveFocus =
+    patch.sidebarMainFocusParentId !== undefined
+      ? patch.sidebarMainFocusParentId
+      : state.sidebarMainFocusParentId;
+  if (effectiveFocus) {
+    const prevActiveId = state.sidebarTabsBySession[effectiveFocus]?.activeId;
+    const nextActiveId = tabs[effectiveFocus]?.activeId;
+    if (prevActiveId !== nextActiveId) out.sidebarMainFocusParentId = null;
+  }
   return out;
 }
 
@@ -1829,6 +1845,7 @@ export const useStore = create<Store>((set, get) => ({
   sideChatsByParent: {},
   expandedParentIds: new Set<string>(),
   closeConfirmSideChatId: null,
+  sidebarMainFocusParentId: null,
   bootPageReady: false,
   bootSessionId: null,
   bootSidebarReady: false,
@@ -2630,6 +2647,10 @@ export const useStore = create<Store>((set, get) => ({
       });
     }),
   setActiveTaskId: (activeTaskId) => set({ activeTaskId }),
+  focusMainConversation: (parentId) =>
+    set({
+      sidebarMainFocusParentId: typeof parentId === 'string' && parentId ? parentId : null,
+    }),
 
   // --- Actions: 侧边对话 ---
   createSideChat: (parentId) => {
@@ -2679,6 +2700,7 @@ export const useStore = create<Store>((set, get) => ({
       title: DEFAULT_SIDE_CHAT_TITLE,
       messages: [],
       status: 'open',
+      keepConfirmed: false,
       createdAt: existingDraft?.createdAt ?? now,
       updatedAt: existingDraft?.createdAt ?? now,
     };
@@ -2713,6 +2735,7 @@ export const useStore = create<Store>((set, get) => ({
       parentConversationId: parentId,
       title: DEFAULT_SIDE_CHAT_TITLE,
       status: 'open',
+      keepConfirmed: false,
       createdAt: now,
       updatedAt: now,
     };
@@ -2783,6 +2806,11 @@ export const useStore = create<Store>((set, get) => ({
         sideChatsByParent: nextMap,
         sidebarTabsBySession,
         rightPanelOpenBySession: { ...current.rightPanelOpenBySession, [curLoc.parentId]: true },
+        // 点击左侧子条目：清除该父会话的主条目高亮覆盖，高亮交给激活的侧边对话子条目
+        sidebarMainFocusParentId:
+          current.sidebarMainFocusParentId === curLoc.parentId
+            ? null
+            : current.sidebarMainFocusParentId,
       });
     });
     if (wasClosed) syncSideChatStatus(sideChatId, 'open');
@@ -2793,6 +2821,11 @@ export const useStore = create<Store>((set, get) => ({
     if (state.closeConfirmSideChatId !== null) return;
     const loc = findSideChatMeta(state.tasks, state.sideChatsByParent, sideChatId);
     if (!loc || loc.sideChat.status !== 'open') return;
+    // 已选择过「保留」：后续关闭直接保留并关闭标签，不再重复弹窗
+    if (loc.sideChat.keepConfirmed === true) {
+      get().keepSideChat(sideChatId);
+      return;
+    }
     set({ closeConfirmSideChatId: sideChatId });
   },
   keepSideChat: (sideChatId) => {
@@ -2807,6 +2840,7 @@ export const useStore = create<Store>((set, get) => ({
       const updated: SideChatMeta = {
         ...curLoc.sideChat,
         status: 'closed',
+        keepConfirmed: true,
         updatedAt: now,
       };
       const nextList = sortSideChats(
@@ -2920,6 +2954,7 @@ export const useStore = create<Store>((set, get) => ({
               ? task.title
               : DEFAULT_SIDE_CHAT_TITLE,
           status: task.sideChatStatus === 'closed' ? 'closed' : 'open',
+          keepConfirmed: task.sideChatKeepConfirmed === true || task.sideChatStatus === 'closed',
           createdAt: Number.isFinite(parsedCreatedAt) ? parsedCreatedAt : updatedAt,
           updatedAt,
         };
@@ -2943,6 +2978,10 @@ export const useStore = create<Store>((set, get) => ({
             : task.sideChatStatus === 'open'
               ? 'open'
               : curLoc.sideChat.status,
+        keepConfirmed:
+          task.sideChatKeepConfirmed === true || task.sideChatStatus === 'closed'
+            ? true
+            : curLoc.sideChat.keepConfirmed,
         updatedAt,
       };
       const nextList = sortSideChats(curLoc.list.map((sc) => (sc.id === task.id ? updated : sc)));
@@ -3842,7 +3881,14 @@ export const useStore = create<Store>((set, get) => ({
       }
       const map = { ...state.sidebarTabsBySession, [sessionId]: { tabs, activeId } };
       persistSidebarTabs(map);
-      return { sidebarTabsBySession: map };
+      // 仅当激活标签发生变化时清除主条目覆盖，让高亮跟随新的激活标签
+      const activeChanged = activeId !== cur.activeId;
+      return {
+        sidebarTabsBySession: map,
+        ...(activeChanged && state.sidebarMainFocusParentId === sessionId
+          ? { sidebarMainFocusParentId: null }
+          : {}),
+      };
     }),
 
   setActiveSidebarTab: (sessionId, id) =>
@@ -3853,7 +3899,11 @@ export const useStore = create<Store>((set, get) => ({
         [sessionId]: { tabs: cur.tabs, activeId: id },
       };
       persistSidebarTabs(map);
-      return { sidebarTabsBySession: map };
+      // 用户主动切换右栏标签（含再次点击当前 sidechat 标签）：清除主条目覆盖，高亮跟随右栏
+      return {
+        sidebarTabsBySession: map,
+        ...(state.sidebarMainFocusParentId === sessionId ? { sidebarMainFocusParentId: null } : {}),
+      };
     }),
 
   renameSidebarTab: (sessionId, id, title) =>

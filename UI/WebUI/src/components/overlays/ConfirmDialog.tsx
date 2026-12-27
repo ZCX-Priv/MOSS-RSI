@@ -104,7 +104,7 @@ export function ConfirmDialog({
           <div className="px-4 pb-3">
             <Label
               htmlFor="confirm-dialog-acknowledge"
-              className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border bg-muted/40 px-3 py-2.5 text-sm font-normal leading-snug"
+              className="flex cursor-pointer items-start gap-2.5 text-sm font-normal leading-snug"
             >
               <Checkbox
                 id="confirm-dialog-acknowledge"

@@ -28,6 +28,7 @@ import {
   MAX_TURNS_NOTICE_MSG_NAME,
   todayDate,
 } from '../context/compiler';
+import { createRefTagStripper } from '../context/context-refs';
 import { loadPromptFileOrNull, renderTemplate } from '../context/prompt-loader';
 import { buildClampedToolResult, DEFAULT_TOOL_RESULT_MAX_BYTES } from '../context/tool-results';
 import type { ContextMessage } from '../context/types';
@@ -198,7 +199,7 @@ interface PreparedToolCall {
   mcpMatch: RegExpMatchArray | null;
   outcome:
     | { kind: 'ready' }
-    | { kind: 'denied'; text: string }
+    | { kind: 'denied'; text: string; healRejected?: boolean }
     | { kind: 'confirm'; meta: ConfirmMetaInfo; promise?: Promise<boolean> };
 }
 
@@ -1493,6 +1494,18 @@ export class AgentEngineImpl implements AgentEngine {
       let assistantThinking = '';
       /** 思考签名累积（Anthropic signature_delta；回传工具轮次时必须携带） */
       let assistantThinkingSignature = '';
+      // ref 标签流式剥离：模型有时会模仿上下文消息前缀输出 `[m00001]`，不能进入对话正文/落盘
+      const refStripper = createRefTagStripper();
+      let refTailFlushed = false;
+      const flushRefTail = (): void => {
+        if (refTailFlushed) return;
+        refTailFlushed = true;
+        const tail = refStripper.flush();
+        if (!tail) return;
+        assistantText += tail;
+        streamAccount.produced.text += tail.length;
+        emit({ type: 'assistant-text', sessionId, text: tail });
+      };
       const toolCallAccumulators = new Map<number, { id: string; name: string; args: string }>();
       // 本轮计时与 usage（usage 各字段在流内单调不减，按字段取 max 合并以兼容
       // Anthropic 流式拆分 message_start/message_delta、Gemini 累积值）
@@ -1525,13 +1538,17 @@ export class AgentEngineImpl implements AgentEngine {
           }
 
           switch (delta.type) {
-            case 'text':
+            case 'text': {
               // 首个非思考内容分片：思考阶段结束
               if (thinkingStartMs >= 0 && thinkingEndMs < 0) thinkingEndMs = performance.now();
-              assistantText += delta.text;
-              streamAccount.produced.text += delta.text.length;
-              emit({ type: 'assistant-text', sessionId, text: delta.text });
+              const cleaned = refStripper.push(delta.text);
+              if (cleaned) {
+                assistantText += cleaned;
+                streamAccount.produced.text += cleaned.length;
+                emit({ type: 'assistant-text', sessionId, text: cleaned });
+              }
               break;
+            }
             case 'thinking':
               if (thinkingStartMs < 0) thinkingStartMs = performance.now();
               assistantThinking += delta.text;
@@ -1596,6 +1613,8 @@ export class AgentEngineImpl implements AgentEngine {
               break;
           }
         }
+        // 流正常结束：放行尾部因等待标签补全而暂存的非标签文本
+        flushRefTail();
       } catch (err) {
         // 请求失败/中断 → 放弃本轮图片「已发送」标记：下次请求仍会重新发送该图，
         // 避免"模型从未见过这张图、后续却只看到占位符"的功能性丢失。
@@ -1603,6 +1622,7 @@ export class AgentEngineImpl implements AgentEngine {
         if (signal?.aborted) {
           // 用户主动中断：不发 error 事件，静默退出
           finishReason = 'aborted';
+          flushRefTail();
           finalText = assistantText;
           if (finalText || assistantThinking) {
             this.sessions.addAssistantMessage(
@@ -1642,6 +1662,7 @@ export class AgentEngineImpl implements AgentEngine {
         // 稳定错误消息身份：与同轮正常 assistant 消息（`<sid>#<turn>`）区分。
         // 前端 WS 临时错误消息与持久化历史消息据此同 id → mergeHistory 原位 patch，
         // 实时与刷新后都只有一条错误卡片（根治「运行时两条、刷新后一条」）。
+        flushRefTail();
         const errorMessageId = `${turnMessageId}#error`;
         onEvent({
           type: 'error',
@@ -2940,8 +2961,13 @@ export class AgentEngineImpl implements AgentEngine {
     return this.tasks.getTask(id);
   }
 
-  createTask(title: string, groupId?: string, id?: string): TaskItem {
-    const task = this.tasks.createTask(title, groupId, id);
+  createTask(
+    title: string,
+    groupId?: string,
+    id?: string,
+    opts?: { rootSessionId?: string },
+  ): TaskItem {
+    const task = this.tasks.createTask(title, groupId, id, opts);
     // 运行期归位：若该 session 文件已存在于别的分组目录（并发创建/索引缺失期写入），
     // 立即搬回正确目录——不再等下一次进程重启才自愈。
     this.sessions.relocate(task.id);
@@ -3217,7 +3243,7 @@ export class AgentEngineImpl implements AgentEngine {
           healLogText,
           resultMode,
           mcpMatch: null,
-          outcome: { kind: 'denied', text: errorText },
+          outcome: { kind: 'denied', text: errorText, healRejected: true },
         };
       }
       if (heal.healLog.length > 0) {
@@ -3600,15 +3626,25 @@ export class AgentEngineImpl implements AgentEngine {
     // 预检拒绝（hook / safety deny / 自愈失败）：补错误结果，不执行
     if (prepared.outcome.kind === 'denied') {
       const text = prepared.outcome.text;
+      // 自愈拒绝（参数校验失败，从未执行）：带标记给前端，界面隐藏该无效调用卡片，
+      // 避免模型自我修正后界面出现「一次错误调用 + 一次正确调用」两张卡片。
+      // 仍写入 session 供模型感知错误并自纠（协议配对不变）。
+      const healRejected = prepared.outcome.healRejected === true;
+      const rejectedMeta = healRejected ? { metadata: { healRejected: true } } : undefined;
       this.sessions.addToolMessage(session, toolCallId, text + healLogText, healedName, {
         isError: true,
+        ...(rejectedMeta ? rejectedMeta : {}),
       });
       onEvent({
         type: 'tool-call-end',
         sessionId,
         toolName: healedName,
         toolCallId,
-        result: { content: [{ type: 'text', text }], isError: true },
+        result: {
+          content: [{ type: 'text', text }],
+          isError: true,
+          ...(rejectedMeta ? rejectedMeta : {}),
+        },
       });
       return;
     }

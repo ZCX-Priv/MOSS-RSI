@@ -250,6 +250,7 @@ const SCHEMAS = {
       name: { type: 'string' },
       description: { type: 'string' },
       icon: { type: 'string' },
+      avatarSeed: { type: 'string' },
       builtIn: { type: 'boolean' },
       default: { type: 'boolean' },
     },

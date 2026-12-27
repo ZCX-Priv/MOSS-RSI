@@ -70,6 +70,7 @@ import { useSessionNodes } from '../../hooks/useSessionNodes';
 import { useTabBarScroll } from '../../hooks/useTabBarScroll';
 import { parseAttachmentBlock, stripAttachmentBlock } from '../../lib/attachment-block';
 import { stripInjectBlock } from '../../lib/inject-block';
+import { stripRefTags } from '../../lib/ref-tags';
 import { computeReplyEnds, isEmptyAssistantPlaceholder, isSystemCard } from '../../lib/reply-end';
 import {
   buildChatItems,
@@ -829,9 +830,10 @@ const MessageBubble = memo(function MessageBubble({
   const translationPending = !!message.thinkingTranslationPending;
   const showingThinkingTranslation =
     thinkingView === 'translation' && (hasThinkingTranslation || translationPending);
-  const thinkingText = showingThinkingTranslation
-    ? (message.thinkingTranslation ?? '')
-    : (message.thinking ?? '');
+  // 展示层剥离 `[mxxxx]`（实时 thinking 不改数据/offset，仅渲染时过滤）
+  const thinkingText = stripRefTags(
+    showingThinkingTranslation ? (message.thinkingTranslation ?? '') : (message.thinking ?? ''),
+  );
   // 已触发按需翻译但译文未到：显示「翻译中…」
   const thinkingPending =
     showingThinkingTranslation && !hasThinkingTranslation && translationPending;
@@ -977,13 +979,15 @@ const MessageBubble = memo(function MessageBubble({
     !thinkingPreviewSuppressed &&
     (message.thinkingStreaming || (showingThinkingTranslation && translationPending));
   const thinkPreview = showThinkingPreview
-    ? showingThinkingTranslation
-      ? message.thinkingTranslation
-        ? thinkingPreview(message.thinkingTranslation)
-        : translationPending
-          ? t('task.thinkingTranslating')
-          : ''
-      : thinkingPreview(message.thinking)
+    ? stripRefTags(
+        showingThinkingTranslation
+          ? message.thinkingTranslation
+            ? thinkingPreview(message.thinkingTranslation)
+            : translationPending
+              ? t('task.thinkingTranslating')
+              : ''
+          : thinkingPreview(message.thinking),
+      )
     : '';
   // 命令注入块（LLM 可见、UI 不可见）先剥离：气泡/附件解析/正文/复制都在「可见文本」上进行，
   // 刷新后从会话 JSON 重新加载同样走这里 → 不会突然显现模板正文

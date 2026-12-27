@@ -1,8 +1,10 @@
 // src/modules/agent/session.ts
 // 会话状态与历史存储（上下文视图构建/裁剪/配对修复已迁入 context 引擎）。
 // 持久化：每个 session 存为 ~/.moss/tasks/<dir>/<sessionId>.json（相对目录由
-// TaskStore 总管索引解析，engine 注入 resolveSessionDir；支持 subagent 等隐藏分组目录），
-// 启动时全量加载到内存。
+// TaskStore 总管索引解析，engine 注入 resolveSessionDir；v8 下 sidechat/subagent 的
+// <dir> 为 <category>/<父或根会话ID>，即 tasks/sidechat/<主会话id>/<scId>.json、
+// tasks/subagent/<根会话id>/<subId>.json；历史无血缘子代理回落 subagent/<subId>/），
+// 启动时按需加载到内存。
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync } from 'node:fs';
 import { readdir as readdirAsync } from 'node:fs/promises';
@@ -220,7 +222,8 @@ export class SessionStore {
   }
 
   /**
-   * 异步启动索引（两级目录规则）：
+   * 异步启动索引（两级目录规则，覆盖 tasks/main/<groupId>/<sid>.json 与
+   * tasks/sidechat|subagent/<父或根会话ID>/<sid>.json）：
    * 只记录 sessionId → 文件路径，不读 JSON；每扫完一个分组让出事件循环。
    */
   private async indexSessionFilesAsync(): Promise<void> {

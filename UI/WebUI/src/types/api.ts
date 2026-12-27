@@ -166,6 +166,8 @@ interface ToolResultMetadata {
   codeRun?: CodeRunMetadata;
   /** 分页历史轻量投影标记：展开卡片时按 toolCallId 拉取完整结果 */
   __mossLazy?: boolean;
+  /** healer 参数校验拒绝（调用从未执行）：界面隐藏该无效调用卡片 */
+  healRejected?: boolean;
 }
 
 /** 右侧边栏标签页类型 */
@@ -1417,6 +1419,8 @@ export interface SideChatMeta {
   parentConversationId: string;
   title: string;
   status: SideChatStatus;
+  /** 是否已选择过「保留」（每个侧边对话仅首次关闭询问；重开后仍保持） */
+  keepConfirmed: boolean;
   /** 毫秒时间戳 */
   createdAt: number;
   /** 毫秒时间戳 */
@@ -1455,6 +1459,8 @@ export interface TaskItem {
   sideChatParentId?: string;
   /** 仅侧边对话任务（后端广播）携带：open / closed */
   sideChatStatus?: SideChatStatus;
+  /** 仅侧边对话任务携带：是否已选择过「保留」 */
+  sideChatKeepConfirmed?: boolean;
 }
 
 export interface TaskGroup {
@@ -1727,6 +1733,8 @@ export interface AgentItem {
   description?: string;
   /** 图标标识（前端映射 LucideIcon） */
   icon?: string;
+  /** 头像种子（Humation 头像；缺省回退模板固定 seed / agent id） */
+  avatarSeed?: string;
   builtIn: boolean;
   default?: boolean;
 }

@@ -55,6 +55,7 @@ import { useConfig } from '../../hooks/useConfig';
 import { useTools } from '../../hooks/useTools';
 import { useUiPreference } from '../../hooks/useUiPreference';
 import type { Locale } from '../../i18n';
+import { agentAvatarSeed } from '../../lib/agent-avatars';
 import { BrandIcon } from '../../lib/BrandIcon';
 import { DEFAULT_LEVELS } from '../../lib/model-utils';
 import { eventToShortcut, formatShortcutLabel } from '../../lib/shortcut';
@@ -85,6 +86,7 @@ import type {
 } from '../../types/api';
 import { ConfirmDialog } from '../overlays/ConfirmDialog';
 import { CreateAgentDialog } from '../settings/CreateAgentDialog';
+import { HumationAvatar } from '../subagent/HumationAvatar';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -2928,14 +2930,7 @@ export function AgentSettings() {
           isDefault && 'border-primary-strong ring-2 ring-primary-strong/20',
         )}
       >
-        <div
-          className={cn(
-            'flex size-9 items-center justify-center rounded-lg',
-            isDefault ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground',
-          )}
-        >
-          <Bot className="size-4" />
-        </div>
+        <HumationAvatar seed={agentAvatarSeed(agent)} size={36} />
         <div className="flex flex-1 flex-col gap-0.5 min-w-0">
           <span className="text-sm font-medium text-foreground truncate">{agent.name}</span>
           {agent.description && (
