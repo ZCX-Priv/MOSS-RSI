@@ -252,7 +252,7 @@ function queryGui(command, timeoutMs = 1200, expectedPid) {
   });
 }
 
-async function discoverBackend(timeoutMs = 600) {
+async function discoverBackend(timeoutMs = 2500) {
   const info = readJson(PID_FILE);
   const port = info && typeof info.port === 'number' ? info.port : 0;
   if (!Number.isInteger(port) || port <= 0) return null;
@@ -355,6 +355,13 @@ function launchElectron(uiKind) {
 async function ensureBackendRunning() {
   const existing = await discoverBackend();
   if (existing) return { backend: existing, started: false };
+  // PID 文件显示已有存活的 MOSS 进程：后端只是短暂繁忙（启动/长任务），等待其恢复健康，
+  // 不再重复执行 `bun start`（必然撞单实例锁失败，还要白等 5s）。
+  const info = readJson(PID_FILE);
+  if (info && typeof info.pid === 'number' && isPidAlive(info.pid)) {
+    const backend = await waitForBackend(20_000);
+    if (backend) return { backend, started: false };
+  }
   const code = runBackend(['start']);
   // 启动进程返回非 0 可能是另一实例正在启动后端（单实例锁冲突）：继续等待其健康。
   const backend = await waitForBackend(code === 0 ? 20_000 : 5_000);

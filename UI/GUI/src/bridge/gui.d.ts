@@ -54,6 +54,8 @@ export interface MossGuiApi {
   runAction(action: GuiAction): void;
   /** 订阅主进程快捷键触发的渲染端路由动作 */
   onMenuAction(handler: (action: GuiAction) => void): () => void;
+  /** 订阅系统锁屏解锁/睡眠唤醒（主进程 powerMonitor），用于立即探活重连 WS */
+  onSystemResume(handler: () => void): () => void;
 }
 
 declare global {

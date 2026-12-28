@@ -1,8 +1,8 @@
 // UI/TUI/src/components/side-panel/subagent-failure-read.ts
 import React from 'react';
 
-import type { TuiRuntime } from '../../view/contracts/ui-policy';
 import type { SubagentState } from '../../view/contracts/channel-view';
+import type { TuiRuntime } from '../../view/contracts/ui-policy';
 
 type Failure = Pick<
   SubagentState,

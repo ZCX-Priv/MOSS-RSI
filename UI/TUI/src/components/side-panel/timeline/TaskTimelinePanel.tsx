@@ -13,19 +13,6 @@
  */
 import React from 'react';
 
-import type { TuiRuntime } from '../../../view/contracts/ui-policy';
-import type {
-  TimelineAnnotation,
-  TimelineEditOutcome,
-  TimelineEditRequest,
-  TimelinePriority,
-  TimelineReport,
-  TimelineTarget,
-  TimelineTask,
-  TimelineTaskStatus,
-  TimelineTree,
-  TimelineView,
-} from '../../../view/contracts/channel-view';
 import { cleanRenderText } from '../../../channel/sanitize';
 import {
   effectivePriorities,
@@ -49,6 +36,19 @@ import { stringWidth } from '../../../ink/string-width';
 import { wrapTextLines } from '../../../ink/wrap-text';
 import type { Theme } from '../../../theme';
 import { Box, InputCaret, Text } from '../../../ui';
+import type {
+  TimelineAnnotation,
+  TimelineEditOutcome,
+  TimelineEditRequest,
+  TimelinePriority,
+  TimelineReport,
+  TimelineTarget,
+  TimelineTask,
+  TimelineTaskStatus,
+  TimelineTree,
+  TimelineView,
+} from '../../../view/contracts/channel-view';
+import type { TuiRuntime } from '../../../view/contracts/ui-policy';
 import { btwComposerKey, type BtwComposerState, composerWindow } from '../btw/BtwComposer';
 import { insertBtwPaste, readInlinePaste } from '../btw/useBtwComposerPaste';
 import { panelStore } from '../panel-store';

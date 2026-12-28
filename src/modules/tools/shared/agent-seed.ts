@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import {
   copyFileSync,
   cpSync,
+  type Dirent,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -20,12 +21,24 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import {
+  copyFile,
+  cp,
+  mkdir,
+  readdir as readdirAsync,
+  readFile,
+  rm as rmAsync,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
+import { dirname, join, relative, sep } from 'node:path';
 
 import type { Environment } from '../../../core/types';
 
 /** 是否已执行过本次进程内的播种检查（幂等加速；stat 代价低，但避免重复日志/IO） */
 let seeded = false;
+/** 异步播种进行中：同步调用方据此直接视为已播种，避免并发重复劳动 */
+let seedingInProgress = false;
 
 /** 已知旧版种子内容指纹（relpath → sha256 列表）。 */
 const LEGACY_MAIN_SYSTEM_HASHES: ReadonlyArray<string> = [
@@ -102,10 +115,45 @@ const LEGACY_PROMPT_DIRS: ReadonlyArray<string> = [
   'translate',
 ];
 
+/** 源/目标文件 stat 快照（v2 manifest）：未变化时跳过读取与哈希 */
+interface SeedFileStat {
+  srcSize: number;
+  srcMtimeMs: number;
+  dstSize: number;
+  dstMtimeMs: number;
+}
+
 interface SeedManifest {
-  version: 1;
+  version: 1 | 2;
   /** relpath（posix）→ 上次播种内容 sha256 */
   files: Record<string, string>;
+  /** v2：每个文件的源/目标 stat 快照（缺失则退化为全量哈希比对） */
+  stats?: Record<string, SeedFileStat>;
+}
+
+function isSeedFileStat(value: unknown): value is SeedFileStat {
+  if (typeof value !== 'object' || value === null) return false;
+  const v = value as Record<string, unknown>;
+  return (
+    typeof v.srcSize === 'number' &&
+    typeof v.srcMtimeMs === 'number' &&
+    typeof v.dstSize === 'number' &&
+    typeof v.dstMtimeMs === 'number'
+  );
+}
+
+function statsMatch(
+  prev: SeedFileStat | undefined,
+  src: { size: number; mtimeMs: number },
+  dst: { size: number; mtimeMs: number },
+): boolean {
+  return (
+    prev !== undefined &&
+    prev.srcSize === src.size &&
+    prev.srcMtimeMs === src.mtimeMs &&
+    prev.dstSize === dst.size &&
+    prev.dstMtimeMs === dst.mtimeMs
+  );
 }
 
 function sha256(buf: Buffer): string {
@@ -137,6 +185,135 @@ function listFilesRecursive(root: string): string[] {
   };
   walk(root);
   return out;
+}
+
+/** 异步判断路径是否存在（启动播种路径不使用同步 existsSync） */
+async function pathExistsAsync(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 递归枚举目录下所有文件的绝对路径（异步版） */
+async function listFilesRecursiveAsync(root: string): Promise<string[]> {
+  const out: string[] = [];
+  const walk = async (dir: string): Promise<void> => {
+    let entries: Dirent[] = [];
+    try {
+      entries = await readdirAsync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) await walk(full);
+      else if (entry.isFile()) out.push(full);
+    }
+  };
+  await walk(root);
+  return out;
+}
+
+/** 单目录迁移（异步版）：from/** → to/**（只复制目标不存在的文件） */
+async function migrateDirIfPossibleAsync(from: string, to: string): Promise<boolean> {
+  let ok = true;
+  const files = await listFilesRecursiveAsync(from);
+  let processed = 0;
+  for (const file of files) {
+    processed++;
+    if (processed % 16 === 0) await yieldToEventLoop();
+    const rel = relative(from, file).split(sep).join('/');
+    const target = join(to, ...rel.split('/'));
+    try {
+      if (await pathExistsAsync(target)) continue;
+      await mkdir(join(target, '..'), { recursive: true });
+      await copyFile(file, target);
+    } catch {
+      ok = false;
+    }
+  }
+  return ok;
+}
+
+/** 旧目录布局迁移（异步版） */
+async function migrateLegacyPromptLayoutAsync(dest: string): Promise<void> {
+  const promptRoot = join(dest, 'prompt');
+  for (const name of LEGACY_PROMPT_DIRS) {
+    const legacy = join(dest, name);
+    let isDir = false;
+    try {
+      isDir = (await stat(legacy)).isDirectory();
+    } catch {
+      isDir = false;
+    }
+    if (!isDir) continue;
+    if (!(await migrateDirIfPossibleAsync(legacy, join(promptRoot, name)))) continue;
+    try {
+      await rmAsync(legacy, { recursive: true, force: true });
+    } catch {
+      // 删除失败忽略（文件已迁移，下次启动重试清理）
+    }
+  }
+  const legacyPrompts = join(dest, 'prompts');
+  if (!(await pathExistsAsync(legacyPrompts))) return;
+  if (!(await migrateDirIfPossibleAsync(legacyPrompts, promptRoot))) return;
+  try {
+    await rmAsync(legacyPrompts, { recursive: true, force: true });
+  } catch {
+    // 删除失败忽略
+  }
+}
+
+/** 旧 code-mode 提示词目录迁移（异步版） */
+async function migrateLegacyPtcPromptAsync(dest: string): Promise<void> {
+  const targetDir = join(dest, 'prompt', 'ptc');
+  const sources = [join(dest, 'prompt', 'code-mode'), join(dest, 'code-mode')];
+  for (const source of sources) {
+    let isDir = false;
+    try {
+      isDir = (await stat(source)).isDirectory();
+    } catch {
+      isDir = false;
+    }
+    if (!isDir) continue;
+    const files = await listFilesRecursiveAsync(source);
+    let ok = true;
+    for (const file of files) {
+      const rel = relative(source, file).split(sep).join('/');
+      const renamed = rel === 'ptc.md' ? 'main.md' : rel === 'super-ptc.md' ? 'super.md' : rel;
+      const target = join(targetDir, ...renamed.split('/'));
+      try {
+        if (await pathExistsAsync(target)) continue;
+        await mkdir(join(target, '..'), { recursive: true });
+        await copyFile(file, target);
+      } catch {
+        ok = false;
+      }
+    }
+    if (!ok) continue;
+    try {
+      await rmAsync(source, { recursive: true, force: true });
+    } catch {
+      // 删除失败忽略
+    }
+  }
+}
+
+/** 清理废弃种子路径（异步版） */
+async function cleanupDeprecatedSeedPathsAsync(dest: string): Promise<void> {
+  for (const rel of DEPRECATED_SEED_PATHS) {
+    const target = join(dest, ...rel.split('/'));
+    try {
+      if (await pathExistsAsync(target)) {
+        await rmAsync(target, { recursive: true, force: true });
+      }
+    } catch {
+      // 单项失败忽略
+    }
+  }
 }
 
 /**
@@ -227,17 +404,44 @@ function migrateLegacyPtcPrompt(dest: string): void {
   }
 }
 
-/** 读取 manifest（缺失/损坏返回空 manifest） */
-function readManifest(manifestPath: string): SeedManifest {
+/** 解析 manifest 文本（缺失/损坏返回空 manifest；兼容 v1） */
+function parseManifest(rawText: string): SeedManifest {
   try {
-    const raw = JSON.parse(readFileSync(manifestPath, 'utf8')) as Partial<SeedManifest>;
+    const raw = JSON.parse(rawText) as Partial<SeedManifest>;
     if (raw && typeof raw === 'object' && raw.files && typeof raw.files === 'object') {
-      return { version: 1, files: raw.files as Record<string, string> };
+      const stats: Record<string, SeedFileStat> = {};
+      if (raw.stats && typeof raw.stats === 'object') {
+        for (const [rel, value] of Object.entries(raw.stats)) {
+          if (isSeedFileStat(value)) stats[rel] = value;
+        }
+      }
+      return {
+        version: raw.version === 2 ? 2 : 1,
+        files: raw.files as Record<string, string>,
+        ...(Object.keys(stats).length > 0 ? { stats } : {}),
+      };
     }
   } catch {
     // 缺失/损坏：视为无记录
   }
   return { version: 1, files: {} };
+}
+
+/** 读取 manifest（缺失/损坏返回空 manifest） */
+function readManifest(manifestPath: string): SeedManifest {
+  try {
+    return parseManifest(readFileSync(manifestPath, 'utf8'));
+  } catch {
+    return { version: 1, files: {} };
+  }
+}
+
+async function readManifestAsync(manifestPath: string): Promise<SeedManifest> {
+  try {
+    return parseManifest(await readFile(manifestPath, 'utf8'));
+  } catch {
+    return { version: 1, files: {} };
+  }
 }
 
 /**
@@ -302,7 +506,7 @@ function cleanupDeprecatedSeedPaths(dest: string): void {
  * 失败不阻断启动（静默降级，调用方各自处理目录缺失场景）。
  */
 export function seedBuiltinAgentPrompts(env: Environment): boolean {
-  if (seeded) return true;
+  if (seeded || seedingInProgress) return true;
   const src = join(env.packageRoot, 'agent');
   const dest = join(env.dataDir, 'agent');
   try {
@@ -320,11 +524,24 @@ export function seedBuiltinAgentPrompts(env: Environment): boolean {
       migrateLegacyPromptLayout(dest);
       migrateLegacyPtcPrompt(dest);
       const files: Record<string, string> = {};
+      const stats: Record<string, SeedFileStat> = {};
       for (const file of listFilesRecursive(src)) {
         const rel = relative(src, file).split(sep).join('/');
-        files[rel] = sha256(readFileSync(file));
+        try {
+          const srcStat = statSync(file);
+          const dstStat = statSync(join(dest, ...rel.split('/')));
+          files[rel] = sha256(readFileSync(file));
+          stats[rel] = {
+            srcSize: srcStat.size,
+            srcMtimeMs: srcStat.mtimeMs,
+            dstSize: dstStat.size,
+            dstMtimeMs: dstStat.mtimeMs,
+          };
+        } catch {
+          // 单项失败忽略
+        }
       }
-      writeManifest(join(dest, MANIFEST_FILE), { version: 1, files });
+      writeManifest(join(dest, MANIFEST_FILE), { version: 2, files, stats });
       seeded = true;
       return true;
     }
@@ -336,47 +553,221 @@ export function seedBuiltinAgentPrompts(env: Environment): boolean {
     const manifestPath = join(dest, MANIFEST_FILE);
     const oldManifest = readManifest(manifestPath);
     const previousFiles = remapLegacyManifest(oldManifest.files);
+    const previousStats = oldManifest.stats ?? {};
     const newFiles: Record<string, string> = {};
+    const newStats: Record<string, SeedFileStat> = {};
     for (const file of listFilesRecursive(src)) {
       const rel = relative(src, file).split(sep).join('/');
-      const srcHash = sha256(readFileSync(file));
       const target = join(dest, ...rel.split('/'));
+      let srcStat: { size: number; mtimeMs: number };
+      try {
+        srcStat = statSync(file);
+      } catch {
+        continue;
+      }
+      let dstStat: { size: number; mtimeMs: number } | null = null;
+      try {
+        dstStat = statSync(target);
+      } catch {
+        dstStat = null;
+      }
+      const prevStat = previousStats[rel];
+      const prevHash = previousFiles[rel];
+      if (prevHash !== undefined && dstStat !== null && statsMatch(prevStat, srcStat, dstStat)) {
+        // 源/目标 stat 与上次播种一致：跳过读取与哈希（启动期大头开销）
+        newFiles[rel] = prevHash;
+        if (prevStat) newStats[rel] = prevStat;
+        continue;
+      }
+      const srcHash = sha256(readFileSync(file));
       let targetHash: string | null = null;
       try {
-        if (existsSync(target)) {
-          targetHash = sha256(readFileSync(target));
-        }
+        if (dstStat !== null) targetHash = sha256(readFileSync(target));
       } catch {
         targetHash = null;
       }
-
+      let finalHash: string | null = null;
       if (targetHash === null) {
         // 目标缺失 → 复制
-        mkdirSync(join(target, '..'), { recursive: true });
+        mkdirSync(dirname(target), { recursive: true });
         copyFileSync(file, target);
-        newFiles[rel] = srcHash;
-        continue;
-      }
-      if (targetHash === srcHash) {
+        finalHash = srcHash;
+      } else if (targetHash === srcHash) {
         // 已最新
-        newFiles[rel] = srcHash;
-        continue;
+        finalHash = srcHash;
+      } else {
+        const seededHash = previousFiles[rel];
+        const legacyHashes = LEGACY_SEED_HASHES[rel];
+        if (targetHash === seededHash || (legacyHashes && legacyHashes.includes(targetHash))) {
+          // 目标 == 上次播种内容 / 已知旧版种子 → 用户未修改 → 升级为新版
+          copyFileSync(file, target);
+          finalHash = srcHash;
+        }
+        // 用户修改过 → 保留不动；manifest 不记该文件播种哈希（下次源再变仍判定为用户版）
       }
-      const seededHash = previousFiles[rel];
-      const legacyHashes = LEGACY_SEED_HASHES[rel];
-      if (targetHash === seededHash || (legacyHashes && legacyHashes.includes(targetHash))) {
-        // 目标 == 上次播种内容 / 已知旧版种子 → 用户未修改 → 升级为新版
-        copyFileSync(file, target);
-        newFiles[rel] = srcHash;
-        continue;
+      if (finalHash !== null) {
+        newFiles[rel] = finalHash;
+        try {
+          const after = statSync(target);
+          newStats[rel] = {
+            srcSize: srcStat.size,
+            srcMtimeMs: srcStat.mtimeMs,
+            dstSize: after.size,
+            dstMtimeMs: after.mtimeMs,
+          };
+        } catch {
+          // stat 失败忽略（下次仍走哈希比对）
+        }
       }
-      // 用户修改过 → 保留不动；manifest 不记该文件播种哈希（下次源再变仍判定为用户版）
     }
-    writeManifest(manifestPath, { version: 1, files: newFiles });
+    writeManifest(manifestPath, { version: 2, files: newFiles, stats: newStats });
     seeded = true;
     return true;
   } catch {
     // 播种失败不阻断，返回 false 让调用方走兜底
     return false;
+  }
+}
+
+/** 让出事件循环（异步播种逐批处理，避免长同步 IO 阻塞 WS 握手/健康检查） */
+async function yieldToEventLoop(): Promise<void> {
+  await new Promise<void>((resolve) => setImmediate(resolve));
+}
+
+/**
+ * 异步播种版本（deferred 模块初始化用）：
+ * - 与同步版共享 v2 manifest stat 快路径与 seeded 状态；
+ * - 逐文件 await fs/promises 并每 16 个文件让出事件循环，保证端口就绪后事件循环可响应
+ *   （TUI 启动时能立即完成健康检查与 WS 握手）。
+ */
+export async function seedBuiltinAgentPromptsAsync(env: Environment): Promise<boolean> {
+  if (seeded || seedingInProgress) return true;
+  seedingInProgress = true;
+  const src = join(env.packageRoot, 'agent');
+  const dest = join(env.dataDir, 'agent');
+  try {
+    // 入口先让出事件循环，避免 async 函数第一个 await 之前的同步段阻塞端口就绪后的请求
+    await yieldToEventLoop();
+    if (!(await pathExistsAsync(src))) {
+      seeded = true;
+      return false;
+    }
+    if (!(await pathExistsAsync(dest))) {
+      await cp(src, dest, { recursive: true });
+      await cleanupDeprecatedSeedPathsAsync(dest);
+      await migrateLegacyPromptLayoutAsync(dest);
+      await migrateLegacyPtcPromptAsync(dest);
+      const files: Record<string, string> = {};
+      const stats: Record<string, SeedFileStat> = {};
+      let processed = 0;
+      for (const file of await listFilesRecursiveAsync(src)) {
+        const rel = relative(src, file).split(sep).join('/');
+        processed++;
+        if (processed % 16 === 0) await yieldToEventLoop();
+        try {
+          const srcStat = await stat(file);
+          const dstStat = await stat(join(dest, ...rel.split('/')));
+          files[rel] = sha256(await readFile(file));
+          stats[rel] = {
+            srcSize: srcStat.size,
+            srcMtimeMs: srcStat.mtimeMs,
+            dstSize: dstStat.size,
+            dstMtimeMs: dstStat.mtimeMs,
+          };
+        } catch {
+          // 单项失败忽略
+        }
+      }
+      await writeFile(
+        join(dest, MANIFEST_FILE),
+        JSON.stringify({ version: 2, files, stats }, null, 2),
+        'utf8',
+      );
+      seeded = true;
+      return true;
+    }
+
+    await cleanupDeprecatedSeedPathsAsync(dest);
+    await migrateLegacyPromptLayoutAsync(dest);
+    await migrateLegacyPtcPromptAsync(dest);
+    const manifestPath = join(dest, MANIFEST_FILE);
+    const oldManifest = await readManifestAsync(manifestPath);
+    const previousFiles = remapLegacyManifest(oldManifest.files);
+    const previousStats = oldManifest.stats ?? {};
+    const newFiles: Record<string, string> = {};
+    const newStats: Record<string, SeedFileStat> = {};
+    let processed = 0;
+    for (const file of await listFilesRecursiveAsync(src)) {
+      const rel = relative(src, file).split(sep).join('/');
+      const target = join(dest, ...rel.split('/'));
+      processed++;
+      if (processed % 16 === 0) await yieldToEventLoop();
+      let srcStat: { size: number; mtimeMs: number };
+      try {
+        srcStat = await stat(file);
+      } catch {
+        continue;
+      }
+      let dstStat: { size: number; mtimeMs: number } | null = null;
+      try {
+        dstStat = await stat(target);
+      } catch {
+        dstStat = null;
+      }
+      const prevStat = previousStats[rel];
+      const prevHash = previousFiles[rel];
+      if (prevHash !== undefined && dstStat !== null && statsMatch(prevStat, srcStat, dstStat)) {
+        newFiles[rel] = prevHash;
+        if (prevStat) newStats[rel] = prevStat;
+        continue;
+      }
+      const srcHash = sha256(await readFile(file));
+      let targetHash: string | null = null;
+      try {
+        if (dstStat !== null) targetHash = sha256(await readFile(target));
+      } catch {
+        targetHash = null;
+      }
+      let finalHash: string | null = null;
+      if (targetHash === null) {
+        await mkdir(dirname(target), { recursive: true });
+        await copyFile(file, target);
+        finalHash = srcHash;
+      } else if (targetHash === srcHash) {
+        finalHash = srcHash;
+      } else {
+        const seededHash = previousFiles[rel];
+        const legacyHashes = LEGACY_SEED_HASHES[rel];
+        if (targetHash === seededHash || (legacyHashes && legacyHashes.includes(targetHash))) {
+          await copyFile(file, target);
+          finalHash = srcHash;
+        }
+      }
+      if (finalHash !== null) {
+        newFiles[rel] = finalHash;
+        try {
+          const after = await stat(target);
+          newStats[rel] = {
+            srcSize: srcStat.size,
+            srcMtimeMs: srcStat.mtimeMs,
+            dstSize: after.size,
+            dstMtimeMs: after.mtimeMs,
+          };
+        } catch {
+          // stat 失败忽略
+        }
+      }
+    }
+    await writeFile(
+      manifestPath,
+      JSON.stringify({ version: 2, files: newFiles, stats: newStats }, null, 2),
+      'utf8',
+    );
+    seeded = true;
+    return true;
+  } catch {
+    return false;
+  } finally {
+    seedingInProgress = false;
   }
 }

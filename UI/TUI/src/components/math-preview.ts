@@ -11,8 +11,8 @@
 import React from 'react';
 
 import type { TerminalImageSource } from '../ink/terminal-image';
-import type { MathRenderRequest } from '../math/renderer';
 import { loadSharp } from '../lib/sharp';
+import type { MathRenderRequest } from '../math/renderer';
 
 /** 点击公式图像时交给预览宿主的内容。 */
 export interface MathPreviewRequest {

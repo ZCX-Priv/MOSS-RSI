@@ -443,12 +443,29 @@ export class AgentEngineImpl implements AgentEngine {
     if (!this.readiness) {
       this.readiness = Promise.all([this.tasks.whenReady(), this.sessions.whenIndexed()]).then(
         () => {
-          // 索引就绪后启动磁盘热同步（外部修改无需重启后端即可静默生效）
-          this.startTaskWatcher();
+          // 索引就绪后异步启动磁盘热同步（外部修改无需重启后端即可静默生效）；
+          // 延后到下一事件循环，避免递归 fs.watch 注册阻塞 whenReady 返回。
+          setImmediate(() => {
+            try {
+              this.startTaskWatcher();
+            } catch (err) {
+              this.logger.warn('agent: start task watcher failed', {
+                error: err instanceof Error ? err.message : String(err),
+              });
+            }
+          });
         },
       );
     }
     return this.readiness;
+  }
+
+  /**
+   * 异步确保会话已从磁盘加载（HTTP 路由首屏调用）。
+   * 避免同步 getter 内 readFileSync 大文件阻塞事件循环。
+   */
+  async ensureSessionLoaded(sessionId: string): Promise<void> {
+    await this.sessions.ensureLoaded(sessionId);
   }
 
   /** 释放资源（模块 destroy 时调用）：取消 filesys 事件订阅 + 关闭热同步 watcher + 强制刷盘脏 session */
@@ -696,6 +713,8 @@ export class AgentEngineImpl implements AgentEngine {
         } else {
           this.sessions.clearLastError(session);
         }
+        // 错误态镜像到任务元数据（列表接口读取，避免同步加载会话大文件）
+        this.tasks.setLastError(input.sessionId, session.lastError ?? null);
       }
       bus?.update(input.sessionId, {
         status:
@@ -712,6 +731,7 @@ export class AgentEngineImpl implements AgentEngine {
       const session = this.sessions.get(input.sessionId);
       if (session) {
         this.sessions.setLastError(session, err instanceof Error ? err.message : String(err));
+        this.tasks.setLastError(input.sessionId, session.lastError ?? null);
       }
       bus?.update(input.sessionId, {
         status: 'failed',
@@ -1127,6 +1147,7 @@ export class AgentEngineImpl implements AgentEngine {
     );
     // 新 run 开始：清空上一次错误态（侧边栏/分组错误图标立即消失）
     this.sessions.clearLastError(session);
+    this.tasks.setLastError(sessionId, null);
     // 多智能体总线：主代理/子代理统一注册（子代理由 runner 预注册并传 bus meta，upsert 保号）
     const bus = this.services.tryResolve<AgentBus>(ServiceNames.AGENT_BUS);
     if (bus) {
@@ -2684,9 +2705,14 @@ export class AgentEngineImpl implements AgentEngine {
     return this.sessions.get(sessionId)?.lastRunStats;
   }
 
-  /** 获取会话最近一次 run 的错误（侧边栏/分组/任务错误态的唯一事实源） */
+  /**
+   * 获取会话最近一次 run 的错误（侧边栏/分组/任务错误态的唯一事实源）。
+   * 优先读取任务元数据镜像 / 内存会话，不触发同步磁盘加载（避免列表接口卡事件循环）。
+   */
   getSessionLastError(sessionId: string): { message: string; at: string } | undefined {
-    return this.sessions.get(sessionId)?.lastError;
+    return (
+      this.tasks.getTask(sessionId)?.lastError ?? this.sessions.peek(sessionId)?.lastError
+    );
   }
 
   // ========================================================================
@@ -2816,6 +2842,7 @@ export class AgentEngineImpl implements AgentEngine {
     const removedCount = this.sessions.truncateFrom(session, idx);
     // 历史变更 → 重算错误态（撤回掉错误卡片后，侧边栏/分组错误图标应立即消失）
     this.sessions.recomputeLastError(session);
+    this.tasks.setLastError(sessionId, session.lastError ?? null);
 
     // 记录撤回窗口（push 栈；redo 用）
     if (!session.lastTruncations) session.lastTruncations = [];
@@ -2892,6 +2919,7 @@ export class AgentEngineImpl implements AgentEngine {
     );
     // 恢复可能把错误卡片重新带回尾部 → 重算错误态
     this.sessions.recomputeLastError(session);
+    this.tasks.setLastError(sessionId, session.lastError ?? null);
 
     const server = this.services.tryResolve<{ sendToSession: (sid: string, msg: unknown) => void }>(
       ServiceNames.SERVER_INSTANCE,

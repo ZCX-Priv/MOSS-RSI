@@ -10,8 +10,8 @@
  */
 import React from 'react';
 
-import type { TuiRuntime } from '../../view/contracts/ui-policy';
 import type { ActivityView } from '../../view/activity-store';
+import type { TuiRuntime } from '../../view/contracts/ui-policy';
 import type { TrajBuild } from '../../view/trajectory';
 import type { SidePanelRuntime } from './types';
 

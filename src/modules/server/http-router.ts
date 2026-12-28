@@ -62,7 +62,7 @@ export class HttpRouter {
     const path = urlObj.pathname;
 
     // 1. 静态资源
-    const asset = this.assets.tryServe(path);
+    const asset = await this.assets.tryServe(path);
     if (asset) {
       return asset;
     }
@@ -74,7 +74,7 @@ export class HttpRouter {
 
     // 3. 根路径 / SPA fallback
     if (path === '/' || path === '') {
-      const indexAsset = this.assets.tryServe('/');
+      const indexAsset = await this.assets.tryServe('/');
       if (indexAsset) return indexAsset;
       return {
         status: 200,

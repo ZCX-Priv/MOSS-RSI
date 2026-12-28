@@ -1,14 +1,6 @@
 // UI/TUI/src/screens/Onboarding.tsx
 import React from 'react';
 
-import type { TuiRuntime as Channel } from '../view/contracts/ui-policy';
-import type { OAuthProviderStatus } from '../view/contracts/channel-settings';
-import type {
-  CredentialStatus,
-  EffortOption,
-  LlmModelInfo,
-  LlmProviderInfo,
-} from '../view/contracts/channel-view';
 import { Divider } from '../components/design-system/Divider';
 import { HintLine } from '../components/design-system/HintLine';
 import { ListItem } from '../components/design-system/ListItem';
@@ -44,8 +36,6 @@ import { WorkspacePicker } from '../components/WorkspacePicker';
 import { getLang, type Lang, LANGS, t } from '../i18n';
 import type { ClickEvent } from '../ink/events/click-event';
 import { isPlainReturn } from '../lib/modifiers';
-import type { ProviderWizardOutcome } from '../view/provider-wizard';
-import type { TuiThemeHost } from '../view/themes';
 import {
   clearOnboardingDraft,
   nextOnboardingActionId,
@@ -56,6 +46,16 @@ import {
   writeOnboardingDraft,
 } from '../onboarding-draft';
 import { Box, Text, useInput, useTerminalSize } from '../ui';
+import type { OAuthProviderStatus } from '../view/contracts/channel-settings';
+import type {
+  CredentialStatus,
+  EffortOption,
+  LlmModelInfo,
+  LlmProviderInfo,
+} from '../view/contracts/channel-view';
+import type { TuiRuntime as Channel } from '../view/contracts/ui-policy';
+import type { ProviderWizardOutcome } from '../view/provider-wizard';
+import type { TuiThemeHost } from '../view/themes';
 import type { TuiWorkspaceTarget } from '../workspaces';
 
 /** 一次连通性检查的状态机（第一步）。`idle` 只在一瞬间存在——挂载即开跑。 */

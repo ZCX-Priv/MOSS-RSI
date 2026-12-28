@@ -1,7 +1,6 @@
 // UI/TUI/src/components/ContextBarView.tsx
 import React from 'react';
 
-import type { ContextBreakdown } from '../view/contracts/channel-view';
 import type { Color } from '../ink/styles';
 import {
   barSegments,
@@ -19,6 +18,7 @@ import {
 } from '../screens/status-metrics';
 import { getTheme } from '../theme';
 import { Box, Text, useTheme } from '../ui';
+import type { ContextBreakdown } from '../view/contracts/channel-view';
 
 /**
  * `renderContextBar` 的可悬停 JSX 孪生版本：相同的分段上下文条

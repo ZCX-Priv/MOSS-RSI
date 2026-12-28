@@ -2,9 +2,9 @@
 import React from 'react';
 
 import { t } from '../i18n';
-import type { ChatRow } from '../view/runtime';
-import type { TuiRewindMode } from '../view/extension-events';
 import { Box, Text } from '../ui';
+import type { TuiRewindMode } from '../view/extension-events';
+import type { ChatRow } from '../view/runtime';
 import { HintLine } from './design-system/HintLine';
 import { ListItem } from './design-system/ListItem';
 import { Pane } from './design-system/Pane';

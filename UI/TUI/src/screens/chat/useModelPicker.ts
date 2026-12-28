@@ -1,8 +1,6 @@
 // UI/TUI/src/screens/chat/useModelPicker.ts
 import React from 'react';
 
-import type { TuiRuntime } from '../../view/contracts/channel-ui';
-import type { LlmModelInfo, LlmProviderInfo } from '../../view/contracts/channel-view';
 import {
   deriveModelGroups,
   modelPickerLanding,
@@ -11,6 +9,8 @@ import {
   RECENTS_GROUP_PROVIDER,
 } from '../../model-groups';
 import type { Key } from '../../ui';
+import type { TuiRuntime } from '../../view/contracts/channel-ui';
+import type { LlmModelInfo, LlmProviderInfo } from '../../view/contracts/channel-view';
 import { wrapIndex } from '../chat-overlay';
 
 type EffortCatalog = Awaited<ReturnType<TuiRuntime['listEfforts']>>;

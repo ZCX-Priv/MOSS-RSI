@@ -2,13 +2,13 @@
 import React from 'react';
 
 import { t } from '../i18n';
-import type { PermissionPresetOption } from '../view/runtime';
 import {
   PERMISSION_PRESET_AUTO,
   permissionPresetDescription,
   permissionPresetLabel,
 } from '../permission-preset-labels';
 import { Box, Text } from '../ui';
+import type { PermissionPresetOption } from '../view/runtime';
 import { HintLine } from './design-system/HintLine';
 import { Pane } from './design-system/Pane';
 import { Select } from './Select';

@@ -175,6 +175,9 @@ const api = {
     subscribe('moss:gui:menu-action', (payload) => {
       if (typeof payload === 'string' && SERVER_UI_ACTIONS.has(payload)) handler(payload);
     }),
+  /** 系统锁屏解锁/睡眠唤醒：渲染进程据此立即探活/重连 WS 并对齐会话状态 */
+  onSystemResume: (handler: () => void): Unsubscribe =>
+    subscribe('moss:gui:system-resume', () => handler()),
 };
 
 contextBridge.exposeInMainWorld('mossServerUi', api);

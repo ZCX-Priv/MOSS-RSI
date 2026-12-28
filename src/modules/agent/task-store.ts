@@ -24,11 +24,28 @@ import {
   statSync,
   unlinkSync,
 } from 'node:fs';
+import {
+  copyFile,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  rmdir,
+  stat,
+  unlink,
+} from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { t } from '../../core/i18n';
 import type { Environment, Logger } from '../../core/types';
-import { readJsonStore, safeSessionId, writeJsonStore } from '../filesys/store-io';
+import {
+  readJsonStore,
+  readJsonStoreAsync,
+  safeSessionId,
+  writeJsonStore,
+  writeJsonStoreAsync,
+} from '../filesys/store-io';
 import { moveToolResultJournal } from './tool-result-journal';
 
 export interface TaskItem {
@@ -50,6 +67,8 @@ export interface TaskItem {
   sideChatKeepConfirmed?: boolean;
   /** 子代理所属根会话 id（按根会话聚合目录；历史无血缘项可缺失） */
   subagentRootSessionId?: string;
+  /** 会话最近一次 run 的错误态镜像（侧边栏错误徽标直接读取，避免列表接口同步读会话大文件） */
+  lastError?: { message: string; at: string };
 }
 
 export interface TaskGroup {
@@ -78,6 +97,8 @@ interface TaskRootStore {
   groups: TaskGroup[];
   /** taskId → { groupId, sessionId, ownerId? }（调度索引：不读组文件即可解析归属） */
   index: Record<string, { groupId: string; sessionId: string; ownerId?: string }>;
+  /** v8 聚合目录迁移已完整完成：后续启动跳过全量目录扫描（避免冷启动同步 IO 阻塞事件循环） */
+  ownerFoldersReady?: boolean;
 }
 
 /** 旧版单文件结构（仅迁移时读取） */
@@ -110,6 +131,21 @@ function safeGroupId(id: string): string {
   return id.replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
+/** 让出事件循环：供批量异步文件操作分片执行，避免长时间占用主线程 */
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+/** 异步判断路径是否存在（避免迁移/加载路径使用同步 existsSync） */
+async function fileExists(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * 相对目录清洗：按 `/`（或 `\`）分段清洗，每段仅保留 [a-zA-Z0-9_-]，
  * 丢弃空段（含 `.`/`..`），防路径穿越。用于自定义嵌套分组目录。
@@ -136,12 +172,22 @@ export class TaskStore {
   private readonly logger: Logger;
   private groups!: TaskGroup[];
   private index!: Record<string, { groupId: string; sessionId: string; ownerId?: string }>;
+  /** 聚合目录迁移完成标记（持久化到总管，跳过后续启动的重复全量扫描） */
+  private ownerFoldersReady = false;
   /** groupId → 该组任务列表 */
   private readonly tasksByGroup = new Map<string, TaskItem[]>();
   /** 后台分组加载 promise（惰性启动） */
   private readyPromise: Promise<void> | null = null;
   /** 磁盘重载防重入（外部文件热同步） */
   private reloadPromise: Promise<void> | null = null;
+  /** 按文件路径串行的异步写队列（内存立即更新，落盘不阻塞事件循环） */
+  private readonly writeQueues = new Map<string, Promise<void>>();
+  /** 后台异步清理任务（目录回收/删除等），flushWrites 时一并等待 */
+  private readonly pendingOps = new Set<Promise<void>>();
+  /** 分组目录存在标记（内存缓存，避免 listGroups 同步 existsSync） */
+  private readonly groupDirExists = new Set<string>();
+  /** 根版本号（用于 whenReady 判断是否需要迁移） */
+  private rootVersion = 0;
 
   constructor(env: Environment, logger: Logger) {
     this.rootPath = join(env.dataDir, 'task.json');
@@ -150,15 +196,70 @@ export class TaskStore {
     this.legacySessionsDir = join(env.dataDir, 'sessions');
     this.agentBusDir = join(env.dataDir, 'agent-bus');
     this.logger = logger;
-    this.migrateFromLegacy();
-    // 启动只同步读总管 task.json（小文件）；分组扫描与自愈加到 whenReady() 后台执行
+    // 启动只同步读总管 task.json（小文件，必须同步以满足同步 API 契约）；
+    // 迁移、分组扫描与自愈加全部移到 whenReady() 异步阶段，不阻塞事件循环。
     this.loadRootOnly();
   }
 
-  /** 分组索引就绪（后台异步扫描；agent warmup / 任务列表路由触发） */
+  /** 分组索引就绪（后台异步：迁移 + 分组扫描 + 索引自愈） */
   whenReady(): Promise<void> {
-    if (!this.readyPromise) this.readyPromise = this.loadGroupsAsync();
+    if (!this.readyPromise) this.readyPromise = this.initAsync();
     return this.readyPromise;
+  }
+
+  /** 等待所有异步写队列与后台清理任务完成（测试/退出兜底用） */
+  async flushWrites(): Promise<void> {
+    while (this.writeQueues.size > 0 || this.pendingOps.size > 0) {
+      const waits: Promise<unknown>[] = [...this.writeQueues.values(), ...this.pendingOps];
+      await Promise.allSettled(waits);
+      if (this.writeQueues.size === 0 && this.pendingOps.size === 0) break;
+    }
+  }
+
+  /** 登记后台异步清理任务，供 flushWrites 等待 */
+  private trackOp(op: Promise<void>): void {
+    this.pendingOps.add(op);
+    void op.finally(() => {
+      this.pendingOps.delete(op);
+    });
+  }
+
+  /** 异步初始化：旧版迁移 → 版本迁移 → 分组加载 */
+  private async initAsync(): Promise<void> {
+    try {
+      // 旧版单文件迁移（仅旧数据存在时触发；内部同步一次性完成）
+      this.migrateFromLegacy();
+      const needsLayoutV6 = this.rootVersion < 6;
+      if (needsLayoutV6) {
+        this.migrateLayoutV6();
+      } else {
+        this.normalizeGroupDirs();
+      }
+      // v6 → v7（无旧文件时快速跳过；异步逐目录）
+      const migratedV7 = await this.migratePerSessionFoldersAsync();
+      // v7 → v8：已完成（ownerFoldersReady）后跳过全量扫描
+      let migratedV8 = false;
+      const wasOwnerReady = this.ownerFoldersReady;
+      if (!this.ownerFoldersReady) {
+        const v8 = await this.migrateOwnerFoldersAsync();
+        migratedV8 = v8.changed;
+        if (v8.clean) this.ownerFoldersReady = true;
+      }
+      if (
+        needsLayoutV6 ||
+        this.rootVersion !== STORE_VERSION ||
+        migratedV7 ||
+        migratedV8 ||
+        (!wasOwnerReady && this.ownerFoldersReady)
+      ) {
+        this.enqueueRootWrite();
+      }
+      await this.loadGroupsAsync();
+    } catch (err) {
+      this.logger.warn('agent: task store init failed', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
   }
 
   /** 只读总管：分组定义 + task↔session 索引；各分组任务列表留空待后台填充 */
@@ -170,27 +271,44 @@ export class TaskStore {
     );
     this.groups = Array.isArray(root.groups) ? root.groups.map((g) => ({ ...g })) : [];
     this.index = root.index && typeof root.index === 'object' ? { ...root.index } : {};
-    const version =
+    this.ownerFoldersReady = root.ownerFoldersReady === true;
+    this.rootVersion =
       typeof root.version === 'number' && Number.isFinite(root.version) ? root.version : 0;
-    const needsLayoutV6 = version < 6;
-    if (needsLayoutV6) {
-      this.migrateLayoutV6();
-    } else {
-      this.normalizeGroupDirs();
-    }
-    // 第一阶段：v6 扁平会话 → v7 每会话独立目录（无旧文件时立即跳过）。
-    const migratedV7 = this.migratePerSessionFolders();
-    // 第二阶段：v7 每会话独立目录 → v8 按父/根会话 ID 聚合目录。
-    // 每次启动都做轻量扫描，以支持上次部分失败后的幂等续迁。
-    const migratedV8 = this.migrateOwnerFolders();
+    // v6+ 数据的目录字段是纯内存规整；旧版（<6）留待 whenReady 迁移时处理
+    if (this.rootVersion >= 6) this.normalizeGroupDirs();
     this.tasksByGroup.clear();
     for (const g of this.groups) {
       if (!this.tasksByGroup.has(g.id)) this.tasksByGroup.set(g.id, []);
     }
-    // 迁移结果落盘（saveRoot 内部写 STORE_VERSION）；版本不符或有迁移变更时触发
-    if (needsLayoutV6 || root.version !== STORE_VERSION || migratedV7 || migratedV8) {
-      this.saveRoot();
-    }
+  }
+
+  /** 按路径串行入队异步 JSON 写（内存立即生效，落盘不阻塞事件循环） */
+  private enqueueJsonWrite(path: string, data: unknown): void {
+    const prev = this.writeQueues.get(path) ?? Promise.resolve();
+    const next = prev
+      .catch(() => {})
+      .then(() => writeJsonStoreAsync(path, data))
+      .catch((err) => {
+        this.logger.error(t('agent.saveTasksFailed'), {
+          path,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      })
+      .finally(() => {
+        if (this.writeQueues.get(path) === next) this.writeQueues.delete(path);
+      });
+    this.writeQueues.set(path, next);
+  }
+
+  /** 根总管异步落盘 */
+  private enqueueRootWrite(): void {
+    const root: TaskRootStore = {
+      version: STORE_VERSION,
+      groups: this.groups,
+      index: this.index,
+      ...(this.ownerFoldersReady ? { ownerFoldersReady: true } : {}),
+    };
+    this.enqueueJsonWrite(this.rootPath, root);
   }
 
   /** 是否使用“按父/根会话 ID 聚合目录”布局的隐藏分组 */
@@ -335,25 +453,21 @@ export class TaskStore {
   }
 
   /**
-   * v6 → v7：把 sidechat/subagent 的扁平会话文件迁移到按 sessionId 隔离的子目录：
-   *   tasks/<category>/task.json + <sid>.json + <sid>.tools.ndjson
-   *   → tasks/<category>/<sid>/{task.json,[sid].json,[sid].tools.ndjson}
-   * 幂等可重入：单任务搬移失败时保留该任务在旧组 task.json 中，下次启动续迁。
-   * 返回是否有磁盘变更（用于决定是否回写根 task.json 的版本号）。
+   * v6 → v7（异步版）：把 sidechat/subagent 的扁平会话文件迁移到按 sessionId 隔离的子目录。
+   * 全部使用 fs/promises 并在每 16 个任务后让出事件循环，避免启动期阻塞。
    */
-  private migratePerSessionFolders(): boolean {
+  private async migratePerSessionFoldersAsync(): Promise<boolean> {
     let changed = false;
     for (const category of [SIDE_CHAT_GROUP_ID, SUBAGENT_GROUP_ID]) {
       const catDir = join(this.tasksDir, category);
-      if (!existsSync(catDir)) continue;
       let entries: Dirent[];
       try {
-        entries = readdirSync(catDir, { withFileTypes: true });
+        entries = await readdir(catDir, { withFileTypes: true });
       } catch {
         continue;
       }
       const legacyFile = join(catDir, GROUP_TASKS_FILE);
-      const hasLegacyFile = existsSync(legacyFile);
+      const hasLegacyFile = await fileExists(legacyFile);
       const flatSessionIds = new Set<string>();
       const flatJournalIds = new Set<string>();
       for (const entry of entries) {
@@ -368,7 +482,7 @@ export class TaskStore {
 
       const legacyTasks: TaskItem[] = [];
       if (hasLegacyFile) {
-        const rawLegacy = readJsonStore<unknown>(legacyFile, [], this.logger);
+        const rawLegacy = await readJsonStoreAsync<unknown>(legacyFile, [], this.logger);
         if (Array.isArray(rawLegacy)) {
           for (const item of rawLegacy) {
             const normalized = this.normalizeTaskRecord(item, category);
@@ -388,7 +502,7 @@ export class TaskStore {
         const sid = safeSessionId(rawSid);
         if (!sid || taskMap.has(sid) || taskMap.has(rawSid)) continue;
         const flatSessionPath = join(catDir, `${rawSid}.json`);
-        const times = this.readSessionTimes(flatSessionPath);
+        const times = await this.readSessionTimesAsync(flatSessionPath);
         const now = new Date().toISOString();
         const task: TaskItem = {
           id: sid,
@@ -406,20 +520,23 @@ export class TaskStore {
       }
 
       const remainingLegacy: TaskItem[] = [];
+      let processed = 0;
       for (const task of taskMap.values()) {
+        processed++;
+        if (processed % 16 === 0) await yieldToEventLoop();
         const rawId = task.id;
         const sid = safeSessionId(rawId);
         if (!sid) continue;
         const flatSession = join(catDir, `${rawId}.json`);
         const flatJournal = join(catDir, `${rawId}.tools.ndjson`);
-        if (existsSync(flatSession) || existsSync(flatJournal)) changed = true;
+        if ((await fileExists(flatSession)) || (await fileExists(flatJournal))) changed = true;
 
         const sessionDir = join(catDir, sid);
         let failed = false;
         try {
-          mkdirSync(sessionDir, { recursive: true });
+          await mkdir(sessionDir, { recursive: true });
           const taskJsonPath = join(sessionDir, GROUP_TASKS_FILE);
-          if (!existsSync(taskJsonPath)) {
+          if (!(await fileExists(taskJsonPath))) {
             const normalized: TaskItem = {
               ...task,
               id: sid,
@@ -432,7 +549,7 @@ export class TaskStore {
                     ? SIDE_CHAT_TITLE
                     : SUBAGENT_GROUP_NAME,
             };
-            writeJsonStore(taskJsonPath, [normalized]);
+            await writeJsonStoreAsync(taskJsonPath, [normalized]);
             changed = true;
           }
         } catch (err) {
@@ -443,8 +560,12 @@ export class TaskStore {
             error: err instanceof Error ? err.message : String(err),
           });
         }
-        if (!this.moveFileIntoDir(flatSession, join(sessionDir, `${sid}.json`))) failed = true;
-        if (!this.moveFileIntoDir(flatJournal, join(sessionDir, `${sid}.tools.ndjson`))) {
+        if (!(await this.moveFileIntoDirAsync(flatSession, join(sessionDir, `${sid}.json`)))) {
+          failed = true;
+        }
+        if (
+          !(await this.moveFileIntoDirAsync(flatJournal, join(sessionDir, `${sid}.tools.ndjson`)))
+        ) {
           failed = true;
         }
         if (failed && legacyIds.has(task.id)) remainingLegacy.push(task);
@@ -452,7 +573,7 @@ export class TaskStore {
 
       // 未被任务列表覆盖的残留扁平文件：对应会话目录已存在则搬入，否则保留并告警
       try {
-        const latestEntries = readdirSync(catDir, { withFileTypes: true });
+        const latestEntries = await readdir(catDir, { withFileTypes: true });
         for (const entry of latestEntries) {
           if (!entry.isFile() || entry.name === GROUP_TASKS_FILE) continue;
           const isSession = entry.name.endsWith('.json');
@@ -463,7 +584,7 @@ export class TaskStore {
             : entry.name.slice(0, -'.tools.ndjson'.length);
           const sid = safeSessionId(rawBase);
           const targetDir = join(catDir, sid);
-          if (!sid || !existsSync(targetDir)) {
+          if (!sid || !(await fileExists(targetDir))) {
             this.logger.warn('agent: orphan legacy session file kept', {
               category,
               file: entry.name,
@@ -472,7 +593,7 @@ export class TaskStore {
           }
           const src = join(catDir, entry.name);
           const dest = join(targetDir, isSession ? `${sid}.json` : `${sid}.tools.ndjson`);
-          if (this.moveFileIntoDir(src, dest)) changed = true;
+          if (await this.moveFileIntoDirAsync(src, dest)) changed = true;
         }
       } catch (err) {
         this.logger.warn('agent: failed scanning legacy session files', {
@@ -484,9 +605,9 @@ export class TaskStore {
       if (hasLegacyFile) {
         try {
           if (remainingLegacy.length === 0) {
-            unlinkSync(legacyFile);
+            await unlink(legacyFile);
           } else {
-            writeJsonStore(legacyFile, remainingLegacy);
+            await writeJsonStoreAsync(legacyFile, remainingLegacy);
           }
           changed = true;
         } catch (err) {
@@ -501,15 +622,13 @@ export class TaskStore {
   }
 
   /**
-   * 读取 agent-bus 成员账本，建立「子代理 sessionId → 根会话 rootSessionId」映射。
-   * 仅用于迁移旧 v7 per-session 目录；账本缺失/坏行静默跳过，不阻断启动。
+   * 读取 agent-bus 成员账本（异步版），建立「子代理 sessionId → 根会话 rootSessionId」映射。
    */
-  private readAgentBusSubagentRoots(): Map<string, string> {
+  private async readAgentBusSubagentRootsAsync(): Promise<Map<string, string>> {
     const roots = new Map<string, string>();
-    if (!existsSync(this.agentBusDir)) return roots;
     let files: Dirent[];
     try {
-      files = readdirSync(this.agentBusDir, { withFileTypes: true });
+      files = await readdir(this.agentBusDir, { withFileTypes: true });
     } catch {
       return roots;
     }
@@ -517,7 +636,7 @@ export class TaskStore {
       if (!entry.isFile() || !entry.name.endsWith('.members.jsonl')) continue;
       let raw: string;
       try {
-        raw = readFileSync(join(this.agentBusDir, entry.name), 'utf8');
+        raw = await readFile(join(this.agentBusDir, entry.name), 'utf8');
       } catch {
         continue;
       }
@@ -547,31 +666,32 @@ export class TaskStore {
   }
 
   /**
-   * v7 → v8：把 per-session 目录迁移到按父/根会话 ID 聚合的目录。
-   * - sidechat 按 sideChatParentId 聚合；
-   * - subagent 优先用 subagentRootSessionId，其次 agent-bus rootSessionId，最后回落自身 id；
-   * - 无血缘子代理（owner === 自身 id）保持原独立目录与文件原样不动；
-   * - 目标目录已有 task.json 时按 id 合并（self-root 场景不覆盖既有任务）。
+   * v7 → v8（异步版）：把 per-session 目录迁移到按父/根会话 ID 聚合的目录。
    * 幂等可重入：单任务失败保留源目录与源元数据，下次启动重试。
    */
-  private migrateOwnerFolders(): boolean {
+  private async migrateOwnerFoldersAsync(): Promise<{ changed: boolean; clean: boolean }> {
     let changed = false;
-    const busRoots = this.readAgentBusSubagentRoots();
+    let clean = true;
+    const busRoots = await this.readAgentBusSubagentRootsAsync();
     for (const category of [SIDE_CHAT_GROUP_ID, SUBAGENT_GROUP_ID]) {
       const catDir = join(this.tasksDir, category);
-      if (!existsSync(catDir)) continue;
       let dirs: Dirent[];
       try {
-        dirs = readdirSync(catDir, { withFileTypes: true }).filter((entry) => entry.isDirectory());
+        dirs = (await readdir(catDir, { withFileTypes: true })).filter((entry) =>
+          entry.isDirectory(),
+        );
       } catch {
         continue;
       }
+      let dirIndex = 0;
       for (const dirEntry of dirs) {
+        dirIndex++;
+        if (dirIndex % 8 === 0) await yieldToEventLoop();
         const sourceDirName = dirEntry.name;
         const sourceDirAbs = join(catDir, sourceDirName);
         const sourceTaskFile = join(sourceDirAbs, GROUP_TASKS_FILE);
-        if (!existsSync(sourceTaskFile)) continue;
-        const raw = readJsonStore<unknown>(sourceTaskFile, [], this.logger);
+        if (!(await fileExists(sourceTaskFile))) continue;
+        const raw = await readJsonStoreAsync<unknown>(sourceTaskFile, [], this.logger);
         if (!Array.isArray(raw)) continue;
         const sourceTasks: TaskItem[] = [];
         for (const item of raw) {
@@ -620,19 +740,19 @@ export class TaskStore {
           const targetSessionFile = join(targetDirAbs, `${sid}.json`);
           const targetJournalFile = join(targetDirAbs, `${sid}.tools.ndjson`);
           try {
-            mkdirSync(targetDirAbs, { recursive: true });
-            const movedSession = this.moveFileIntoDir(
+            await mkdir(targetDirAbs, { recursive: true });
+            const movedSession = await this.moveFileIntoDirAsync(
               join(sourceDirAbs, `${sourceDirName}.json`),
               targetSessionFile,
             );
-            const movedJournal = this.moveFileIntoDir(
+            const movedJournal = await this.moveFileIntoDirAsync(
               join(sourceDirAbs, `${sourceDirName}.tools.ndjson`),
               targetJournalFile,
             );
             if (!movedSession || !movedJournal) throw new Error('session file move failed');
 
-            const existingRaw = existsSync(targetTaskFile)
-              ? readJsonStore<unknown>(targetTaskFile, [], this.logger)
+            const existingRaw = (await fileExists(targetTaskFile))
+              ? await readJsonStoreAsync<unknown>(targetTaskFile, [], this.logger)
               : [];
             const byId = new Map<string, TaskItem>();
             if (Array.isArray(existingRaw)) {
@@ -648,7 +768,7 @@ export class TaskStore {
               ...(category === SUBAGENT_GROUP_ID ? { subagentRootSessionId: ownerRaw } : {}),
             };
             byId.set(migrated.id, migrated);
-            writeJsonStore(targetTaskFile, [...byId.values()]);
+            await writeJsonStoreAsync(targetTaskFile, [...byId.values()]);
             this.index[migrated.id] = {
               groupId: category,
               sessionId: migrated.sessionId ?? migrated.id,
@@ -670,23 +790,26 @@ export class TaskStore {
               ownerId: task.id,
             };
             remainingSource.push(task);
+            clean = false;
           }
         }
 
         if (sourceDirty) {
           try {
             if (remainingSource.length === 0) {
-              unlinkSync(sourceTaskFile);
+              await unlink(sourceTaskFile);
               try {
-                rmdirSync(sourceDirAbs);
+                await rmdir(sourceDirAbs);
               } catch {
                 // 源目录仍含其它文件：保留
               }
             } else {
-              writeJsonStore(sourceTaskFile, remainingSource);
+              await writeJsonStoreAsync(sourceTaskFile, remainingSource);
+              clean = false;
             }
             changed = true;
           } catch (err) {
+            clean = false;
             this.logger.warn(t('agent.taskStoreMigrationFailed'), {
               category,
               dir: sourceDirName,
@@ -696,7 +819,7 @@ export class TaskStore {
         }
       }
     }
-    return changed;
+    return { changed, clean };
   }
 
   /** 规整任务记录：校验 id 并强制归属指定 owner-grouped 分组 */
@@ -730,14 +853,13 @@ export class TaskStore {
     return normalized;
   }
 
-  /** 读取会话文件中的创建/更新时间（用于缺失任务记录时的兜底合成；损坏返回空） */
-  private readSessionTimes(filePath: string): { createdAt?: string; updatedAt?: string } {
-    if (!existsSync(filePath)) return {};
+  /** 读取会话文件中的创建/更新时间（异步；用于缺失任务记录时的兜底合成；损坏返回空） */
+  private async readSessionTimesAsync(
+    filePath: string,
+  ): Promise<{ createdAt?: string; updatedAt?: string }> {
     try {
-      const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as {
-        createdAt?: unknown;
-        updatedAt?: unknown;
-      };
+      const raw = await readFile(filePath, 'utf8');
+      const parsed = JSON.parse(raw) as { createdAt?: unknown; updatedAt?: unknown };
       return {
         ...(typeof parsed.createdAt === 'string' ? { createdAt: parsed.createdAt } : {}),
         ...(typeof parsed.updatedAt === 'string' ? { updatedAt: parsed.updatedAt } : {}),
@@ -747,27 +869,37 @@ export class TaskStore {
     }
   }
 
-  /** 把源文件搬入目标（目标已存在时保留较新者并清理旧者）；成功/无需搬移返回 true */
-  private moveFileIntoDir(src: string, dest: string): boolean {
-    if (!existsSync(src)) return true;
+  /** 把源文件搬入目标（异步；目标已存在时保留较新者并清理旧者）；成功/无需搬移返回 true */
+  private async moveFileIntoDirAsync(src: string, dest: string): Promise<boolean> {
     try {
-      const srcStat = statSync(src);
+      let srcStat;
+      try {
+        srcStat = await stat(src);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') return true;
+        throw err;
+      }
       if (!srcStat.isFile()) {
         throw new Error('source is not a regular file');
       }
-      if (existsSync(dest)) {
-        const destStat = statSync(dest);
+      let destStat = null;
+      try {
+        destStat = await stat(dest);
+      } catch {
+        destStat = null;
+      }
+      if (destStat !== null) {
         if (!destStat.isFile()) {
           throw new Error('destination exists and is not a regular file');
         }
         if (srcStat.mtimeMs > destStat.mtimeMs) {
-          unlinkSync(dest);
-          renameSync(src, dest);
+          await unlink(dest);
+          await rename(src, dest);
         } else {
-          unlinkSync(src);
+          await unlink(src);
         }
       } else {
-        renameSync(src, dest);
+        await rename(src, dest);
       }
       return true;
     } catch (err) {
@@ -880,28 +1012,39 @@ export class TaskStore {
    */
   private async loadGroupsAsync(): Promise<void> {
     try {
-      if (existsSync(this.tasksDir)) {
-        for (const entry of readdirSync(this.tasksDir, { withFileTypes: true })) {
-          if (!entry.isDirectory()) continue;
-          const d1 = safeGroupId(entry.name);
-          if (!d1) continue;
-          if (this.isOwnerGroupedGroup(d1)) {
-            // sidechat/subagent：tasks/<category>/<父或根会话ID>/task.json，
-            // 子目录是聚合目录（历史无血缘子代理为独立目录），不是分组
-            this.loadOwnerGroupedGroup(d1);
-          } else {
-            this.loadGroupDir(d1);
-            for (const sub of readdirSync(join(this.tasksDir, entry.name), {
+      let topEntries: Dirent[] = [];
+      try {
+        topEntries = await readdir(this.tasksDir, { withFileTypes: true });
+      } catch {
+        topEntries = [];
+      }
+      for (const entry of topEntries) {
+        if (!entry.isDirectory()) continue;
+        const d1 = safeGroupId(entry.name);
+        if (!d1) continue;
+        if (this.isOwnerGroupedGroup(d1)) {
+          // sidechat/subagent：tasks/<category>/<父或根会话ID>/task.json，
+          // 子目录是聚合目录（历史无血缘子代理为独立目录），不是分组
+          await this.loadOwnerGroupedGroupAsync(d1);
+        } else {
+          this.groupDirExists.add(d1);
+          await this.loadGroupDirAsync(d1);
+          let subEntries: Dirent[] = [];
+          try {
+            subEntries = await readdir(join(this.tasksDir, entry.name), {
               withFileTypes: true,
-            })) {
-              if (!sub.isDirectory()) continue;
-              const d2 = safeGroupId(sub.name);
-              if (!d2) continue;
-              this.loadGroupDir(`${d1}/${d2}`);
-            }
+            });
+          } catch {
+            subEntries = [];
           }
-          await new Promise<void>((resolve) => setImmediate(resolve));
+          for (const sub of subEntries) {
+            if (!sub.isDirectory()) continue;
+            const d2 = safeGroupId(sub.name);
+            if (!d2) continue;
+            await this.loadGroupDirAsync(`${d1}/${d2}`);
+          }
         }
+        await yieldToEventLoop();
       }
       // 确保每个分组都有任务列表
       for (const g of this.groups) {
@@ -915,8 +1058,8 @@ export class TaskStore {
     }
   }
 
-  /** 加载聚合隐藏分组：扫描 tasks/<category>/<ownerDir>/task.json（兼容残留旧组文件） */
-  private loadOwnerGroupedGroup(category: string): void {
+  /** 加载聚合隐藏分组（异步）：扫描 tasks/<category>/<ownerDir>/task.json（兼容残留旧组文件） */
+  private async loadOwnerGroupedGroupAsync(category: string): Promise<void> {
     let group = this.groups.find((g) => g.id === category);
     if (!group) {
       group = {
@@ -933,8 +1076,8 @@ export class TaskStore {
     const tasks = new Map<string, TaskItem>();
     // 迁移失败/外部残留时的旧组级 task.json 兜底
     const legacyFile = join(catAbs, GROUP_TASKS_FILE);
-    if (existsSync(legacyFile)) {
-      const raw = readJsonStore<unknown>(legacyFile, [], this.logger);
+    if (await fileExists(legacyFile)) {
+      const raw = await readJsonStoreAsync<unknown>(legacyFile, [], this.logger);
       if (Array.isArray(raw)) {
         for (const item of raw) {
           const tk = this.normalizeTaskRecord(item, category);
@@ -943,11 +1086,16 @@ export class TaskStore {
       }
     }
     try {
-      for (const sub of readdirSync(catAbs, { withFileTypes: true })) {
+      const subEntries = await readdir(catAbs, { withFileTypes: true });
+      this.groupDirExists.add(category);
+      let processed = 0;
+      for (const sub of subEntries) {
         if (!sub.isDirectory()) continue;
+        processed++;
+        if (processed % 16 === 0) await yieldToEventLoop();
         const file = join(catAbs, sub.name, GROUP_TASKS_FILE);
-        if (!existsSync(file)) continue;
-        const raw = readJsonStore<unknown>(file, [], this.logger);
+        if (!(await fileExists(file))) continue;
+        const raw = await readJsonStoreAsync<unknown>(file, [], this.logger);
         if (!Array.isArray(raw)) continue;
         for (const item of raw) {
           const tk = this.normalizeTaskRecord(item, category);
@@ -1083,24 +1231,28 @@ export class TaskStore {
     const tasks = (this.tasksByGroup.get(groupId) ?? []).filter(
       (tk) => this.sessionDirOfTask(tk) === relDir,
     );
-    try {
-      if (tasks.length === 0) {
-        if (existsSync(file)) unlinkSync(file);
-        try {
-          rmdirSync(dirAbs);
-        } catch {
-          // 目录不存在或仍含会话文件（由 SessionStore 负责）/被占用：保留
-        }
-        return;
-      }
-      writeJsonStore(file, tasks);
-    } catch (err) {
-      this.logger.error(t('agent.saveTasksFailed'), {
-        groupId,
-        dir: relDir,
-        error: err instanceof Error ? err.message : String(err),
-      });
+    if (tasks.length === 0) {
+      // 清空目录：异步删除 task.json 并尝试回收空目录（不阻塞事件循环）
+      this.trackOp(
+        (async () => {
+          try {
+            await unlink(file);
+          } catch {
+            // 文件不存在：忽略
+          }
+          try {
+            await rmdir(dirAbs);
+            // owner 目录已空：顺带回收空的分类父目录（如 tasks/sidechat）
+            await this.pruneEmptyParentDirsAsync(relDir);
+          } catch {
+            // 目录不存在或仍含会话文件（由 SessionStore 负责）/被占用：保留
+          }
+        })(),
+      );
+      return;
     }
+    this.groupDirExists.add(groupId);
+    this.enqueueJsonWrite(file, tasks);
   }
 
   /** 写入 owner 聚合目录的全部任务元信息 */
@@ -1276,6 +1428,28 @@ export class TaskStore {
     return { ...task };
   }
 
+  /**
+   * 更新任务错误态镜像（与 session.lastError 同步；异步落盘）。
+   * 列表/快照接口据此返回 error 标记，不再为每个任务同步加载会话 JSON。
+   */
+  setLastError(id: string, lastError: { message: string; at: string } | null): void {
+    const task = this.findTask(id);
+    if (!task) return;
+    const current = task.lastError;
+    if (lastError === null) {
+      if (current === undefined) return;
+      delete task.lastError;
+    } else {
+      if (current && current.message === lastError.message && current.at === lastError.at) return;
+      task.lastError = { ...lastError };
+    }
+    if (this.isOwnerGroupedGroup(task.groupId)) {
+      this.writeOwnerTasks(task.groupId, this.sessionDirOfTask(task));
+    } else {
+      this.saveGroupTasks(task.groupId);
+    }
+  }
+
   updateTask(id: string, patch: { title?: string; groupId?: string }): TaskItem | null {
     const task = this.findTask(id);
     if (!task) return null;
@@ -1449,10 +1623,11 @@ export class TaskStore {
   listGroups(): TaskGroup[] {
     // 附带 taskCount；没有任务且目录不存在的分组不返回（“有文件夹才显示”，
     // default/im 等按需分组在首次使用前不会出现在侧边栏）。
+    // 目录存在性走内存缓存（groupDirExists），避免每次路由调用同步 existsSync。
     const out: TaskGroup[] = [];
     for (const g of this.groups) {
       const taskCount = (this.tasksByGroup.get(g.id) ?? []).length;
-      if (taskCount === 0 && !existsSync(join(this.tasksDir, this.dirOf(g.id)))) continue;
+      if (taskCount === 0 && !this.groupDirExists.has(g.id)) continue;
       out.push({ ...g, taskCount });
     }
     return out;
@@ -1559,16 +1734,21 @@ export class TaskStore {
       }
       this.tasksByGroup.delete(id);
       this.groups.splice(idx, 1);
+      this.groupDirExists.delete(id);
       this.saveRoot();
-      try {
-        rmSync(join(this.tasksDir, dir), { recursive: true, force: true });
-      } catch (err) {
-        this.logger.warn(t('agent.taskStoreCleanupFailed'), {
-          dir,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
-      this.pruneEmptyParentDirs(dir);
+      // 异步物理清理目录，不阻塞事件循环
+      this.trackOp(
+        rm(join(this.tasksDir, dir), { recursive: true, force: true })
+          .catch((err) => {
+            this.logger.warn(t('agent.taskStoreCleanupFailed'), {
+              dir,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          })
+          .finally(() => {
+            void this.pruneEmptyParentDirsAsync(dir);
+          }),
+      );
       return true;
     }
 
@@ -1618,6 +1798,7 @@ export class TaskStore {
       this.tasksByGroup.delete(id);
     }
     this.groups.splice(idx, 1);
+    this.groupDirExists.delete(id);
     if (moving.length > 0) {
       if (this.isOwnerGroupedGroup(targetGroup)) {
         const targetDirs = new Set(movedTasks.map((task) => this.sessionDirOfTask(task)));
@@ -1635,15 +1816,18 @@ export class TaskStore {
     // 仅在全部 session 文件搬移成功时清理旧组目录；失败时保留（防物理删除未搬走的
     // session JSON），残留文件由 SessionStore.loadAll 错位自愈在下次启动归位
     if (failedMoves === 0) {
-      try {
-        rmSync(join(this.tasksDir, dir), { recursive: true, force: true });
-      } catch (err) {
-        this.logger.warn(t('agent.taskStoreCleanupFailed'), {
-          dir,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
-      this.pruneEmptyParentDirs(dir);
+      this.trackOp(
+        rm(join(this.tasksDir, dir), { recursive: true, force: true })
+          .catch((err) => {
+            this.logger.warn(t('agent.taskStoreCleanupFailed'), {
+              dir,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          })
+          .finally(() => {
+            void this.pruneEmptyParentDirsAsync(dir);
+          }),
+      );
     } else {
       this.logger.warn(t('agent.taskStoreCleanupFailed'), {
         dir: id,
@@ -1670,8 +1854,9 @@ export class TaskStore {
     this.groups = this.groups.filter((g) => !doomed.find((d) => d.id === g.id));
     for (const { id, dir } of doomedDirs) {
       this.tasksByGroup.delete(id);
-      // 只删空目录；若仍有残留会话文件则保留磁盘数据，仅移除分组定义
-      this.removeGroupDir(dir);
+      this.groupDirExists.delete(id);
+      // 只删空目录；若仍有残留会话文件则保留磁盘数据，仅移除分组定义（异步清理）
+      this.trackOp(this.removeGroupDirAsync(dir));
     }
     this.saveRoot();
   }
@@ -1687,6 +1872,44 @@ export class TaskStore {
       const parent = segs.slice(0, i).join('/');
       try {
         rmdirSync(join(this.tasksDir, parent));
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code !== 'ENOENT' && code !== 'ENOTEMPTY') {
+          this.logger.warn(t('agent.taskStoreCleanupFailed'), {
+            dir: parent,
+            error: code ?? String(err),
+          });
+        }
+        return; // 父目录非空/不存在：停止向上
+      }
+    }
+  }
+
+  /** 异步删除空分组目录（运行期清理，不阻塞事件循环） */
+  private async removeGroupDirAsync(relDir: string): Promise<void> {
+    const abs = join(this.tasksDir, relDir);
+    try {
+      const remaining = (await readdir(abs)).filter((name) => name !== GROUP_TASKS_FILE);
+      if (remaining.length > 0) return;
+      try {
+        await unlink(join(abs, GROUP_TASKS_FILE));
+      } catch {
+        // task.json 不存在：忽略
+      }
+      await rmdir(abs);
+      await this.pruneEmptyParentDirsAsync(relDir);
+    } catch {
+      // 被占用/非空：保留，下一轮清理
+    }
+  }
+
+  /** 异步回收空父目录（运行期清理） */
+  private async pruneEmptyParentDirsAsync(dir: string): Promise<void> {
+    const segs = dir.split('/');
+    for (let i = segs.length - 1; i >= 1; i--) {
+      const parent = segs.slice(0, i).join('/');
+      try {
+        await rmdir(join(this.tasksDir, parent));
       } catch (err) {
         const code = (err as NodeJS.ErrnoException).code;
         if (code !== 'ENOENT' && code !== 'ENOTEMPTY') {
@@ -1822,15 +2045,16 @@ export class TaskStore {
    * 读取某相对目录（tasks/<relDir>）下的组任务文件。
    * 无 task.json 视为非分组目录（如嵌套分组父目录）：跳过且不补占位分组。
    */
-  private loadGroupDir(relDir: string): void {
+  private async loadGroupDirAsync(relDir: string): Promise<void> {
     const file = join(this.tasksDir, relDir, GROUP_TASKS_FILE);
-    if (!existsSync(file)) return;
-    const tasks = readJsonStore<TaskItem[]>(file, [] as TaskItem[], this.logger).filter(
-      (tk) => typeof tk?.id === 'string',
-    );
+    if (!(await fileExists(file))) return;
+    const tasks = (
+      await readJsonStoreAsync<TaskItem[]>(file, [] as TaskItem[], this.logger)
+    ).filter((tk) => typeof tk?.id === 'string');
     const group = this.groupByDir(relDir);
     // 目录即归属：修正任务 groupId 与目录不一致的脏数据
     for (const tk of tasks) tk.groupId = group.id;
+    this.groupDirExists.add(group.id);
     this.tasksByGroup.set(group.id, tasks);
   }
 
@@ -1891,18 +2115,7 @@ export class TaskStore {
 
   /** 写总管 task.json（分组定义 + task↔session 索引） */
   private saveRoot(): void {
-    try {
-      const root: TaskRootStore = {
-        version: STORE_VERSION,
-        groups: this.groups,
-        index: this.index,
-      };
-      writeJsonStore(this.rootPath, root);
-    } catch (err) {
-      this.logger.error(t('agent.saveTasksFailed'), {
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
+    this.enqueueRootWrite();
   }
 
   /**
@@ -1911,17 +2124,11 @@ export class TaskStore {
    */
   private saveGroupTasks(groupId: string): void {
     if (this.isOwnerGroupedGroup(groupId)) return;
-    try {
-      writeJsonStore(
-        join(this.tasksDir, this.dirOf(groupId), GROUP_TASKS_FILE),
-        this.tasksByGroup.get(groupId) ?? [],
-      );
-    } catch (err) {
-      this.logger.error(t('agent.saveTasksFailed'), {
-        groupId,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
+    this.groupDirExists.add(groupId);
+    this.enqueueJsonWrite(
+      join(this.tasksDir, this.dirOf(groupId), GROUP_TASKS_FILE),
+      this.tasksByGroup.get(groupId) ?? [],
+    );
   }
 
   /** 搬移磁盘 session 文件（及工具结果 journal）到目标相对目录。

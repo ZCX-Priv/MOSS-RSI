@@ -4,9 +4,6 @@ import { basename, resolve } from 'node:path';
 
 import React from 'react';
 
-import type { TuiRuntime as Channel } from '../view/contracts/ui-policy';
-import type { CommandCompletion } from '../view/contracts/channel-catalog';
-import type { AttachedContext } from '../view/contracts/channel-view';
 import {
   isBootSafeCommand,
   isHiddenCommandName,
@@ -55,13 +52,6 @@ import {
   readBoundedRegularFile,
   stageClipboardFilePaths,
 } from '../lib/pasted-image-path';
-import type {
-  ComposerImageRef,
-  ComposerSubmission,
-  StagedImageHandle,
-} from '../view/runtime';
-import type { TuiMentionHost } from '../view/mention-providers';
-import type { TranscriptImage } from '../view/transcript-images';
 import {
   EXPAND_MARK,
   HOME_MARK,
@@ -75,6 +65,16 @@ import {
 import { sessionColorHex } from '../terminal-utils/session-colors';
 import { cursorGlyphColor, getTheme } from '../theme';
 import { Box, type ScrollBoxHandle, Text, useInput, useTerminalSize, useTheme } from '../ui';
+import type { CommandCompletion } from '../view/contracts/channel-catalog';
+import type { AttachedContext } from '../view/contracts/channel-view';
+import type { TuiRuntime as Channel } from '../view/contracts/ui-policy';
+import type { TuiMentionHost } from '../view/mention-providers';
+import type {
+  ComposerImageRef,
+  ComposerSubmission,
+  StagedImageHandle,
+} from '../view/runtime';
+import type { TranscriptImage } from '../view/transcript-images';
 import { CommandSuggestions } from './CommandSuggestions';
 import {
   COMPOSER_IMAGE_TOKEN,

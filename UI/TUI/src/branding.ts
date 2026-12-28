@@ -6,9 +6,9 @@
  * `auto`（跟随明暗）与 `moss`（显式锁定）。原有其他品牌档已按产品要求删除。
  */
 
-import type { BrandSetting } from './view/contracts/channel-display';
 import type { ThemeName } from './theme';
 import { isLightThemeActive } from './theme';
+import type { BrandSetting } from './view/contracts/channel-display';
 
 export type { BrandSetting } from './view/contracts/channel-display';
 

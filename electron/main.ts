@@ -21,6 +21,8 @@ import {
   Menu,
   type MenuItemConstructorOptions,
   nativeTheme,
+  powerMonitor,
+  screen,
   session,
   shell,
 } from 'electron';
@@ -551,6 +553,43 @@ function showPrimaryUi(): void {
   void routeIconEntry();
 }
 
+/** 锁屏前各主 UI 窗口是否可见（解锁后据此决定是否恢复显示） */
+let visibleBeforeLock: { gui: boolean; webui: boolean } = { gui: false, webui: false };
+
+/**
+ * 锁屏/睡眠唤醒/显示器变化后的主进程自愈：
+ * - 窗口被系统隐藏/最小化/移到离屏位置/渲染进程崩溃 → 恢复显示并归位；
+ * - 通知渲染进程做 WS 探活与状态重对齐（见 preload onSystemResume）。
+ */
+function recoverAfterSystemResume(reason: 'unlock' | 'resume'): void {
+  logMain('session resume', { reason, primaryUi });
+  if (primaryUi === 'gui') {
+    windowManager?.recoverAfterSystemResume({ wasVisible: visibleBeforeLock.gui });
+  } else if (primaryUi === 'webui') {
+    serverUiWindow?.recoverAfterSystemResume({ wasVisible: visibleBeforeLock.webui });
+  }
+  sendAll('moss:gui:system-resume', { reason });
+}
+
+function registerPowerLifecycle(): void {
+  powerMonitor.on('lock-screen', () => {
+    visibleBeforeLock = {
+      gui: windowManager?.isVisible() ?? false,
+      webui: serverUiWindow?.isVisible() ?? false,
+    };
+    logMain('session locked', visibleBeforeLock);
+  });
+  powerMonitor.on('unlock-screen', () => recoverAfterSystemResume('unlock'));
+  powerMonitor.on('resume', () => recoverAfterSystemResume('resume'));
+  const revalidate = (): void => {
+    windowManager?.revalidateWindowBounds();
+    serverUiWindow?.revalidateWindowBounds();
+  };
+  screen.on('display-added', revalidate);
+  screen.on('display-removed', revalidate);
+  screen.on('display-metrics-changed', revalidate);
+}
+
 async function applyGuiIntent(ui: UiKind, options: { openBrowser?: boolean } = {}): Promise<void> {
   if (!backendManager) return;
   ensureBackendStarted();
@@ -563,6 +602,8 @@ async function applyGuiIntent(ui: UiKind, options: { openBrowser?: boolean } = {
     syncModes();
     const ready = await backendManager.whenReady(30_000);
     if (!ready) logMain('backend not ready before tui launch');
+    // 等内核 HTTP 真正可响应再放 TUI：避免 deferred 模块初始化占用事件循环期间 TUI 连接超时
+    if (ready) await backendManager.whenResponsive(10_000);
     await launchTuiTerminal();
     return;
   }
@@ -900,6 +941,7 @@ async function bootstrap(initialLaunch: LaunchResolution): Promise<void> {
 
   pendingOpenBrowser = false;
   ensureBackendStarted();
+  registerPowerLifecycle();
   await applyGuiIntent(initialLaunch.ui, { openBrowser: initialLaunch.ui === 'webui' });
   guiReady = true;
   if (pendingIncomingLaunch) {

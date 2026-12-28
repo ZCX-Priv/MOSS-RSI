@@ -6,7 +6,6 @@
 // 优先级裁剪，避免中文/英文截断时折行。
 import React from 'react';
 
-import type { TuiRuntime as Channel } from '../view/contracts/ui-policy';
 import { t } from '../i18n';
 import { stringWidth } from '../ink/string-width';
 import { modeDisplayName } from '../session-modes';
@@ -14,6 +13,7 @@ import { truncateWidth } from '../sessions/format';
 import { FIELD_SEPARATOR } from '../terminal-utils/figures';
 import type { Theme } from '../theme';
 import { Box, Text, useTerminalSize } from '../ui';
+import type { TuiRuntime as Channel } from '../view/contracts/ui-policy';
 
 /** 顶栏后端模式（来自 Chat 的 backendModeStatus2）。 */
 export interface ShellBackendMode {

@@ -7,7 +7,7 @@ import { t } from '../../core/i18n';
 import type { Module, ModuleContext } from '../../core/types';
 import { ServiceNames } from '../../core/types';
 import type { AgentEngine } from '../contracts';
-import { seedBuiltinAgentPrompts } from '../tools/shared/agent-seed';
+import { seedBuiltinAgentPromptsAsync } from '../tools/shared/agent-seed';
 import { AgentRegistryImpl } from './registry';
 import { SubagentRunner } from './runner';
 import { registerAgentTools } from './tools';
@@ -16,9 +16,11 @@ class SubagentModule implements Module {
   private runner: SubagentRunner | null = null;
 
   async initialize(ctx: ModuleContext): Promise<void> {
-    // 先播种提示词目录，再加载内置模板（否则首次启动时模板提示词读到空串并落进 agents.json）
-    seedBuiltinAgentPrompts(ctx.env);
+    // 先播种提示词目录，再加载内置模板（否则首次启动时模板提示词读到空串并落进 agents.json）。
+    // 使用异步让出版本：逐文件 IO 且周期性让出事件循环，避免端口就绪后阻塞 WS 握手/健康检查（TUI 连接慢根因）。
+    await seedBuiltinAgentPromptsAsync(ctx.env);
     const registry = new AgentRegistryImpl(ctx.env, ctx.logger);
+    await registry.init();
     ctx.services.register(ServiceNames.AGENT_REGISTRY, registry, {
       scope: 'subagent',
     });

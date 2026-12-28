@@ -6,8 +6,9 @@
 // - GUI：Bun watch 后端 + Vite dev server(:3000) + Electron 完整桌面端（加载 Vite，支持 HMR）。
 // - ServerUI：Bun watch 后端 + Electron ServerUI 窗口（加载后端托管的 /server-ui/，构建产物来自 dist/server-ui）。
 
-import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,7 +45,7 @@ function log(tag, message) {
   console.log(`[${label}] [${tag}] ${message}`);
 }
 
-function readConfiguredPort() {
+async function readConfiguredPort() {
   const candidates = [
     ...(process.env.MOSS_DATA_DIR?.trim()
       ? [join(resolve(process.env.MOSS_DATA_DIR.trim()), 'config', 'config.json')]
@@ -54,8 +55,7 @@ function readConfiguredPort() {
   ];
   for (const file of candidates) {
     try {
-      if (!existsSync(file)) continue;
-      const cfg = JSON.parse(readFileSync(file, 'utf8'));
+      const cfg = JSON.parse(await readFile(file, 'utf8'));
       const port = cfg?.server?.port;
       if (Number.isInteger(port) && port > 0 && port <= 65535) return port;
     } catch {
@@ -130,23 +130,29 @@ function spawnChild(name, command, args, options) {
 }
 
 function killChildren() {
-  if (shuttingDown) return;
+  if (shuttingDown) return Promise.resolve();
   shuttingDown = true;
-  for (const { child } of children) {
-    try {
-      if (IS_WIN) {
-        spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
-          windowsHide: true,
-          stdio: 'ignore',
-        });
-      } else {
-        child.kill('SIGTERM');
-      }
-    } catch {
-      // 忽略
-    }
-  }
-  process.exit(0);
+  const kills = children.map(
+    ({ child }) =>
+      new Promise((resolvePromise) => {
+        try {
+          if (IS_WIN) {
+            const killer = spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+              windowsHide: true,
+              stdio: 'ignore',
+            });
+            killer.on('error', () => resolvePromise());
+            killer.on('close', () => resolvePromise());
+          } else {
+            child.kill('SIGTERM');
+            resolvePromise();
+          }
+        } catch {
+          resolvePromise();
+        }
+      }),
+  );
+  return Promise.all(kills).finally(() => process.exit(0));
 }
 
 async function main() {
@@ -159,7 +165,7 @@ async function main() {
     await buildServerUi();
   }
 
-  const backendPort = readConfiguredPort();
+  const backendPort = await readConfiguredPort();
   const backendReady = await isBackendReady(backendPort);
   if (backendReady) {
     reusingBackend = true;
@@ -204,7 +210,7 @@ async function main() {
     const okVite = await waitForUrl('http://127.0.0.1:3000/', 30_000);
     if (!okVite) {
       console.error(`[${label}] Vite dev server not ready on :3000`);
-      killChildren();
+      void killChildren();
       return;
     }
     if (!okBackend) {
@@ -256,15 +262,15 @@ async function main() {
   );
 
   electron.on('exit', () => {
-    if (!reusingBackend) killChildren();
+    if (!reusingBackend) void killChildren();
     else process.exit(0);
   });
 }
 
-process.on('SIGINT', killChildren);
-process.on('SIGTERM', killChildren);
+process.on('SIGINT', () => void killChildren());
+process.on('SIGTERM', () => void killChildren());
 
 main().catch((err) => {
   console.error(`[${label}] failed:`, err instanceof Error ? err.message : err);
-  killChildren();
+  void killChildren();
 });

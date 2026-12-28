@@ -248,11 +248,9 @@ export class Microkernel {
         expiredLogsRemoved: removed,
       });
       setTimeout(() => {
-        try {
-          this.rootLogger?.writer.cleanupNow();
-        } catch {
+        void this.rootLogger?.writer.cleanupNowAsync().catch(() => {
           // 清理失败不影响运行
-        }
+        });
       }, 100);
     } catch (err) {
       this.logger.error(t('kernel.configLoadFailed'), {

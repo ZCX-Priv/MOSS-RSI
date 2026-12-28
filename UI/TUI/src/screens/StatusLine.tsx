@@ -25,13 +25,13 @@ import {
   contextPressurePct,
 } from '../components/ActivityLine';
 import { GoalStatusChip } from '../components/GoalTodoPanel';
+import { formatClock } from '../trajectory/format';
 import { type BackgroundJobState, formatJobDuration } from '../view/jobs';
 import type {
   TuiStatusFieldEntry,
   TuiStatusFieldSlot,
   TuiStatusFieldTone,
 } from '../view/status';
-import { formatClock } from '../trajectory/format';
 
 /** 为打桩通道提供的稳定回退：验证/复现装置用早于 jobs 字段的
  *  部分通道字面量渲染真实 Chat。 */
@@ -52,12 +52,10 @@ export function formatCostReport(report: {
 
 const NO_MAIN_COST: Channel['mainCost'] = {};
 const NO_SUBAGENT_COST: Channel['subagentCost'] = [];
-import type { ContextOccupancy } from '../view/contracts/channel-view';
 import { ContextBarView } from '../components/ContextBarView';
 import { TooltipTarget } from '../components/Tooltip';
 import { MiniWake } from '../components/trajectory/MiniWake';
 import { homeDir } from '../lib/paths';
-import type { WaveBand } from '../view/types';
 import { modeDisplayName } from '../session-modes';
 import {
   compactWorkingDirectory,
@@ -65,6 +63,8 @@ import {
   formatProject,
 } from '../sessions/format';
 import { getTheme, isLightThemeActive } from '../theme';
+import type { ContextOccupancy } from '../view/contracts/channel-view';
+import type { WaveBand } from '../view/types';
 import {
   attributeBarTokens,
   barSegments,

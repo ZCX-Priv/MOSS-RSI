@@ -1,7 +1,6 @@
 // UI/TUI/src/components/questions/ProviderModelEditor.tsx
 import React from 'react';
 
-import type { ProviderModelEditor as ModelEditor } from '../../view/contracts/channel-settings';
 import {
   formatModelReasoning,
   parseModelCapacity,
@@ -14,6 +13,7 @@ import { actionMatches } from '../../lib/keymap';
 import { isPlainReturnInput } from '../../lib/modifiers';
 import { POINTER } from '../../terminal-utils/figures';
 import { Box, Text, useInput, useTerminalSize } from '../../ui';
+import type { ProviderModelEditor as ModelEditor } from '../../view/contracts/channel-settings';
 import { Divider } from '../design-system/Divider';
 import { listWindow } from '../list-window';
 import { SearchBox } from '../SearchBox';

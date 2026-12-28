@@ -4,8 +4,8 @@ import React, { useState } from 'react';
 import { t } from '../i18n';
 import type { ClickEvent } from '../ink/events/click-event';
 import { isMinimalUiMode } from '../minimal-ui-mode';
-import type { SubagentState } from '../view/subagents';
 import { Box, Text, useAnimationFrame, useTerminalSize } from '../ui';
+import type { SubagentState } from '../view/subagents';
 import { jobOutputRows } from './chat/JobCard';
 import type { TeamMemberStatus } from './team-roster';
 

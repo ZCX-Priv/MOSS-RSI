@@ -14,27 +14,6 @@
  * 插件渲染器接缝。挂钟读取的顺序也是该
  * 契约的一部分（黄金文件用步进时钟固定 `startedAt`/`durationMs`）。
  */
-import { markChannelReadDirty } from './contracts/read-view';
-import type { TuiRuntime } from './contracts/channel-ui';
-import type {
-  ChatRow,
-  SelectionAttachment,
-  TodoPanelItem,
-  ToolCallView,
-  TurnOutcome,
-  TurnUsageSummary,
-} from './contracts/channel-view';
-import type {
-  AgentEvent,
-  AgentEventMeta,
-  AgentEventOf,
-  ContentBlockView,
-  GoalSnapshot,
-  ImageRef,
-  UsageDelta,
-} from './contracts/events';
-import { t } from '../i18n';
-import { logForDebugging } from '../lib/debug';
 import { laneOf } from '../channel/activity';
 import { appendLiveOutput, type LiveOutputTail } from '../channel/live-output';
 import {
@@ -60,6 +39,27 @@ import {
   type PricingWindow,
   usageOutputTokens,
 } from '../channel/usage';
+import { t } from '../i18n';
+import { logForDebugging } from '../lib/debug';
+import type { TuiRuntime } from './contracts/channel-ui';
+import type {
+  ChatRow,
+  SelectionAttachment,
+  TodoPanelItem,
+  ToolCallView,
+  TurnOutcome,
+  TurnUsageSummary,
+} from './contracts/channel-view';
+import type {
+  AgentEvent,
+  AgentEventMeta,
+  AgentEventOf,
+  ContentBlockView,
+  GoalSnapshot,
+  ImageRef,
+  UsageDelta,
+} from './contracts/events';
+import { markChannelReadDirty } from './contracts/read-view';
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 

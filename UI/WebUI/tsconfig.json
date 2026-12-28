@@ -22,6 +22,8 @@
     "verbatimModuleSyntax": false,
     "moduleDetection": "force",
     "noEmit": true,
+    "incremental": true,
+    "tsBuildInfoFile": "../../.cache/tsconfig.webui.tsbuildinfo",
 
     /* JSX */
     "jsx": "react-jsx",

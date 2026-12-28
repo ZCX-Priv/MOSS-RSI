@@ -21,8 +21,8 @@
  *
  * 字形覆盖：正常词 `MOSS`（`branding.ts` 的 `BRAND_SPLASH_WORDS`）。
  */
-import type { SplashFontId, SplashFontSetting } from '../view/contracts/channel-display';
 import { type Brand, BRAND_SPLASH_WORDS } from '../branding';
+import type { SplashFontId, SplashFontSetting } from '../view/contracts/channel-display';
 import { bigTextWidth, paintedWidth } from './bigfont';
 
 // 取值类型住在端口的显示偏好词汇表里（ports 目录不许 import 到目录外），这里

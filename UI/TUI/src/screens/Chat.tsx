@@ -7,13 +7,6 @@ import {
 } from 'react/jsx-runtime';
 
 import { readActivityFrames } from '../activity-prefs';
-import type { TuiRuntime as Channel } from '../view/contracts/ui-policy';
-import type {
-  AgentViewRow,
-  LlmModelInfo,
-  LlmProviderInfo,
-  SubagentState,
-} from '../view/contracts/channel-view';
 import { resolveBrand, setActiveBrand } from '../branding';
 import type { QuestionDraft, QuestionSelection, QuestionStore } from '../channel/questions';
 import { sessionWorkingDirectory } from '../channel/working-directory';
@@ -42,28 +35,6 @@ import { homeDir } from '../lib/paths';
 import type { MathRenderRequest } from '../math/renderer';
 import { readModelPref } from '../model-prefs';
 import { type ModelRecentsRef, readModelRecents, recordModelUse } from '../model-recents';
-import { ActivityStore, useActivity } from '../view/activity-store';
-import {
-  type ChannelGoal,
-  type ChatRow,
-  type ComposerImageRef,
-  type EffortOption,
-  type ExternalCommandOutcome,
-  type PermissionPresetSnapshot,
-  type PresetOption,
-  type SkillInfo,
-  type TodoPanelItem,
-} from '../view/runtime';
-import { TuiDialogStore } from '../view/dialogs';
-import {
-  cleanBlockLines,
-  cleanCommandReport,
-  cleanRenderText,
-  cleanScalarText,
-} from '../view/sanitize';
-import { hasPath } from '../view/settings-editor';
-import { TuiStatusStore, type TuiStatusViewUi } from '../view/status';
-import type { TranscriptImage } from '../view/transcript-images';
 import { presetDeprecationMessage, takePresetDeprecationNotices } from '../preset-deprecation';
 import { presetOverrideFromEnv, readPresetPref } from '../preset-prefs';
 import { planReload, type ReloadKind } from '../reload';
@@ -85,6 +56,35 @@ import {
   useTerminalSize,
   useTheme,
 } from '../ui';
+import { ActivityStore, useActivity } from '../view/activity-store';
+import type {
+  AgentViewRow,
+  LlmModelInfo,
+  LlmProviderInfo,
+  SubagentState,
+} from '../view/contracts/channel-view';
+import type { TuiRuntime as Channel } from '../view/contracts/ui-policy';
+import { TuiDialogStore } from '../view/dialogs';
+import {
+  type ChannelGoal,
+  type ChatRow,
+  type ComposerImageRef,
+  type EffortOption,
+  type ExternalCommandOutcome,
+  type PermissionPresetSnapshot,
+  type PresetOption,
+  type SkillInfo,
+  type TodoPanelItem,
+} from '../view/runtime';
+import {
+  cleanBlockLines,
+  cleanCommandReport,
+  cleanRenderText,
+  cleanScalarText,
+} from '../view/sanitize';
+import { hasPath } from '../view/settings-editor';
+import { TuiStatusStore, type TuiStatusViewUi } from '../view/status';
+import type { TranscriptImage } from '../view/transcript-images';
 
 /** 公式预览位图按此单元格缩放比例（为 transcript 的 2×）重新排版，
  *  使卡片的 100–800% 缩放保持清晰，而不是放大内联像素。
@@ -96,7 +96,6 @@ import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import type { RawTrajEvent as SessionEvent } from '../view/contracts/channel-view';
 import { type CopyReplyResult, parseCopyCount, resolveCopyReply } from '../channel/copy-reply';
 import { goalStatusLines, parseGoalCommand } from '../channel/goal-command';
 import {
@@ -171,6 +170,17 @@ import { resolveTargetPath } from '../lib/file-target';
 import { formatLoadedContextReport } from '../lib/loaded-context';
 import { openExternal, openFile, revealInFileManager } from '../lib/open-external';
 import { classifyOpenTarget } from '../lib/url-guard';
+import { clearOnboardingDraft } from '../onboarding-draft';
+import { markOnboardingDone } from '../onboarding-prefs';
+import { PERMISSION_PRESET_AUTO, permissionPresetLabel } from '../permission-preset-labels';
+import { modeDisplayName } from '../session-modes';
+import { isValidSessionColor, SESSION_COLOR_NAMES } from '../terminal-utils/session-colors';
+import { AUTO_THEME_NAME, getAutoThemeBase } from '../theme';
+import { listThemeCatalog } from '../theme-catalog';
+import { readTrajectorySeen, writeTrajectorySeen } from '../trajectory-prefs';
+import { normalizeScrollGutter } from '../tui-display-prefs';
+import { getBtwContextBudget, getBtwContextTurns } from '../tui-display-prefs';
+import type { RawTrajEvent as SessionEvent } from '../view/contracts/channel-view';
 import type { InjectController } from '../view/inject-channel';
 import type { TuiMentionHost } from '../view/mention-providers';
 import type { MigratePickerRow } from '../view/migrate/picker';
@@ -198,16 +208,6 @@ import type { TuiShortcutHost } from '../view/shortcuts';
 import type { TeamCommandSink } from '../view/team-mode';
 import type { TuiThemeHost } from '../view/themes';
 import { extendTrajectory, projectWave, type TrajBuild } from '../view/trajectory';
-import { clearOnboardingDraft } from '../onboarding-draft';
-import { markOnboardingDone } from '../onboarding-prefs';
-import { PERMISSION_PRESET_AUTO, permissionPresetLabel } from '../permission-preset-labels';
-import { modeDisplayName } from '../session-modes';
-import { isValidSessionColor, SESSION_COLOR_NAMES } from '../terminal-utils/session-colors';
-import { AUTO_THEME_NAME, getAutoThemeBase } from '../theme';
-import { listThemeCatalog } from '../theme-catalog';
-import { readTrajectorySeen, writeTrajectorySeen } from '../trajectory-prefs';
-import { normalizeScrollGutter } from '../tui-display-prefs';
-import { getBtwContextBudget, getBtwContextTurns } from '../tui-display-prefs';
 import type { TuiWorkspaceCommandResult, TuiWorkspaceTarget } from '../workspaces';
 import {
   backendModeStatus as modeStatus,

@@ -17,11 +17,11 @@
  */
 import React from 'react';
 
-import type { TuiRuntime } from '../../view/contracts/ui-policy';
 import { t } from '../../i18n';
 import { TerminalSizeContext } from '../../ink/components/TerminalSizeContext';
 import { useTerminalSize } from '../../ink/hooks/useTerminalSize';
 import { Box, Text } from '../../ui';
+import type { TuiRuntime } from '../../view/contracts/ui-policy';
 import { panelStore } from './panel-store';
 import { PanelErrorBoundary } from './PanelErrorBoundary';
 import { PanelContext, SidePanelRuntimeContext } from './SidePanelRuntimeContext';

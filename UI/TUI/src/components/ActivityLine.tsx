@@ -1,11 +1,11 @@
 // UI/TUI/src/components/ActivityLine.tsx
 import React from 'react';
 
-import type { ContextOccupancy } from '../view/contracts/channel-view';
 import { t } from '../i18n';
-import type { ActivityView } from '../view/activity-store';
 import { getTheme } from '../theme';
 import { Text, useAnimationFrame } from '../ui';
+import type { ActivityView } from '../view/activity-store';
+import type { ContextOccupancy } from '../view/contracts/channel-view';
 import { resolvePreset } from './activity-frames';
 import { useTheme } from './design-system/ThemeProvider';
 import { BRAND, FLASH, ICE, sweep } from './shimmer';

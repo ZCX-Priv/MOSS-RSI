@@ -5,7 +5,7 @@
 // tools 为默认工具白名单（引擎会并集统一 agent 工具）；空 = 全部工具。
 
 import type { Environment } from '../../core/types';
-import { loadPromptFileOrNull } from '../context/prompt-loader';
+import { loadPromptFileOrNull, loadPromptFileOrNullAsync } from '../context/prompt-loader';
 import type { AgentDetail } from './types';
 
 /** 内置模板元数据（id/名称/描述 + 提示词路径 + 默认执行配置） */
@@ -124,6 +124,30 @@ function buildBuiltinTemplateDefs(env: Environment): readonly TemplateDef[] {
 /** 构造模板 AgentDetail（注册表合并用；不指定 model → 继承全局默认） */
 export function buildTemplateAgents(env: Environment): AgentDetail[] {
   return buildBuiltinTemplateDefs(env).map((d) => ({
+    id: d.id,
+    name: d.name,
+    description: d.description,
+    systemPrompt: d.systemPrompt,
+    tools: d.tools,
+    maxTurns: d.maxTurns,
+    builtIn: true,
+    default: false,
+  }));
+}
+
+/** 异步构造模板 AgentDetail（启动路径使用：fs/promises 读取模板提示词，不阻塞事件循环） */
+export async function buildTemplateAgentsAsync(env: Environment): Promise<AgentDetail[]> {
+  const defs = await Promise.all(
+    BUILTIN_TEMPLATE_META.map(async (meta) => ({
+      id: meta.id,
+      name: meta.name,
+      description: meta.description,
+      systemPrompt: (await loadPromptFileOrNullAsync(env, meta.promptPath)) ?? '',
+      tools: [...meta.tools],
+      maxTurns: meta.maxTurns,
+    })),
+  );
+  return defs.map((d) => ({
     id: d.id,
     name: d.name,
     description: d.description,

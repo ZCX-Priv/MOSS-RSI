@@ -43,11 +43,11 @@ function mossMusicAssets(): Plugin {
   const run = () => copyMusicAssets(path.resolve(import.meta.dirname));
   return {
     name: 'moss-music-assets',
-    buildStart() {
-      run();
+    async buildStart() {
+      await run();
     },
-    configureServer() {
-      run();
+    async configureServer() {
+      await run();
     },
   };
 }

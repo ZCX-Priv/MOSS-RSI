@@ -10,7 +10,6 @@ import { instances } from '../../ink/instances';
 import { oscColor } from '../../ink/terminal-querier';
 import { parseOscColor } from '../../ink/termio/osc';
 import { logForDebugging } from '../../lib/debug';
-import type { TuiThemeHost } from '../../view/themes';
 import {
   AUTO_THEME_NAME,
   getAutoThemeBase,
@@ -23,6 +22,7 @@ import {
   THEME_NAMES,
 } from '../../theme';
 import { readThemePref, writeThemePref } from '../../theme-prefs';
+import type { TuiThemeHost } from '../../view/themes';
 
 /**
  * 带终端背景自动检测的主题提供者。在没有显式 `theme` prop、没有

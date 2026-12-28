@@ -4,6 +4,7 @@
 // ensureContextPrompts：为已初始化用户补充播种 compact/ 与 heal/ 目录（幂等，不覆盖用户修改）。
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { readFile as readFileAsync } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { Environment } from '../../core/types';
@@ -50,6 +51,33 @@ export function loadPromptFileOrNull(env: Environment, relativePath: string): st
     }
   }
 
+  return null;
+}
+
+/**
+ * 异步加载提示词文件（缺失或为空时返回 null）：fs/promises 读取，不阻塞事件循环。
+ */
+export async function loadPromptFileOrNullAsync(
+  env: Environment,
+  relativePath: string,
+): Promise<string | null> {
+  const userFile = join(env.dataDir, 'agent', PROMPT_SUBDIR, relativePath);
+  try {
+    const text = await readFileAsync(userFile, 'utf8');
+    if (text.trim() !== '') return stripBom(text);
+  } catch {
+    // 读取失败落回种子源
+  }
+  const pkgRoot = env.packageRoot;
+  if (typeof pkgRoot === 'string' && pkgRoot !== '') {
+    const pkgFile = join(pkgRoot, 'agent', PROMPT_SUBDIR, relativePath);
+    try {
+      const text = await readFileAsync(pkgFile, 'utf8');
+      if (text.trim() !== '') return stripBom(text);
+    } catch {
+      // 落回兜底
+    }
+  }
   return null;
 }
 

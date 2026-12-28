@@ -4,7 +4,7 @@
 // 用法：
 //   node UI/TUI/scripts/build.mjs           # 一次性构建
 //   import { createBuildOptions, OUT_FILE } # 供 dev.mjs 的 watch 复用
-import { mkdirSync } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -47,7 +47,7 @@ export function createBuildOptions() {
 
 /** 一次性构建。 */
 export async function buildTui() {
-  mkdirSync(OUT_DIR, { recursive: true });
+  await mkdir(OUT_DIR, { recursive: true });
   await build(createBuildOptions());
   console.log(`[tui] built ${OUT_FILE}`);
 }

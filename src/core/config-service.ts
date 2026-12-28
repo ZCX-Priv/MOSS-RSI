@@ -13,7 +13,7 @@ import { DEFAULT_CONTEXT_CONFIG } from '../modules/context/types';
 import { DEFAULT_FILE_HISTORY_CONFIG } from '../modules/file-history/types';
 import { DEFAULT_FILESYS_CONFIG } from '../modules/filesys/types';
 import { buildToolsDefaults } from '../modules/tools/manifest';
-import { atomicWriteFile } from '../utils/fs-atomic';
+import { atomicWriteFile, atomicWriteFileAsync } from '../utils/fs-atomic';
 import { setBackendLocale, t } from './i18n';
 import { migrateLegacyApiConfig, stripRemovedProviders } from './provider-utils';
 import type {
@@ -159,6 +159,13 @@ interface FsOps {
   mkdirRecursive(path: string): void;
   copyFile(src: string, dest: string): void;
   stat(path: string): FileStamp | null;
+  /** 异步 IO（启动/重载路径使用，避免同步读盘阻塞事件循环） */
+  existsAsync(path: string): Promise<boolean>;
+  readTextAsync(path: string): Promise<string>;
+  writeTextAsync(path: string, content: string): Promise<void>;
+  mkdirAsync(path: string): Promise<void>;
+  copyFileAsync(src: string, dest: string): Promise<void>;
+  statAsync(path: string): Promise<FileStamp | null>;
 }
 
 class ConfigServiceImpl implements ConfigService {
@@ -182,8 +189,8 @@ class ConfigServiceImpl implements ConfigService {
   }
 
   async load(): Promise<void> {
-    // 1. 确保配置目录存在
-    this.fs.mkdirRecursive(this.env.configDir);
+    // 1. 确保配置目录存在（异步）
+    await this.fs.mkdirAsync(this.env.configDir);
 
     const appPath = join(this.env.configDir, 'config.json');
     const apiPath = join(this.env.configDir, 'api.json');
@@ -192,31 +199,35 @@ class ConfigServiceImpl implements ConfigService {
     const pkgAppTemplate = join(this.env.packageRoot, 'config', 'config.json');
     const pkgApiTemplate = join(this.env.packageRoot, 'config', 'api.json');
 
-    if (!this.fs.exists(appPath)) {
-      if (this.fs.exists(pkgAppTemplate)) {
-        this.fs.copyFile(pkgAppTemplate, appPath);
+    if (!(await this.fs.existsAsync(appPath))) {
+      if (await this.fs.existsAsync(pkgAppTemplate)) {
+        await this.fs.copyFileAsync(pkgAppTemplate, appPath);
         this.logger.info(t('config.copiedAppTemplate'));
       } else {
-        this.fs.writeText(appPath, JSON.stringify(defaultAppConfig(), null, 2));
+        await this.fs.writeTextAsync(appPath, JSON.stringify(defaultAppConfig(), null, 2));
         this.logger.info(t('config.createdDefaultApp'));
       }
     }
-    if (!this.fs.exists(apiPath)) {
-      if (this.fs.exists(pkgApiTemplate)) {
-        this.fs.copyFile(pkgApiTemplate, apiPath);
+    if (!(await this.fs.existsAsync(apiPath))) {
+      if (await this.fs.existsAsync(pkgApiTemplate)) {
+        await this.fs.copyFileAsync(pkgApiTemplate, apiPath);
         this.logger.info(t('config.copiedApiTemplate'));
       } else {
-        this.fs.writeText(apiPath, JSON.stringify(defaultApiConfig(), null, 2));
+        await this.fs.writeTextAsync(apiPath, JSON.stringify(defaultApiConfig(), null, 2));
         this.logger.info(t('config.createdDefaultApi'));
       }
     }
 
-    // 3. 快速路径：JSON.parse + 迁移 + 默认值合并（不加载 zod）
-    this.setAppConfig(this.readAppFast(appPath));
-    this.setApiConfig(this.readApiFast(apiPath));
+    // 3. 快速路径：异步读 JSON + 迁移 + 默认值合并（不加载 zod）
+    const [appConfig, apiConfig] = await Promise.all([
+      this.readAppFastAsync(appPath),
+      this.readApiFastAsync(apiPath),
+    ]);
+    this.setAppConfig(appConfig);
+    this.setApiConfig(apiConfig);
 
     // 4. 后台完整校验（仅在指纹变化时执行）
-    this.scheduleBackgroundValidation(appPath, apiPath);
+    void this.scheduleBackgroundValidationAsync(appPath, apiPath);
 
     // 5. 文件 watcher 延后启动（不占启动关键路径）
     if (!this.watcherStarted) {
@@ -266,7 +277,10 @@ class ConfigServiceImpl implements ConfigService {
     this.logger.info(t('config.appConfigUpdated', { keys: Object.keys(patch).join(', ') }), {
       keys: Object.keys(patch),
     });
-    this.fs.writeText(join(this.env.configDir, 'config.json'), JSON.stringify(parsed, null, 2));
+    await this.fs.writeTextAsync(
+      join(this.env.configDir, 'config.json'),
+      JSON.stringify(parsed, null, 2),
+    );
     this.applyLocale();
     await this.eventBus.broadcast('config:changed', { which: 'app' });
     this.notifyChange('app');
@@ -285,7 +299,10 @@ class ConfigServiceImpl implements ConfigService {
     const { apiConfigSchema } = await import('./config-schema');
     const parsed = apiConfigSchema.parse(merged);
     this.setApiConfig(parsed as ApiConfig);
-    this.fs.writeText(join(this.env.configDir, 'api.json'), JSON.stringify(parsed, null, 2));
+    await this.fs.writeTextAsync(
+      join(this.env.configDir, 'api.json'),
+      JSON.stringify(parsed, null, 2),
+    );
     await this.eventBus.broadcast('config:changed', { which: 'api' });
     this.notifyChange('api');
   }
@@ -366,8 +383,8 @@ class ConfigServiceImpl implements ConfigService {
   // 内部：快速读取（启动路径，不加载 zod）
   // ========================================================================
 
-  private readAppFast(path: string): AppConfig {
-    const text = this.fs.readText(path);
+  private async readAppFastAsync(path: string): Promise<AppConfig> {
+    const text = await this.fs.readTextAsync(path);
     let raw: unknown;
     try {
       raw = JSON.parse(text);
@@ -380,14 +397,14 @@ class ConfigServiceImpl implements ConfigService {
     migrateLegacyLogLevel(record);
     migrateLegacyShellNaming(record);
     if (migrateLegacyPtcKey(record)) {
-      this.fs.writeText(path, JSON.stringify(record, null, 2));
+      await this.fs.writeTextAsync(path, JSON.stringify(record, null, 2));
     }
     // 缺失字段用默认值补齐（等价于 zod 各层 .default/.prefault 的常规路径）
     return deepMerge(defaultAppConfig(), record) as AppConfig;
   }
 
-  private readApiFast(path: string): ApiConfig {
-    const text = this.fs.readText(path);
+  private async readApiFastAsync(path: string): Promise<ApiConfig> {
+    const text = await this.fs.readTextAsync(path);
     let raw: unknown;
     try {
       raw = JSON.parse(text);
@@ -405,7 +422,7 @@ class ConfigServiceImpl implements ConfigService {
     // 避免旧条目在 UI 上短暂出现，也确保「彻底删除」不依赖后续完整校验。
     if (stripRemovedProviders(raw as Record<string, unknown>)) dirty = true;
     if (dirty) {
-      this.fs.writeText(path, JSON.stringify(raw, null, 2));
+      await this.fs.writeTextAsync(path, JSON.stringify(raw, null, 2));
     }
     return deepMerge(defaultApiConfig(), raw) as ApiConfig;
   }
@@ -415,7 +432,7 @@ class ConfigServiceImpl implements ConfigService {
   // ========================================================================
 
   private async readAndValidateApp(path: string): Promise<AppConfig> {
-    const text = this.fs.readText(path);
+    const text = await this.fs.readTextAsync(path);
     let raw: unknown;
     try {
       raw = JSON.parse(text);
@@ -427,7 +444,7 @@ class ConfigServiceImpl implements ConfigService {
     migrateLegacyLogLevel(raw as Record<string, unknown>);
     migrateLegacyShellNaming(raw as Record<string, unknown>);
     if (migrateLegacyPtcKey(raw as Record<string, unknown>)) {
-      this.fs.writeText(path, JSON.stringify(raw, null, 2));
+      await this.fs.writeTextAsync(path, JSON.stringify(raw, null, 2));
     }
     const { appConfigSchema } = await import('./config-schema');
     const result = appConfigSchema.safeParse(raw);
@@ -441,7 +458,7 @@ class ConfigServiceImpl implements ConfigService {
   }
 
   private async readAndValidateApi(path: string): Promise<ApiConfig> {
-    const text = this.fs.readText(path);
+    const text = await this.fs.readTextAsync(path);
     let raw: unknown;
     try {
       raw = JSON.parse(text);
@@ -452,7 +469,7 @@ class ConfigServiceImpl implements ConfigService {
     }
     if (migrateLegacyApiConfig(raw as Record<string, unknown>)) {
       this.logger.info(t('config.apiConfigMigrated'));
-      this.fs.writeText(path, JSON.stringify(raw, null, 2));
+      await this.fs.writeTextAsync(path, JSON.stringify(raw, null, 2));
     }
     const { apiConfigSchema } = await import('./config-schema');
     const result = apiConfigSchema.safeParse(raw);
@@ -469,8 +486,8 @@ class ConfigServiceImpl implements ConfigService {
    * 后台完整校验：指纹未变化的配置跳过（启动只做一次 JSON.parse + 默认值合并）。
    * 校验失败 → 回退默认配置并广播 config:changed（与 loadDefaults 行为一致）。
    */
-  private scheduleBackgroundValidation(appPath: string, apiPath: string): void {
-    if (this.isFingerprintFresh(appPath, apiPath)) return;
+  private async scheduleBackgroundValidationAsync(appPath: string, apiPath: string): Promise<void> {
+    if (await this.isFingerprintFreshAsync(appPath, apiPath)) return;
     setTimeout(() => {
       void this.validateInBackground(appPath, apiPath);
     }, BACKGROUND_VALIDATION_DELAY_MS);
@@ -480,16 +497,18 @@ class ConfigServiceImpl implements ConfigService {
     return join(this.env.configDir, VALIDATED_MARKER);
   }
 
-  private isFingerprintFresh(appPath: string, apiPath: string): boolean {
+  private async isFingerprintFreshAsync(appPath: string, apiPath: string): Promise<boolean> {
     try {
-      const marker = JSON.parse(this.fs.readText(this.markerPath())) as {
+      const marker = JSON.parse(await this.fs.readTextAsync(this.markerPath())) as {
         version?: number;
         app?: FileStamp;
         api?: FileStamp;
       };
       if (marker.version !== 1 || !marker.app || !marker.api) return false;
-      const app = this.fs.stat(appPath);
-      const api = this.fs.stat(apiPath);
+      const [app, api] = await Promise.all([
+        this.fs.statAsync(appPath),
+        this.fs.statAsync(apiPath),
+      ]);
       if (!app || !api) return false;
       return (
         app.mtimeMs === marker.app.mtimeMs &&
@@ -502,12 +521,14 @@ class ConfigServiceImpl implements ConfigService {
     }
   }
 
-  private writeFingerprint(appPath: string, apiPath: string): void {
-    const app = this.fs.stat(appPath);
-    const api = this.fs.stat(apiPath);
+  private async writeFingerprintAsync(appPath: string, apiPath: string): Promise<void> {
+    const [app, api] = await Promise.all([this.fs.statAsync(appPath), this.fs.statAsync(apiPath)]);
     if (!app || !api) return;
     try {
-      this.fs.writeText(this.markerPath(), JSON.stringify({ version: 1, app, api }, null, 2));
+      await this.fs.writeTextAsync(
+        this.markerPath(),
+        JSON.stringify({ version: 1, app, api }, null, 2),
+      );
     } catch {
       // 指纹写失败只影响下次启动是否重复校验，不影响运行
     }
@@ -523,7 +544,7 @@ class ConfigServiceImpl implements ConfigService {
       this.setAppConfig(app);
       this.setApiConfig(api);
       this.applyLocale();
-      this.writeFingerprint(appPath, apiPath);
+      await this.writeFingerprintAsync(appPath, apiPath);
       this.logger.debug(t('config.backgroundValidationPassed'));
     } catch (err) {
       this.logger.error(t('config.backgroundValidationFailed'), {
@@ -694,6 +715,7 @@ function deepMerge(target: unknown, patch: unknown): unknown {
 
 function createNodeFsOps(): FsOps {
   const fs = require('node:fs');
+  const fsp = require('node:fs/promises');
   const path = require('node:path');
   return {
     exists: (p: string) => {
@@ -717,6 +739,34 @@ function createNodeFsOps(): FsOps {
     stat: (p: string) => {
       try {
         const st = fs.statSync(p);
+        return { mtimeMs: st.mtimeMs, size: st.size };
+      } catch {
+        return null;
+      }
+    },
+    existsAsync: async (p: string) => {
+      try {
+        await fsp.access(p);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    readTextAsync: (p: string) => fsp.readFile(p, 'utf8'),
+    writeTextAsync: async (p: string, content: string) => {
+      await fsp.mkdir(path.dirname(p), { recursive: true });
+      await atomicWriteFileAsync(p, content, { fsync: true });
+    },
+    mkdirAsync: async (p: string) => {
+      await fsp.mkdir(p, { recursive: true });
+    },
+    copyFileAsync: async (src: string, dest: string) => {
+      await fsp.mkdir(path.dirname(dest), { recursive: true });
+      await fsp.copyFile(src, dest);
+    },
+    statAsync: async (p: string) => {
+      try {
+        const st = await fsp.stat(p);
         return { mtimeMs: st.mtimeMs, size: st.size };
       } catch {
         return null;

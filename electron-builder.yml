@@ -48,6 +48,10 @@ win:
 
 nsis:
   artifactName: ${productName}-${version}-win-${arch}-setup.${ext}
+  # 关闭差分更新（项目未启用自动更新）：使 nsis 与 portable 的归档参数一致，
+  # electron-builder 的 AppPackageHelper 可复用同一份 app 压缩包（只压缩一次），
+  # 同时保持 compression: normal 与两个产物不变。
+  differentialPackage: false
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true

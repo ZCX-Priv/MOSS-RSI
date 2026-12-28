@@ -7,8 +7,8 @@
  */
 
 import { stringWidth } from '../ink/string-width';
-import type { TrajKind } from '../view/types';
 import type { Theme } from '../theme';
+import type { TrajKind } from '../view/types';
 
 /**
  * 截断到终端显示宽度，感知 CJK（宽字符占两列）。用于调用方必须精确控制切割的场合：

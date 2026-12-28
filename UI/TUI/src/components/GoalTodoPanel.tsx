@@ -1,7 +1,6 @@
 // UI/TUI/src/components/GoalTodoPanel.tsx
 import React from 'react';
 
-import type { TuiRuntime as Channel } from '../view/contracts/ui-policy';
 import { formatGoalBudget, formatGoalBudgetCompact } from '../channel/goal-command';
 import { t } from '../i18n';
 import type { DOMElement } from '../ink/dom';
@@ -9,8 +8,9 @@ import type { WheelEvent } from '../ink/events/wheel-event';
 import { stringWidth } from '../ink/string-width';
 import { wrapText, wrapTextLines } from '../ink/wrap-text';
 import { primaryComboString } from '../lib/keymap';
-import type { ChannelGoal, TodoPanelItem } from '../view/runtime';
 import { Box, Text, useAnimationFrame } from '../ui';
+import type { TuiRuntime as Channel } from '../view/contracts/ui-policy';
+import type { ChannelGoal, TodoPanelItem } from '../view/runtime';
 import { useTooltip } from './Tooltip';
 
 /** 溢出线之前显示的最大 todo 行数。 */

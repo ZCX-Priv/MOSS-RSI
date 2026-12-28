@@ -87,6 +87,28 @@ function isVisibleOnSomeDisplay(state: WindowState): boolean {
   });
 }
 
+/** 确保窗口位于某个显示器的可见工作区内：离屏（显示器拓扑变化/锁屏唤醒后）则居中移回主显示器。 */
+export function ensureBoundsOnSomeDisplay(win: BrowserWindow): void {
+  if (win.isDestroyed()) return;
+  const bounds = win.getBounds();
+  const state: WindowState = {
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
+  };
+  if (isVisibleOnSomeDisplay(state)) return;
+  const area = screen.getPrimaryDisplay().workArea;
+  const width = Math.min(Math.max(bounds.width, MIN_WIDTH), Math.max(area.width, MIN_WIDTH));
+  const height = Math.min(Math.max(bounds.height, MIN_HEIGHT), Math.max(area.height, MIN_HEIGHT));
+  win.setBounds({
+    x: Math.round(area.x + Math.max(0, (area.width - width) / 2)),
+    y: Math.round(area.y + Math.max(0, (area.height - height) / 2)),
+    width,
+    height,
+  });
+}
+
 function saveWindowState(filePath: string, state: WindowState): void {
   try {
     mkdirSync(dirname(filePath), { recursive: true });
@@ -123,24 +145,53 @@ function buildLoadingTitlebarCss(chrome: GuiInitialChrome, dark: boolean): strin
   return `.gui-loading-titlebar{height:${GUI_TITLEBAR_HEIGHT}px;background:${chrome.color};color:${titleColor};-webkit-app-region:drag;user-select:none}.gui-loading-titlebar-inner{display:flex;align-items:stretch;height:100%;width:min(env(titlebar-area-width,100%),100%);padding-left:4px;box-sizing:border-box}.gui-loading-menu-item{display:flex;align-items:center;height:100%;padding:0 10px;font-size:12px;line-height:1;white-space:nowrap;opacity:.75}`;
 }
 
+/** 内联 logo 缓存：避免 unavailable 页周期性重试时重复读盘转 base64 */
+let cachedLogoDataUrl: { path: string; url: string } | null = null;
+
+/** 读取窗口图标并转 data URL（启动 Loading 页自包含，不依赖尚未就绪的后端静态资源）。 */
+function resolveLogoDataUrl(paths: GuiPaths): string | null {
+  const iconPath = resolveWindowIcon(paths);
+  if (!iconPath) return null;
+  if (cachedLogoDataUrl && cachedLogoDataUrl.path === iconPath) return cachedLogoDataUrl.url;
+  try {
+    const url = `data:image/png;base64,${readFileSync(iconPath).toString('base64')}`;
+    cachedLogoDataUrl = { path: iconPath, url };
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+function buildLoadingLogoHtml(logoUrl: string | null): string {
+  if (!logoUrl) return '';
+  return `<img class="gui-loading-logo" src="${logoUrl}" alt="MOSS" width="80" height="80" draggable="false" />`;
+}
+
 /** 后端尚未就绪时的内联引导页（data URL，不依赖任何自定义协议）。 */
-function buildLoadingDocument(locale: GuiLocale): string {
+function buildLoadingDocument(locale: GuiLocale, logoUrl: string | null): string {
   const chrome = initialGuiThemeChrome();
   const dark = nativeTheme.shouldUseDarkColors;
   const titleColor = dark ? '#fafafa' : '#0a0a0a';
   const statusColor = dark ? '#a1a1aa' : '#71717a';
   const statusText = locale === 'en' ? 'Starting kernel…' : '正在启动内核…';
-  return `<!doctype html><html lang="${locale === 'en' ? 'en' : 'zh-CN'}"><head><meta charset="utf-8" /><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'" /><title>MOSS</title><style>
+  return `<!doctype html><html lang="${locale === 'en' ? 'en' : 'zh-CN'}"><head><meta charset="utf-8" /><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:" /><title>MOSS</title><style>
 html,body{margin:0;height:100%;overflow:hidden;background:${chrome.background};font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
 ${buildLoadingTitlebarCss(chrome, dark)}
-.gui-loading-wrap{height:calc(100% - ${GUI_TITLEBAR_HEIGHT}px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px}
+.gui-loading-wrap{height:calc(100% - ${GUI_TITLEBAR_HEIGHT}px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:24px}
+.gui-loading-logo{width:80px;height:80px;animation:gui-loading-pulse 2s ease-in-out infinite}
 .gui-loading-word{font-size:26px;font-weight:600;letter-spacing:.3em;margin-right:-.3em;line-height:1.5;color:${titleColor}}
 .gui-loading-status{font-size:14px;line-height:1.5;color:${statusColor}}
-</style></head><body>${buildLoadingTitlebar(locale)}<div class="gui-loading-wrap"><div class="gui-loading-word">MOSS</div><div class="gui-loading-status">${statusText}</div></div></body></html>`;
+@keyframes gui-loading-pulse{0%,100%{opacity:1}50%{opacity:.6}}
+@media (prefers-reduced-motion:reduce){.gui-loading-logo{animation:none}}
+</style></head><body>${buildLoadingTitlebar(locale)}<div class="gui-loading-wrap">${buildLoadingLogoHtml(logoUrl)}<div class="gui-loading-word">MOSS</div><div class="gui-loading-status">${statusText}</div></div></body></html>`;
 }
 
 /** 后端迟迟不可用时的提示页（主进程会周期性重试加载后端页面）。 */
-function buildUnavailableDocument(logFile: string, locale: GuiLocale): string {
+function buildUnavailableDocument(
+  logFile: string,
+  locale: GuiLocale,
+  logoUrl: string | null,
+): string {
   const chrome = initialGuiThemeChrome();
   const dark = nativeTheme.shouldUseDarkColors;
   const titleColor = dark ? '#fafafa' : '#0a0a0a';
@@ -149,13 +200,16 @@ function buildUnavailableDocument(logFile: string, locale: GuiLocale): string {
     locale === 'en'
       ? `MOSS kernel unavailable, retrying…<br />Log: ${escapeHtml(logFile)}`
       : `MOSS 内核暂不可用，正在重试…<br />日志：${escapeHtml(logFile)}`;
-  return `<!doctype html><html lang="${locale === 'en' ? 'en' : 'zh-CN'}"><head><meta charset="utf-8" /><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'" /><title>MOSS</title><style>
+  return `<!doctype html><html lang="${locale === 'en' ? 'en' : 'zh-CN'}"><head><meta charset="utf-8" /><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:" /><title>MOSS</title><style>
 html,body{margin:0;height:100%;overflow:hidden;background:${chrome.background};font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
 ${buildLoadingTitlebarCss(chrome, dark)}
-.gui-loading-wrap{height:calc(100% - ${GUI_TITLEBAR_HEIGHT}px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:0 32px;text-align:center}
+.gui-loading-wrap{height:calc(100% - ${GUI_TITLEBAR_HEIGHT}px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:0 32px;text-align:center}
+.gui-loading-logo{width:80px;height:80px;animation:gui-loading-pulse 2s ease-in-out infinite}
 .gui-loading-word{font-size:22px;font-weight:600;letter-spacing:.2em;color:${titleColor}}
 .gui-loading-status{font-size:14px;line-height:1.6;color:${statusColor};word-break:break-all}
-</style></head><body>${buildLoadingTitlebar(locale)}<div class="gui-loading-wrap"><div class="gui-loading-word">MOSS</div><div class="gui-loading-status">${statusHtml}</div></div></body></html>`;
+@keyframes gui-loading-pulse{0%,100%{opacity:1}50%{opacity:.6}}
+@media (prefers-reduced-motion:reduce){.gui-loading-logo{animation:none}}
+</style></head><body>${buildLoadingTitlebar(locale)}<div class="gui-loading-wrap">${buildLoadingLogoHtml(logoUrl)}<div class="gui-loading-word">MOSS</div><div class="gui-loading-status">${statusHtml}</div></div></body></html>`;
 }
 
 function toDataUrl(html: string): string {
@@ -189,6 +243,8 @@ export class WindowManager {
   private readonly extraWins = new Set<BrowserWindow>();
   private readonly chrome: WindowChromeController;
   private quitting = false;
+  /** 用户主动隐藏（关闭到托盘 / 控制通道 hide）：锁屏唤醒自愈不得把用户刻意隐藏的窗口强行弹出 */
+  private hiddenByUser = false;
   private saveTimer: NodeJS.Timeout | null = null;
 
   constructor(options: WindowManagerOptions) {
@@ -283,6 +339,12 @@ export class WindowManager {
     win.webContents.on('did-finish-load', () => {
       this.options.trace.mark('did_finish_load');
     });
+    // 长时间锁屏/挂起恢复后渲染进程可能异常退出：自动重新加载页面，避免窗口变成空壳
+    win.webContents.on('render-process-gone', (_event, details) => {
+      if (this.quitting || details.reason === 'clean-exit') return;
+      console.error('[moss-gui] renderer process gone:', details.reason);
+      if (!win.isDestroyed()) void this.loadWindowPage(win);
+    });
 
     win.webContents.setWindowOpenHandler(({ url }) => {
       if (/^https?:/i.test(url) || /^mailto:/i.test(url)) {
@@ -354,8 +416,9 @@ export class WindowManager {
       return;
     }
 
+    const logoUrl = resolveLogoDataUrl(this.options.paths);
     try {
-      await win.loadURL(toDataUrl(buildLoadingDocument(this.getLocale())));
+      await win.loadURL(toDataUrl(buildLoadingDocument(this.getLocale(), logoUrl)));
     } catch {
       // 加载引导页失败不影响后续后端页面加载
     }
@@ -366,7 +429,9 @@ export class WindowManager {
     if (!ready) {
       try {
         await win.loadURL(
-          toDataUrl(buildUnavailableDocument(this.options.paths.logFile, this.getLocale())),
+          toDataUrl(
+            buildUnavailableDocument(this.options.paths.logFile, this.getLocale(), logoUrl),
+          ),
         );
       } catch {
         // 忽略
@@ -384,7 +449,9 @@ export class WindowManager {
       if (win.isDestroyed()) return;
       try {
         await win.loadURL(
-          toDataUrl(buildUnavailableDocument(this.options.paths.logFile, this.getLocale())),
+          toDataUrl(
+            buildUnavailableDocument(this.options.paths.logFile, this.getLocale(), logoUrl),
+          ),
         );
       } catch {
         // 忽略
@@ -434,21 +501,61 @@ export class WindowManager {
 
   show(): void {
     const win = this.mainWin && !this.mainWin.isDestroyed() ? this.mainWin : this.create();
+    this.hiddenByUser = false;
     if (process.platform === 'darwin') {
       app.dock?.show();
     }
     if (win.isMinimized()) win.restore();
+    win.setSkipTaskbar(false);
+    ensureBoundsOnSomeDisplay(win);
     win.show();
+    win.moveTop();
     win.focus();
   }
 
   hide(): void {
     if (!this.mainWin || this.mainWin.isDestroyed()) return;
+    this.hiddenByUser = true;
     this.chrome.settle(this.mainWin);
     this.saveNow();
     this.mainWin.hide();
     if (process.platform === 'darwin') {
       app.dock?.hide();
+    }
+  }
+
+  /**
+   * 锁屏/唤醒/显示器变化后的窗口自愈：
+   * 隐藏→显示、最小化→恢复、离屏→归位主显示器、渲染进程崩溃→重新加载。
+   */
+  recoverAfterSystemResume(options: { wasVisible?: boolean } = {}): void {
+    if (this.quitting) return;
+    const win = this.mainWin && !this.mainWin.isDestroyed() ? this.mainWin : null;
+    if (!win) {
+      if (options.wasVisible === true || !this.hiddenByUser) this.show();
+      return;
+    }
+    // 用户刻意隐藏到托盘且锁屏前就不可见：只归位窗口，不强行弹出
+    if (this.hiddenByUser && options.wasVisible !== true) {
+      ensureBoundsOnSomeDisplay(win);
+      return;
+    }
+    if (win.isMinimized()) win.restore();
+    ensureBoundsOnSomeDisplay(win);
+    win.setSkipTaskbar(false);
+    if (!win.isVisible()) win.show();
+    win.moveTop();
+    win.focus();
+    if (win.webContents.isCrashed() || win.webContents.getURL() === '') {
+      void this.loadWindowPage(win);
+    }
+  }
+
+  /** 显示器拓扑/分辨率变化：把窗口拉回有效显示器范围。 */
+  revalidateWindowBounds(): void {
+    for (const win of this.getAllWindows()) {
+      if (win.isDestroyed()) continue;
+      ensureBoundsOnSomeDisplay(win);
     }
   }
 

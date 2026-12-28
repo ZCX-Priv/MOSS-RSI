@@ -6,7 +6,7 @@
 //   全量快照（WS tasks.changed / tasks.reordered、PUT reorder 响应、无参 GET /api/tasks）→ applyFullTaskSnapshot。
 // 重连后的兜底刷新由 useWebSocket 负责（restored 时全量快照）。
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
 
 import { api } from '../api/http';
 import { withRetry } from '../lib/retry';
@@ -51,17 +51,20 @@ export function useTasks() {
         try {
           const { tasks, page } = await api.listTasksInGroup(groupId, { limit: TASKS_PAGE_SIZE });
           groupFailedAtRef.current.delete(groupId);
-          setGroupTasks(
-            groupId,
-            tasks,
-            {
-              loaded: true,
-              loading: false,
-              hasMore: page?.hasMore ?? false,
-              total: page?.total ?? tasks.length,
-            },
-            'replace',
-          );
+          // 低优先级写入：避免多分组任务并发到达时同一 tick 重渲染整棵侧边栏阻塞主线程
+          startTransition(() => {
+            setGroupTasks(
+              groupId,
+              tasks,
+              {
+                loaded: true,
+                loading: false,
+                hasMore: page?.hasMore ?? false,
+                total: page?.total ?? tasks.length,
+              },
+              'replace',
+            );
+          });
         } catch (err) {
           console.warn('ensureGroupLoaded failed:', err);
           groupFailedAtRef.current.set(groupId, Date.now());
@@ -133,7 +136,10 @@ export function useTasks() {
         // withRetry：后端内核启动窗口内 agent 引擎未就绪会返回 503，退避重试后无需刷新即可自愈。
         try {
           const requestedAt = Date.now();
-          const { groups } = await withRetry(() => api.listTaskGroups());
+          const { groups } = await withRetry(() => api.listTaskGroups(), {
+            attempts: 3,
+            baseDelayMs: 200,
+          });
           // 快照防倒灌：请求发出后若有更新的 running/error 事件，整份快照会被丢弃
           useStore.getState().applyGroupRuntimeSnapshot(groups, requestedAt);
           // 关键：只有真正的首次加载才清空已物化任务。
@@ -144,11 +150,10 @@ export function useTasks() {
           // 分组快照已到达：侧边栏「总 loading」立即消失，改为各分组自己的首屏加载态
           //（组内 loading 由 ensureGroupLoaded 置 meta.loading 后由分组行渲染）。
           setGroupsLoaded(true);
+          // Splash 放行只需分组列表就绪；展开分组的任务后台渐进加载（不阻塞入场）。
+          useStore.getState().markSidebarReady();
           // 只加载「展开且非空」的分组：折叠分组默认零请求（首次点击展开时才懒加载）。
-          // 展开状态来自后端 TaskGroup.expanded（默认分组缺省展开，其余缺省折叠）。
-          // 必须 await：首屏就绪（Splash 放行）要求「可见分组的第一页已物化」，
-          // 否则 Splash 退场时侧边栏仍是「有分组标题、没有任务」的半空状态。
-          await Promise.all(
+          void Promise.all(
             groups
               .filter((g) => (g.expanded ?? g.id === 'default') && (g.taskCount ?? 0) > 0)
               .map((g) => ensureGroupLoaded(g.id)),
@@ -160,7 +165,10 @@ export function useTasks() {
 
         // 降级：api.listSessions() 适配为 TaskItem[]（attempts 取小值：到达此处多为路由缺失而非瞬时故障）
         try {
-          const { sessions } = await withRetry(() => api.listSessions(), { attempts: 2 });
+          const { sessions } = await withRetry(() => api.listSessions(), {
+            attempts: 2,
+            baseDelayMs: 200,
+          });
           const tasks: TaskItem[] = sessions.map((s) => ({
             id: s.id,
             title: `任务 ${s.id.slice(-6)}`,

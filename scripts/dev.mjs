@@ -11,8 +11,9 @@
 //
 // Ctrl+C 优雅退出，关闭所有子进程。
 
-import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, unlinkSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { readFile, unlink } from 'node:fs/promises';
 import { homedir, uptime } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,15 +28,14 @@ const isWin = process.platform === 'win32';
  * 读取配置端口：优先用户配置 ~/.moss/config/config.json（运行时实际加载的配置），
  * 回退项目 config/config.json。后端若因占用漂移端口，这里会在启动后以 PID 文件为准。
  */
-function readConfiguredPort() {
+async function readConfiguredPort() {
   const candidates = [
     resolve(homedir(), '.moss', 'config', 'config.json'),
     resolve(ROOT, 'config', 'config.json'),
   ];
   for (const p of candidates) {
     try {
-      if (!existsSync(p)) continue;
-      const cfg = JSON.parse(readFileSync(p, 'utf8'));
+      const cfg = JSON.parse(await readFile(p, 'utf8'));
       const port = cfg?.server?.port;
       if (Number.isInteger(port) && port > 0 && port <= 65535) return port;
     } catch {
@@ -55,27 +55,52 @@ function log(tag, msg) {
   console.log(`[${localTime()}] [${tag}] ${msg}`);
 }
 
-function hasBun() {
-  const r = spawnSync('bun', ['--version'], { shell: isWin });
+/** 异步执行命令并收集输出（替代 spawnSync 阻塞调用） */
+function runCapture(command, args, opts = {}) {
+  return new Promise((resolvePromise) => {
+    let stdout = '';
+    let stderr = '';
+    let child;
+    try {
+      child = spawn(command, args, {
+        shell: opts.shell ?? false,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch (err) {
+      resolvePromise({ status: -1, stdout: '', stderr: String(err) });
+      return;
+    }
+    child.stdout?.on('data', (d) => {
+      stdout += d.toString();
+    });
+    child.stderr?.on('data', (d) => {
+      stderr += d.toString();
+    });
+    child.on('error', () => resolvePromise({ status: -1, stdout, stderr }));
+    child.on('close', (code) => resolvePromise({ status: code ?? -1, stdout, stderr }));
+  });
+}
+
+async function hasBun() {
+  const r = await runCapture('bun', ['--version'], { shell: isWin });
   return r.status === 0;
 }
 
-function hasNpx() {
-  const r = spawnSync('npx', ['--version'], { shell: isWin });
+async function hasNpx() {
+  const r = await runCapture('npx', ['--version'], { shell: isWin });
   return r.status === 0;
 }
 
 /**
- * Windows 下将控制台代码页切换为 UTF-8，避免 MOSS 内核的中文日志乱码。
- * 原因：MOSS 日志以 UTF-8 输出，而 cmd.exe 默认代码页为 936（GBK），
- * 终端按 GBK 解码 UTF-8 字节导致乱码（如"收到"变成"鏀跺埌"）。
- * 一次性同步调用，不参与 Ctrl+C 退出，无批处理弹窗副作用。
+ * Windows 下将控制台代码页切换为 UTF-8（异步执行，不阻塞启动）。
  */
-function ensureUtf8Console() {
+async function ensureUtf8Console() {
   if (!isWin) return;
   try {
-    // chcp 是 cmd 内置命令，需经 cmd.exe 执行
-    spawnSync(process.env.ComSpec || 'cmd.exe', ['/c', 'chcp 65001 >nul'], { stdio: 'ignore' });
+    await runCapture(process.env.ComSpec || 'cmd.exe', ['/c', 'chcp 65001 >nul'], {
+      shell: false,
+    });
   } catch {
     // 忽略失败，仅影响日志显示
   }
@@ -88,12 +113,12 @@ function ensureUtf8Console() {
  * 本函数通过读取 bun.cmd 内容提取真实二进制路径，直接 spawn 绕开 cmd.exe 批处理，
  * 从而消除 Ctrl+C 时的"终止批处理操作吗(Y/N)?"弹窗。
  */
-function resolveBunExe() {
+async function resolveBunExe() {
   if (!isWin) return 'bun';
   const candidates = [];
 
   try {
-    const r = spawnSync('where', ['bun'], { encoding: 'utf8' });
+    const r = await runCapture('where', ['bun']);
     if (r.status === 0) {
       const lines = r.stdout
         .split(/\r?\n/)
@@ -107,7 +132,7 @@ function resolveBunExe() {
       const cmd = lines.find((l) => /\.cmd$/i.test(l));
       if (cmd) {
         try {
-          const content = readFileSync(cmd, 'utf8');
+          const content = await readFile(cmd, 'utf8');
           const m =
             content.match(/%~dp0([^"'`\s]*\.(?:exe|cmd))/i) || content.match(/%~dp0([^"'`\s]+)/i);
           if (m) {
@@ -128,7 +153,7 @@ function resolveBunExe() {
     }
 
     // 4) npm root -g 兜底（npm 全局安装目录）
-    const root = spawnSync('npm', ['root', '-g'], { encoding: 'utf8' });
+    const root = await runCapture('npm', ['root', '-g'], { shell: isWin });
     if (root.status === 0 && root.stdout.trim()) {
       const g = root.stdout.trim();
       candidates.push(
@@ -184,9 +209,9 @@ function spawnChild(name, cmd, args, opts = {}) {
   return child;
 }
 
-function startBackend() {
+async function startBackend() {
   log('backend', 'starting (bun --watch)...');
-  if (!hasBun()) {
+  if (!(await hasBun())) {
     log('backend', 'ERROR: bun not found. Install Bun >= 1.1.0 first.');
     process.exit(1);
   }
@@ -198,14 +223,12 @@ function startBackend() {
 
   // 预检残留 PID：若 ~/.moss/moss.pid 记录的进程仍存活，
   // foreground 后端会因单例检测直接退出，提前提示用户清理。
-  checkStalePid();
+  await checkStalePid();
 
   const args = ['run', '--watch', entry, 'start', '--foreground', '--log-level', 'debug'];
 
   // 解析 bun.exe 真实路径，直接 spawn（无 shell 无 cmd.exe）。
-  // 绕开 bun.cmd 批处理中间层——Windows 控制台 Ctrl+C 时执行批处理的 cmd.exe 会弹
-  // "终止批处理操作吗(Y/N)?"，直接 spawn bun.exe 可彻底消除该弹窗。
-  const bunExe = resolveBunExe();
+  const bunExe = await resolveBunExe();
   log('backend', `using bun: ${bunExe}`);
   if (bunExe === 'bun') {
     log('backend', 'Warning: bun 将以 shell 方式启动，Ctrl+C 时可能出现"终止批处理操作吗"提示');
@@ -235,18 +258,18 @@ function startBackend() {
  * ⚠️ 本文件是纯 ESM，无法 import TS，下列判定与 src/utils/pid.ts 的
  * inspectPid / classifyPid / parseTasklistCsv 是等价实现，两处必须同步修改。
  */
-function checkStalePid() {
+async function checkStalePid() {
   const pidFile = resolve(homedir(), '.moss', 'moss.pid');
   if (!existsSync(pidFile)) return;
   let info;
   try {
-    info = JSON.parse(readFileSync(pidFile, 'utf8'));
+    info = JSON.parse(await readFile(pidFile, 'utf8'));
   } catch {
     return;
   }
   if (!info || typeof info.pid !== 'number') return;
 
-  const inspection = inspectPid(info);
+  const inspection = await inspectPid(info);
   if (inspection.isMoss) {
     log('backend', `WARNING: live MOSS process detected (PID ${info.pid}) from ${pidFile}.`);
     log('backend', `  The foreground backend will exit due to single-instance check.`);
@@ -267,7 +290,7 @@ function checkStalePid() {
   }
 
   try {
-    unlinkSync(pidFile);
+    await unlink(pidFile);
     log('backend', `Stale PID file removed: ${pidFile}`);
   } catch (err) {
     log('backend', `WARNING: failed to remove stale PID file: ${err.message}`);
@@ -291,13 +314,11 @@ function parseTasklistCsv(csv) {
   return map;
 }
 
-/** 查询单个 PID 的映像名；查不到返回 null */
-function queryImageName(pid) {
+/** 查询单个 PID 的映像名（异步）；查不到返回 null */
+async function queryImageName(pid) {
   try {
     if (isWin) {
-      const r = spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/NH', '/FO', 'CSV'], {
-        encoding: 'utf8',
-      });
+      const r = await runCapture('tasklist', ['/FI', `PID eq ${pid}`, '/NH', '/FO', 'CSV']);
       return parseTasklistCsv(r.stdout ?? '').get(pid) ?? null;
     }
     process.kill(pid, 0);
@@ -308,9 +329,9 @@ function queryImageName(pid) {
 }
 
 /** 判定 PID 文件记录的是否真为活着的 MOSS（PID 存在 ∧ 映像是运行时 ∧ 未跨重启） */
-function inspectPid(info) {
+async function inspectPid(info) {
   const pid = info.pid;
-  const imageName = queryImageName(pid);
+  const imageName = await queryImageName(pid);
   if (!imageName)
     return { pid, alive: false, isMoss: false, imageName: null, reason: 'not-running' };
   if (!MOSS_IMAGE_NAMES.has(imageName.toLowerCase())) {
@@ -328,18 +349,18 @@ function inspectPid(info) {
   return { pid, alive: true, isMoss: true, imageName, reason: 'ok' };
 }
 
-/** 读取并确认「活着的 MOSS 后端」：返回 { pid, port }，否则 null（stale 清理仍由 checkStalePid 负责） */
-function readLiveBackend() {
+/** 读取并确认「活着的 MOSS 后端」：返回 { pid, port }，否则 null */
+async function readLiveBackend() {
   const pidFile = resolve(homedir(), '.moss', 'moss.pid');
   if (!existsSync(pidFile)) return null;
   let info;
   try {
-    info = JSON.parse(readFileSync(pidFile, 'utf8'));
+    info = JSON.parse(await readFile(pidFile, 'utf8'));
   } catch {
     return null;
   }
   if (!info || typeof info.pid !== 'number') return null;
-  const inspection = inspectPid(info);
+  const inspection = await inspectPid(info);
   if (!inspection.isMoss) return null;
   const rawPort = Number(info.port);
   const port = Number.isInteger(rawPort) && rawPort > 0 && rawPort <= 65535 ? rawPort : null;
@@ -385,38 +406,48 @@ function startFrontend(backendPort) {
 }
 
 let shuttingDown = false;
-function killAll() {
+async function killAll() {
   if (shuttingDown) return;
   shuttingDown = true;
   log('dev', 'shutting down child processes...');
-  for (const c of children) {
-    try {
-      if (isWin) {
-        // Windows: taskkill 子进程树
-        spawnSync('taskkill', ['/PID', String(c.pid), '/T', '/F']);
-      } else {
-        c.kill('SIGTERM');
-      }
-    } catch {
-      // ignore
-    }
-  }
+  await Promise.all(
+    children.map(
+      (c) =>
+        new Promise((resolvePromise) => {
+          try {
+            if (isWin) {
+              const killer = spawn('taskkill', ['/PID', String(c.pid), '/T', '/F'], {
+                windowsHide: true,
+                stdio: 'ignore',
+              });
+              killer.on('error', () => resolvePromise());
+              killer.on('close', () => resolvePromise());
+            } else {
+              c.kill('SIGTERM');
+              resolvePromise();
+            }
+          } catch {
+            resolvePromise();
+          }
+        }),
+    ),
+  );
   process.exit(0);
 }
 
-process.on('SIGINT', killAll);
-process.on('SIGTERM', killAll);
+process.on('SIGINT', () => void killAll());
+process.on('SIGTERM', () => void killAll());
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-/** 读取 PID 文件快照（pid + 实际端口） */
-function readPidSnapshot() {
+/** 读取 PID 文件快照（pid + 实际端口，异步） */
+async function readPidSnapshot() {
   try {
     const pidFile = resolve(homedir(), '.moss', 'moss.pid');
     if (!existsSync(pidFile)) return null;
-    const info = JSON.parse(readFileSync(pidFile, 'utf8'));
+    const info = JSON.parse(await readFile(pidFile, 'utf8'));
     const pid = Number(info?.pid);
     const port = Number(info?.port);
     if (!Number.isInteger(pid) || pid <= 0) return null;
@@ -463,7 +494,7 @@ async function discoverBackendPort(
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       if (exited) return null;
-      const snapshot = readPidSnapshot();
+      const snapshot = await readPidSnapshot();
       const fresh = snapshot !== null && snapshot.pid !== priorPid;
       if (fresh) {
         // 本次启动新写出的 PID 记录：以其中的实际端口为准（可能已漂移）
@@ -482,8 +513,8 @@ async function discoverBackendPort(
 }
 
 async function main() {
-  ensureUtf8Console();
-  const configuredPort = readConfiguredPort();
+  await ensureUtf8Console();
+  const configuredPort = await readConfiguredPort();
   console.log('=========================================');
   console.log(' MOSS Dev');
   console.log(`  Backend: http://127.0.0.1:${configuredPort}（若被占用会自动切换并同步代理）`);
@@ -496,7 +527,7 @@ async function main() {
   console.log('=========================================');
   // 已有活着的 MOSS 后端：直接复用它，不再 spawn 新后端（新后端会因单实例检查退出，
   // 且 discoverBackendPort 在 pid 未变化时会空等 30 秒才启动前端）。
-  const live = readLiveBackend();
+  const live = await readLiveBackend();
   if (live) {
     const port = live.port ?? configuredPort;
     const ready = await isBackendReady(port);
@@ -510,8 +541,8 @@ async function main() {
     return;
   }
 
-  const priorPid = readPidSnapshot()?.pid ?? null;
-  const backendChild = startBackend();
+  const priorPid = (await readPidSnapshot())?.pid ?? null;
+  const backendChild = await startBackend();
   log('dev', 'Waiting for backend to be ready...');
   const backendPort = await discoverBackendPort(configuredPort, priorPid, 30000, backendChild);
   if (backendPort) {

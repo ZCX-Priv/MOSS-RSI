@@ -15,13 +15,13 @@
  */
 import React from 'react';
 
-import type { PluginPanelBundle } from '../../../view/contracts/channel-ui';
 import { getLang, type I18nKey, t } from '../../../i18n';
 import type { DOMElement } from '../../../ink/dom';
 import type { ClickEvent } from '../../../ink/events/click-event';
 import type { ContextMenuEvent } from '../../../ink/events/context-menu-event';
 import { truncateWidth } from '../../../sessions/format';
 import { Box, ScrollBox, type ScrollBoxHandle, Text } from '../../../ui';
+import type { PluginPanelBundle } from '../../../view/contracts/channel-ui';
 import { Divider } from '../../design-system/Divider';
 import { LoadingState } from '../../design-system/LoadingState';
 import { panelStore } from '../panel-store';

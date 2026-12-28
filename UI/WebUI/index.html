@@ -84,116 +84,6 @@
         }
       })();
     </script>
-  </head>
-  <body>
-    <div id="root">
-      <!-- GUI 启动骨架顶栏：Loading 首帧即显示与正式 GuiTitlebar 一致的 32px 顶栏（背景 + 菜单外观），
-           React 挂载后由 GuiTitlebar 无缝接管；非 GUI 环境不显示。 -->
-      <header class="moss-boot-titlebar" aria-hidden="true">
-        <div class="moss-boot-titlebar-inner">
-          <span class="moss-boot-menu"
-            ><span class="moss-boot-label-zh">文件(F)</span
-            ><span class="moss-boot-label-en">File(F)</span></span
-          >
-          <span class="moss-boot-menu"
-            ><span class="moss-boot-label-zh">编辑(E)</span
-            ><span class="moss-boot-label-en">Edit(E)</span></span
-          >
-          <span class="moss-boot-menu"
-            ><span class="moss-boot-label-zh">查看(V)</span
-            ><span class="moss-boot-label-en">View(V)</span></span
-          >
-          <span class="moss-boot-menu"
-            ><span class="moss-boot-label-zh">帮助(H)</span
-            ><span class="moss-boot-label-en">Help(H)</span></span
-          >
-        </div>
-      </header>
-      <!-- 启动加载骨架：主 bundle 加载期间可见（React createRoot().render() 后自动替换）。
-           仅 boot DOM 放在 #root 内（React 接管时替换它）；
-           样式在 #root 外（见下方 <style>），React 接管后持续生效，无样式真空期。 -->
-      <div id="moss-boot">
-        <img class="moss-boot-logo" src="/MOSS.png" alt="MOSS" width="80" height="80" />
-        <div class="moss-boot-wordmark">
-          <span class="moss-boot-word">MOSS</span>
-        </div>
-        <div class="moss-boot-status" id="moss-boot-status">Loading…</div>
-      </div>
-    </div>
-    <script>
-      /* 启动骨架文案按语言显示：优先用户选择快照（moss-locale-choice-fast：auto/zh/en），
-         自动检测优先系统首选语言；无选择快照时兼容旧 moss-locale-fast / moss-locale。
-         须在骨架渲染前同步执行，避免中文界面出现英文 Loading。 */
-      (function () {
-        function detectSystemLanguage() {
-          try {
-            if (window.mossGui && typeof window.mossGui.getInfo === 'function') {
-              var info = window.mossGui.getInfo();
-              var sys = info && info.systemLanguages;
-              if (sys && sys.length) {
-                for (var i = 0; i < sys.length; i++) {
-                  if (typeof sys[i] === 'string' && sys[i]) {
-                    return sys[i].toLowerCase().indexOf('zh') === 0 ? 'zh' : 'en';
-                  }
-                }
-              }
-            }
-          } catch (e) {
-            /* 回退浏览器语言 */
-          }
-          try {
-            var langs =
-              navigator.languages && navigator.languages.length
-                ? navigator.languages
-                : [navigator.language || ''];
-            return String(langs[0] || '')
-              .toLowerCase()
-              .indexOf('zh') === 0
-              ? 'zh'
-              : 'en';
-          } catch (e2) {
-            return 'zh';
-          }
-        }
-        var lang = 'zh';
-        try {
-          var choiceFast = localStorage.getItem('moss-locale-choice-fast');
-          var fast = localStorage.getItem('moss-locale-fast');
-          var legacy = localStorage.getItem('moss-locale');
-          if (choiceFast === 'zh' || choiceFast === 'en') {
-            lang = choiceFast;
-          } else if (choiceFast === 'auto') {
-            lang = detectSystemLanguage();
-          } else if (fast === 'zh' || fast === 'en') {
-            lang = fast;
-          } else if (legacy === 'zh' || legacy === 'en') {
-            lang = legacy;
-          } else {
-            lang = detectSystemLanguage();
-          }
-        } catch (e) {
-          lang = detectSystemLanguage();
-        }
-        document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
-        var el = document.getElementById('moss-boot-status');
-        if (el) el.textContent = lang === 'zh' ? '正在加载' : 'Loading…';
-      })();
-    </script>
-    <script>
-      /* GUI 态：启动骨架已解析，下一帧即 loading 页可见；上报性能里程碑。 */
-      if (window.mossGui && typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(function () {
-          try {
-            window.mossGui.report('boot-skeleton', {
-              at: performance.now(),
-              wall: performance.timeOrigin + performance.now(),
-            });
-          } catch (e) {
-            /* 忽略 */
-          }
-        });
-      }
-    </script>
     <style>
       /* 全局重置与背景兜底：preflight 尚未加载的窗口期内消除 body 默认 margin 白边；
          html 背景始终为主题色，任何瞬间都不露白底。
@@ -333,6 +223,116 @@
         }
       }
     </style>
+  </head>
+  <body>
+    <div id="root">
+      <!-- GUI 启动骨架顶栏：Loading 首帧即显示与正式 GuiTitlebar 一致的 32px 顶栏（背景 + 菜单外观），
+           React 挂载后由 GuiTitlebar 无缝接管；非 GUI 环境不显示。 -->
+      <header class="moss-boot-titlebar" aria-hidden="true">
+        <div class="moss-boot-titlebar-inner">
+          <span class="moss-boot-menu"
+            ><span class="moss-boot-label-zh">文件(F)</span
+            ><span class="moss-boot-label-en">File(F)</span></span
+          >
+          <span class="moss-boot-menu"
+            ><span class="moss-boot-label-zh">编辑(E)</span
+            ><span class="moss-boot-label-en">Edit(E)</span></span
+          >
+          <span class="moss-boot-menu"
+            ><span class="moss-boot-label-zh">查看(V)</span
+            ><span class="moss-boot-label-en">View(V)</span></span
+          >
+          <span class="moss-boot-menu"
+            ><span class="moss-boot-label-zh">帮助(H)</span
+            ><span class="moss-boot-label-en">Help(H)</span></span
+          >
+        </div>
+      </header>
+      <!-- 启动加载骨架：主 bundle 加载期间可见（React createRoot().render() 后自动替换）。
+           仅 boot DOM 放在 #root 内（React 接管时替换它）；
+           关键样式已前置到 <head>（见上方 <style>），首帧即生效，消除无样式闪烁（FOUC）。 -->
+      <div id="moss-boot">
+        <img class="moss-boot-logo" src="/MOSS.png" alt="MOSS" width="80" height="80" />
+        <div class="moss-boot-wordmark">
+          <span class="moss-boot-word">MOSS</span>
+        </div>
+        <div class="moss-boot-status" id="moss-boot-status">Loading…</div>
+      </div>
+    </div>
+    <script>
+      /* 启动骨架文案按语言显示：优先用户选择快照（moss-locale-choice-fast：auto/zh/en），
+         自动检测优先系统首选语言；无选择快照时兼容旧 moss-locale-fast / moss-locale。
+         须在骨架渲染前同步执行，避免中文界面出现英文 Loading。 */
+      (function () {
+        function detectSystemLanguage() {
+          try {
+            if (window.mossGui && typeof window.mossGui.getInfo === 'function') {
+              var info = window.mossGui.getInfo();
+              var sys = info && info.systemLanguages;
+              if (sys && sys.length) {
+                for (var i = 0; i < sys.length; i++) {
+                  if (typeof sys[i] === 'string' && sys[i]) {
+                    return sys[i].toLowerCase().indexOf('zh') === 0 ? 'zh' : 'en';
+                  }
+                }
+              }
+            }
+          } catch (e) {
+            /* 回退浏览器语言 */
+          }
+          try {
+            var langs =
+              navigator.languages && navigator.languages.length
+                ? navigator.languages
+                : [navigator.language || ''];
+            return String(langs[0] || '')
+              .toLowerCase()
+              .indexOf('zh') === 0
+              ? 'zh'
+              : 'en';
+          } catch (e2) {
+            return 'zh';
+          }
+        }
+        var lang = 'zh';
+        try {
+          var choiceFast = localStorage.getItem('moss-locale-choice-fast');
+          var fast = localStorage.getItem('moss-locale-fast');
+          var legacy = localStorage.getItem('moss-locale');
+          if (choiceFast === 'zh' || choiceFast === 'en') {
+            lang = choiceFast;
+          } else if (choiceFast === 'auto') {
+            lang = detectSystemLanguage();
+          } else if (fast === 'zh' || fast === 'en') {
+            lang = fast;
+          } else if (legacy === 'zh' || legacy === 'en') {
+            lang = legacy;
+          } else {
+            lang = detectSystemLanguage();
+          }
+        } catch (e) {
+          lang = detectSystemLanguage();
+        }
+        document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+        var el = document.getElementById('moss-boot-status');
+        if (el) el.textContent = lang === 'zh' ? '正在加载' : 'Loading…';
+      })();
+    </script>
+    <script>
+      /* GUI 态：启动骨架已解析，下一帧即 loading 页可见；上报性能里程碑。 */
+      if (window.mossGui && typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(function () {
+          try {
+            window.mossGui.report('boot-skeleton', {
+              at: performance.now(),
+              wall: performance.timeOrigin + performance.now(),
+            });
+          } catch (e) {
+            /* 忽略 */
+          }
+        });
+      }
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

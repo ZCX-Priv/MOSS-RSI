@@ -24,6 +24,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import {
+  open as openAsync,
+  realpath as realpathAsync,
   rename as renameAsync,
   unlink as unlinkAsync,
   writeFile as writeFileAsync,
@@ -151,13 +153,40 @@ export function atomicWriteFile(
 
 /**
  * 原子写入（异步版）：tmp + rename，不阻塞事件循环。
- * 用于高频/大体积的运行时数据（如终端历史 JSON）；不保留 BOM/权限（调用方均为内部数据文件）。
+ * 用于高频/大体积的运行时数据（如终端历史 JSON、任务/会话 JSON）；
+ * 不保留 BOM/权限（调用方均为内部数据文件）。可选 fsync 持久化刷盘。
  */
-export async function atomicWriteFileAsync(filePath: string, data: string | Buffer): Promise<void> {
-  const realPath = resolveRealPath(filePath);
+export async function atomicWriteFileAsync(
+  filePath: string,
+  data: string | Buffer,
+  options: { fsync?: boolean } = {},
+): Promise<void> {
+  let realPath = filePath;
+  try {
+    realPath = await realpathAsync(filePath);
+  } catch {
+    // 文件不存在（新建）时使用原路径
+  }
   const tmpPath = buildTmpPath(realPath);
   try {
     await writeFileAsync(tmpPath, data);
+    if (options.fsync === true) {
+      let handle: Awaited<ReturnType<typeof openAsync>> | null = null;
+      try {
+        handle = await openAsync(tmpPath, 'r');
+        await handle.sync();
+      } catch {
+        // fsync 失败不致命（某些文件系统不支持），继续
+      } finally {
+        if (handle !== null) {
+          try {
+            await handle.close();
+          } catch {
+            /* 静默 */
+          }
+        }
+      }
+    }
     try {
       await renameAsync(tmpPath, realPath);
     } catch (err) {

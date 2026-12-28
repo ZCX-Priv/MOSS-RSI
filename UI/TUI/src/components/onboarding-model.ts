@@ -7,8 +7,8 @@
  *
  * @module moss-tui/components/onboardingModel
  */
-import type { LlmModelInfo, LlmProviderInfo } from '../view/contracts/channel-view';
 import { t } from '../i18n';
+import type { LlmModelInfo, LlmProviderInfo } from '../view/contracts/channel-view';
 
 /** 引导的四个配置域，按"先解决拦路的事、再解决好不好看、最后解决怎么用"排。 */
 export const ONBOARDING_STEPS = ['access', 'look', 'model', 'keys'] as const;

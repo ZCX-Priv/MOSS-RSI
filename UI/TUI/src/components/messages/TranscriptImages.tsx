@@ -7,10 +7,10 @@ import {
   TERMINAL_IMAGE_PREVIEW_MAX_BYTES,
   TERMINAL_IMAGE_PREVIEW_MAX_EDGE,
 } from '../../ink/terminal-image';
-import { cleanRenderText } from '../../view/sanitize';
-import type { TranscriptImage } from '../../view/transcript-images';
 import { getImageBacking, subscribeImageBacking } from '../../tui-display-prefs';
 import { Box, Image, Text, useTerminalImages, useTerminalSize } from '../../ui';
+import { cleanRenderText } from '../../view/sanitize';
+import type { TranscriptImage } from '../../view/transcript-images';
 import { useTerminalBackground } from '../design-system/ThemeProvider';
 import { makeDecodeTier } from './transcript-image-decode';
 

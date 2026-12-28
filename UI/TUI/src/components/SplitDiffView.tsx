@@ -6,7 +6,6 @@ import React from 'react';
 
 import { stringWidth } from '../ink/string-width';
 import type { Color } from '../ink/styles';
-import type { ToolFileDiff } from '../view/runtime';
 import { type CliHighlight, getCliHighlightPromise } from '../terminal-utils/cli-highlight';
 import {
   highlightLines,
@@ -14,6 +13,7 @@ import {
   syntaxThemeSignature,
 } from '../terminal-utils/syntax-runs';
 import { Box, Text } from '../ui';
+import type { ToolFileDiff } from '../view/runtime';
 // 向后兼容的重新导出：复现脚本从
 // 此模块的旧归属。
 export { chalkFromToken } from '../terminal-utils/syntax-theme';

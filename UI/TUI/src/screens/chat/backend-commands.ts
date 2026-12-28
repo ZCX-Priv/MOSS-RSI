@@ -1,7 +1,7 @@
 // UI/TUI/src/screens/chat/backend-commands.ts
+import { t } from '../../i18n';
 import type { BackendChannelsHost, BackendModesHost } from '../../view/contracts/channel-ui';
 import type { BackendModeOption } from '../../view/contracts/channel-view';
-import { t } from '../../i18n';
 import type { ChatOverlay } from '../chat-overlay';
 
 export function channelMapLines(snapshot: ReturnType<BackendChannelsHost['snapshot']>): string[] {

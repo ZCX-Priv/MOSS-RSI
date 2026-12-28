@@ -18,6 +18,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { readFile as readFileAsync } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 interface ToolJournalRecord {
@@ -57,23 +58,13 @@ export function appendToolResultJournal(filePath: string, record: ToolJournalRec
   appendFileSync(filePath, `${JSON.stringify(record)}\n`, 'utf8');
 }
 
-/**
- * 读取 journal：坏行/空行跳过，同一 toolCallId 后写覆盖前写。
- * 文件不存在返回空 Map。
- */
-export function readToolResultJournal(filePath: string): {
+/** 解析 journal 文本：坏行/空行跳过，同一 toolCallId 后写覆盖前写 */
+function parseToolResultJournal(text: string): {
   records: Map<string, ToolJournalRecord>;
   badLines: number;
 } {
   const records = new Map<string, ToolJournalRecord>();
   let badLines = 0;
-  if (!existsSync(filePath)) return { records, badLines };
-  let text = '';
-  try {
-    text = readFileSync(filePath, 'utf8');
-  } catch {
-    return { records, badLines: 1 };
-  }
   for (const line of text.split(/\r?\n/)) {
     const trimmed = line.trim();
     if (trimmed === '') continue;
@@ -108,6 +99,41 @@ export function readToolResultJournal(filePath: string): {
     }
   }
   return { records, badLines };
+}
+
+/**
+ * 读取 journal：坏行/空行跳过，同一 toolCallId 后写覆盖前写。
+ * 文件不存在返回空 Map。
+ */
+export function readToolResultJournal(filePath: string): {
+  records: Map<string, ToolJournalRecord>;
+  badLines: number;
+} {
+  if (!existsSync(filePath)) return { records: new Map(), badLines: 0 };
+  let text = '';
+  try {
+    text = readFileSync(filePath, 'utf8');
+  } catch {
+    return { records: new Map(), badLines: 1 };
+  }
+  return parseToolResultJournal(text);
+}
+
+/** 读取 journal（异步版）：会话首屏加载使用，避免同步读大 journal 阻塞事件循环 */
+export async function readToolResultJournalAsync(filePath: string): Promise<{
+  records: Map<string, ToolJournalRecord>;
+  badLines: number;
+}> {
+  let text: string;
+  try {
+    text = await readFileAsync(filePath, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { records: new Map(), badLines: 0 };
+    }
+    return { records: new Map(), badLines: 1 };
+  }
+  return parseToolResultJournal(text);
 }
 
 /** 截断 journal（会话已安全落盘） */

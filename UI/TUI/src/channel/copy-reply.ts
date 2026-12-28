@@ -21,8 +21,8 @@
  * 快照（`TuiRuntime.rows` 返回分离的冻结副本，因此重新扫描恢复前的数组永远
  * 看不到恢复出的文本）。只有仍无法恢复的回复才被拒绝。
  */
-import type { ChatRow } from '../view/contracts/channel-view';
 import { stripNarration } from '../lib/narration';
+import type { ChatRow } from '../view/contracts/channel-view';
 
 /** 一条可复制的助手回复，按时间顺序排列。 */
 interface AssistantReply {

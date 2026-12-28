@@ -391,7 +391,8 @@ npm run docs:openapi   # 生成 OpenAPI 契约
   - macOS：`MOSS-<version>-mac-<arch>.zip`（便携压缩包）、`MOSS-<version>-mac-<arch>.dmg`（安装镜像）。
   - Linux：`MOSS-<version>-linux-x64.AppImage`（便携可执行）、`MOSS-<version>-linux-x64.deb`（安装包）。
 - 构建当前运行平台；跨平台产物由 `.github/workflows/gui.yml` 的 Windows/macOS/Linux 矩阵分别执行 `npm run build` 生成。
-- 注意事项：GUI 暂存阶段会在 `build/gui/resources/moss` 执行 `npm ci --omit=dev --ignore-scripts`（首次需要网络或 npm 缓存）；`release/` 每次打包前会被清空；Windows 按 `electron-builder.yml` 的 `signAndEditExecutable: false` 跳过 rcedit 与代码签名，产物为未签名可执行文件。
+- 构建过程显示总进度条（TTY 单行刷新；`MOSS_BUILD_PLAIN=1` 或 CI 环境逐行输出；`MOSS_BUILD_VERBOSE=1` 透传子进程完整日志）。
+- 注意事项：GUI 暂存阶段会在 `build/gui/resources/moss` 执行 `npm ci --omit=dev --ignore-scripts`（stamp 命中时自动跳过；首次需要网络或 npm 缓存），并清理 `node_modules` 中的 source map 与 officeparser 浏览器 bundle 以减小压缩体积；Windows 打包关闭差分更新（`differentialPackage: false`）使 NSIS 与便携版复用同一份 7z 应用归档（只压缩一次），同时保持 `compression: normal` 与两个产物；`release/` 每次打包前会被清空；Windows 按 `electron-builder.yml` 的 `signAndEditExecutable: false` 跳过 rcedit 与代码签名，产物为未签名可执行文件。
 
 ## 扩展体系
 

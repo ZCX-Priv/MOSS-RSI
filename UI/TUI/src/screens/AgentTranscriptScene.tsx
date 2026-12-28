@@ -24,8 +24,8 @@ import {
 } from '../components/messages/TranscriptLeaves';
 import { ExitButton } from '../components/SubagentDashboard';
 import { t } from '../i18n';
-import type { SubagentState } from '../view/subagents';
 import { Box, ScrollBox, type ScrollBoxHandle, Text, useInput, useTerminalSize } from '../ui';
+import type { SubagentState } from '../view/subagents';
 
 /** 工作台轨道仅在宽终端上出现；低于此宽度时视图
  *  为单记录列。 */

@@ -13,7 +13,7 @@
 //   不再闪骨架屏；无缓存才走首屏分页 + 骨架屏。
 
 import type { RefObject } from 'react';
-import { useCallback, useEffect, useRef } from 'react';
+import { startTransition, useCallback, useEffect, useRef } from 'react';
 
 import { api } from '../api/http';
 import { wsClient } from '../api/ws';
@@ -112,6 +112,10 @@ const STREAM_IDLE_RECONCILE_MS = 10_000;
  * 覆盖「发送后后端注册 run 的竞态」与「长工具执行期间无流式分片」的两种情况。
  */
 const RUN_STALE_GRACE_MS = 90_000;
+/** 尾部补齐占用视为陈旧的上限（ms）：超过后允许新的补齐尝试，避免永久被旧调用挡住 */
+const CATCHUP_BUSY_STALE_MS = 25_000;
+/** 尾部补齐 syncing 状态兜底上限（ms）：极端悬挂时也不让状态胶囊永久停在「正在同步最新消息…」 */
+const CATCHUP_SYNC_GUARD_MS = 25_000;
 
 export function useSessionHistory(
   taskId: string,
@@ -121,11 +125,11 @@ export function useSessionHistory(
   /** 已请求过首屏的会话（避免重复拉取；切换会话时重置） */
   const loadedRef = useRef<string | null>(null);
   /**
-   * 会话级「尾部补齐」串行化（按 sessionId 分组）。
+   * 会话级「尾部补齐」串行化（按 sessionId 分组，值为本次补齐开始时刻）。
    * 之前是全局 boolean：上一会话的补齐在途时，新会话的 catchUpTail 直接 return，
    * 导致切换后长时间等不到尾部对齐（「切换 session 加载半天」的根因之一）。
    */
-  const catchupBusyRef = useRef<Set<string>>(new Set());
+  const catchupBusyRef = useRef<Map<string, number>>(new Map());
   /** 预取串行化（按会话）与游标 */
   const prefetchBusyRef = useRef<Set<string>>(new Set());
   const prefetchCursorRef = useRef<Map<string, number>>(new Map());
@@ -150,11 +154,24 @@ export function useSessionHistory(
 
   /** 尾部增量补齐：把本地流式草稿替换为服务端正式消息（一轮结束 / 重连后） */
   const catchUpTail = useCallback(async (sessionId: string, dropStreaming: boolean) => {
-    // 按会话串行：不同会话可并发补齐，互不阻塞
-    if (catchupBusyRef.current.has(sessionId)) return;
-    catchupBusyRef.current.add(sessionId);
+    // 按会话串行：不同会话可并发补齐，互不阻塞。
+    // 陈旧占用（超过 25s 仍未释放，例如极端网络悬挂）自动视为失效，允许本次重新补齐。
+    const now = Date.now();
+    const busySince = catchupBusyRef.current.get(sessionId);
+    if (busySince !== undefined && now - busySince < CATCHUP_BUSY_STALE_MS) return;
+    const startedAt = now;
+    catchupBusyRef.current.set(sessionId, startedAt);
     // 状态胶囊提示「正在同步最新消息…」（一轮结束 / 重连对齐期间可见）
     useStore.getState().setSyncing(sessionId, true);
+    let inFlight = true;
+    // 兜底：即使请求极端悬挂，也不让 syncing 状态胶囊永久卡住
+    const guard = setTimeout(() => {
+      if (!inFlight) return;
+      if (catchupBusyRef.current.get(sessionId) === startedAt) {
+        catchupBusyRef.current.delete(sessionId);
+        useStore.getState().setSyncing(sessionId, false);
+      }
+    }, CATCHUP_SYNC_GUARD_MS);
     try {
       flushPending();
       const st = useStore.getState();
@@ -192,8 +209,13 @@ export function useSessionHistory(
         { dropStreaming, dropStreamingIds: streamingBeforeFetch },
       );
     } finally {
-      useStore.getState().setSyncing(sessionId, false);
-      catchupBusyRef.current.delete(sessionId);
+      inFlight = false;
+      clearTimeout(guard);
+      // 仅当仍持有本次占用时清理（陈旧调用不得清掉新调用的 syncing 标志）
+      if (catchupBusyRef.current.get(sessionId) === startedAt) {
+        catchupBusyRef.current.delete(sessionId);
+        useStore.getState().setSyncing(sessionId, false);
+      }
     }
   }, []);
 
@@ -290,7 +312,7 @@ export function useSessionHistory(
   const reconcileFromState = useCallback(
     async (
       sessionId: string,
-      opts?: { allowIdleConverge?: boolean; idleGraceMs?: number },
+      opts?: { allowIdleConverge?: boolean; idleGraceMs?: number; skipTailCatchUp?: boolean },
     ): Promise<void> => {
       let state: SessionState;
       try {
@@ -382,8 +404,10 @@ export function useSessionHistory(
       if (state.lastRunStats) st.setRunStats(sessionId, state.lastRunStats);
 
       // ⑤ 游标校正：断线期间后端可能新增了消息（本地 newestIndex 落后 → 补尾部）
+      // skipTailCatchUp：缺口自愈（resync）只依赖 liveDraft，不做完整历史尾部补齐，
+      // 避免长任务期间因反复丢帧触发重复的大规模历史拉取（syncing 长期点亮）。
       const meta = st.historyMetaBySession[sessionId];
-      if (meta && state.newestIndex > meta.newestIndex) {
+      if (!opts?.skipTailCatchUp && meta && state.newestIndex > meta.newestIndex) {
         await catchUpTail(sessionId, false);
       }
       // 对齐动作结束（无论是否带回草稿）：释放 resync 冷却标记，后续缺口仍能再次对齐
@@ -396,12 +420,19 @@ export function useSessionHistory(
   const fetchFirstPage = useCallback(async (sid: string) => {
     const localCount = () => useStore.getState().messagesBySession[sid]?.length ?? 0;
     // withRetry：引擎未就绪返回 503 时退避重试；下方循环处理「服务端已就绪但消息尚未持久化」的空结果
-    let resp = await withRetry(() => api.getSessionHistory(sid, { limit: HISTORY_PAGE_SIZE }));
+    const retryOpts = { attempts: 3, baseDelayMs: 200 };
+    let resp = await withRetry(
+      () => api.getSessionHistory(sid, { limit: HISTORY_PAGE_SIZE }),
+      retryOpts,
+    );
     for (let attempt = 0; attempt < 2; attempt++) {
       if (!((resp.page?.total ?? resp.messages.length) === 0 && localCount() > 0)) break;
       diag('first-page-empty-retry', { sid, attempt });
       await new Promise<void>((resolve) => setTimeout(resolve, FIRST_PAGE_RETRY_DELAY_MS));
-      resp = await withRetry(() => api.getSessionHistory(sid, { limit: HISTORY_PAGE_SIZE }));
+      resp = await withRetry(
+        () => api.getSessionHistory(sid, { limit: HISTORY_PAGE_SIZE }),
+        retryOpts,
+      );
     }
     return resp;
   }, []);
@@ -460,49 +491,70 @@ export function useSessionHistory(
         window.setTimeout(() => prefetchOlder(taskId, HISTORY_PREFETCH_PAGES), 500);
       } else {
         st0.patchHistoryMeta(taskId, { loaded: false, loadingBefore: false });
-        // ① 首屏历史（分页，仅末页；空结果重试等待持久化可见）+ 压缩卡：
-        //    两者并行拉取后**合并为一次 store 写入**。压缩卡原先走独立异步链，会在记录
-        //    渲染完成之后才插入并整体重排（用户看到的「卡片迟到 / 移位」），且 tail 合并的
-        //    localOnly 会把卡片追加到末尾再由 sort 纠正（二次位移）。合并写入后首帧即含卡片。
-        void Promise.all([fetchFirstPage(taskId), api.getCompactions(taskId).catch(() => null)])
-          .then(([resp, compactions]) => {
-            const serverIds = new Set(resp.messages.map((m) => m.id));
-            const cards: TaskMessage[] = (compactions?.compactions ?? [])
-              .filter((c) => !serverIds.has(`compaction_${c.id}`))
-              .map((c) => ({
-                id: `compaction_${c.id}`,
-                role: 'assistant' as const,
-                content: c.summary,
-                timestamp: c.at,
-                compaction: c,
-              }));
-            // 按时间序合并：mergeHistory('tail') 保留传入顺序（resolved 原序），
-            // 故卡片首帧就落在正确位置，不再有第二次插入 / 整体重排。
-            const merged = [...resp.messages, ...cards].sort(
-              (a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp),
-            );
-            useStore.getState().mergeHistory(
-              taskId,
-              merged,
-              'tail',
-              resp.page ?? {
-                total: resp.messages.length,
-                oldestIndex: 0,
-                newestIndex: resp.messages.length - 1,
-                hasMoreBefore: false,
-              },
-            );
+        // ① 首屏历史（分页，仅末页；空结果重试等待持久化可见）：
+        //    先合并消息并标记 loaded（Splash 据此放行），压缩卡片独立后台加载，不阻塞入场。
+        void fetchFirstPage(taskId)
+          .then((resp) => {
+            // 低优先级写入消息（startTransition）：让 Splash 淡出/窗口输入优先响应
+            startTransition(() => {
+              useStore.getState().mergeHistory(
+                taskId,
+                resp.messages,
+                'tail',
+                resp.page ?? {
+                  total: resp.messages.length,
+                  oldestIndex: 0,
+                  newestIndex: resp.messages.length - 1,
+                  hasMoreBefore: false,
+                },
+              );
+            });
             if (resp.permissionMode)
               useStore.getState().setPermissionMode(resp.permissionMode, taskId);
             if (resp.autoModel) useStore.getState().setAutoModel(taskId, resp.autoModel);
             if (resp.lastRunStats) useStore.getState().setRunStats(taskId, resp.lastRunStats);
-            // 首屏就绪后延迟预取更早历史：首屏渲染阶段可能已有一次实时 loadOlder 在途，
-            // 立即预取会用同一 before 游标重复拉取（实测并发两个请求 0.6+0.8MB）。
-            // 500ms 后 meta.oldestIndex 已被那次加载推进，预取自然落到更早的一页。
+            // 首屏就绪后延迟预取更早历史
             window.setTimeout(() => prefetchOlder(taskId, HISTORY_PREFETCH_PAGES), 500);
+            // 压缩卡片后台加载（3s 超时，失败静默）：到达后再合并进消息列表
+            void api
+              .getCompactions(taskId)
+              .catch(() => null)
+              .then((compactions) => {
+                if (!compactions) return;
+                const st = useStore.getState();
+                const current = st.messagesBySession[taskId] ?? [];
+                const existingIds = new Set(current.map((m) => m.id));
+                const cards: TaskMessage[] = (compactions.compactions ?? [])
+                  .filter((c) => !existingIds.has(`compaction_${c.id}`))
+                  .map((c) => ({
+                    id: `compaction_${c.id}`,
+                    role: 'assistant' as const,
+                    content: c.summary,
+                    timestamp: c.at,
+                    compaction: c,
+                  }));
+                if (cards.length === 0) return;
+                const meta = st.historyMetaBySession[taskId];
+                const merged = [...current, ...cards];
+                startTransition(() => {
+                  useStore.getState().mergeHistory(
+                    taskId,
+                    merged,
+                    'tail',
+                    meta
+                      ? {
+                          total: meta.total + cards.length,
+                          oldestIndex: meta.oldestIndex,
+                          newestIndex: meta.newestIndex + cards.length,
+                          hasMoreBefore: meta.hasMoreBefore,
+                        }
+                      : undefined,
+                  );
+                });
+              });
           })
           .catch(() => {
-            // 后端未就绪 / 会话不存在：静默（保持空态）
+            // 后端未就绪 / 会话不存在：静默（保持空态）并放行 Splash
             useStore.getState().patchHistoryMeta(taskId, { loaded: true });
           });
       }
@@ -618,7 +670,11 @@ export function useSessionHistory(
       if (sessionId !== taskId) return;
       // 出现缺口（分片丢失 / 乱序）或终态 runId 不一致：用后端权威状态重建该消息内容，
       // 并按 running/runId 对齐；后端已空闲时允许收敛本地生成态（否则永久停在旧 run）。
-      void reconcileFromState(sessionId, { allowIdleConverge: true }).catch(() => {});
+      // 缺口自愈只依赖 /state 的 liveDraft，不做完整历史尾部补齐（完整补齐在一轮结束/重连时做）。
+      void reconcileFromState(sessionId, {
+        allowIdleConverge: true,
+        skipTailCatchUp: true,
+      }).catch(() => {});
     });
 
     const unsubInvalidated = onHistoryInvalidated((sessionId) => {
@@ -736,15 +792,19 @@ export function useSessionHistory(
   // ==========================================================================
   const wsStatus = useStore((s) => s.wsStatus);
   const prevStatusRef = useRef(wsStatus);
+  /** 是否已经历过首次 open（粘性标记：区分「首次连接成功」与「断线后重连成功」） */
+  const hasOpenedOnceRef = useRef(false);
   useEffect(() => {
     const prev = prevStatusRef.current;
     prevStatusRef.current = wsStatus;
     if (!taskId) return;
-    if (wsStatus === 'open' && prev !== 'open' && prev !== 'connecting') {
+    // 断线重连路径是 closed/error → connecting → open：按「非首次 open」判定重连成功
+    if (wsStatus === 'open' && prev !== 'open' && hasOpenedOnceRef.current) {
       // 断线后重连成功：重订阅 + 全量对齐
       wsClient.subscribeSession(taskId);
       void reconcileFromState(taskId).catch(() => {});
     }
+    if (wsStatus === 'open') hasOpenedOnceRef.current = true;
   }, [wsStatus, taskId, reconcileFromState]);
 
   // ==========================================================================

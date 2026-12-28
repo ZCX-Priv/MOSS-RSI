@@ -3,23 +3,34 @@
 // 持久化：~/.moss/agents.json（旧 ~/.moss/agenteam.json 启动时安全迁移）。
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFile as readFileAsync } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { t } from '../../core/i18n';
 import type { Environment, Logger } from '../../core/types';
-import { buildTemplateAgents } from './templates';
+import { buildTemplateAgentsAsync } from './templates';
 import type { AgentDetail, AgentItem, AgentRegistry, AgentsStoreData } from './types';
 
 export class AgentRegistryImpl implements AgentRegistry {
   private readonly storePath: string;
   private readonly logger: Logger;
-  private data: AgentsStoreData;
+  private readonly env: Environment;
+  private data: AgentsStoreData = {
+    version: 1,
+    defaultAgentId: 'agent',
+    agents: [],
+  };
 
   constructor(env: Environment, logger: Logger) {
     this.storePath = join(env.dataDir, 'agents.json');
     this.logger = logger;
-    this.migrateLegacyStore(env);
-    this.data = this.load(env);
+    this.env = env;
+  }
+
+  /** 异步初始化：迁移旧存储 + 读取 agents.json + 合并内置模板（不阻塞事件循环） */
+  async init(): Promise<void> {
+    this.migrateLegacyStore(this.env);
+    this.data = await this.loadAsync(this.env);
   }
 
   /**
@@ -41,7 +52,7 @@ export class AgentRegistryImpl implements AgentRegistry {
     }
   }
 
-  private load(env: Environment): AgentsStoreData {
+  private async loadAsync(env: Environment): Promise<AgentsStoreData> {
     const defaultData: AgentsStoreData = {
       version: 1,
       defaultAgentId: 'agent',
@@ -57,8 +68,9 @@ export class AgentRegistryImpl implements AgentRegistry {
       ],
     };
 
+    const templates = await buildTemplateAgentsAsync(env);
     try {
-      const raw = readFileSync(this.storePath, 'utf8');
+      const raw = await readFileAsync(this.storePath, 'utf8');
       const parsed = JSON.parse(raw) as AgentsStoreData;
       if (!parsed.agents || !Array.isArray(parsed.agents)) return defaultData;
       // 确保内置 Agent 存在
@@ -66,8 +78,7 @@ export class AgentRegistryImpl implements AgentRegistry {
         parsed.agents.unshift(defaultData.agents[0]);
       }
       // 合并内置模板 agent：内置模板不可 UI 编辑，启动时无条件刷新为最新模板定义
-      // （提示词 / 工具白名单 / maxTurns 随 agent/ 与 templates.ts 更新）
-      for (const template of buildTemplateAgents(env)) {
+      for (const template of templates) {
         const index = parsed.agents.findIndex((a) => a.id === template.id);
         if (index < 0) {
           parsed.agents.push(template);
@@ -91,7 +102,7 @@ export class AgentRegistryImpl implements AgentRegistry {
       return parsed;
     } catch {
       // 文件不存在/损坏：默认数据 + 内置模板
-      defaultData.agents.push(...buildTemplateAgents(env));
+      defaultData.agents.push(...templates);
       return defaultData;
     }
   }

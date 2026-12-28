@@ -11,7 +11,6 @@
  */
 import React from 'react';
 
-import type { TimelineView } from '../../../view/contracts/channel-view';
 import { cleanRenderText } from '../../../channel/sanitize';
 import {
   flattenTimeline,
@@ -23,6 +22,7 @@ import {
   timelineHasContent,
 } from '../../../channel/timeline';
 import { Box, Text } from '../../../ui';
+import type { TimelineView } from '../../../view/contracts/channel-view';
 import { panelBridgeRequests } from '../panel-bridge';
 import { panelStore } from '../panel-store';
 import type { PanelDefinition } from '../types';

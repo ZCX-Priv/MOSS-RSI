@@ -1,15 +1,15 @@
 // UI/TUI/src/components/chat/JobCard.tsx
 import React from 'react';
 
-import type { BackgroundJobOutputLine } from '../../view/contracts/channel-view';
 import { t } from '../../i18n';
 import { wrapTextLines } from '../../ink/wrap-text';
 import { isMinimalUiMode } from '../../minimal-ui-mode';
-import type { JobRow } from '../../view/runtime';
-import { type BackgroundJobStatus, formatJobDuration } from '../../view/jobs';
 import { BLACK_CIRCLE, MULTIPLICATION_X, POINTER, TICK } from '../../terminal-utils/figures';
 import type { Theme } from '../../theme';
 import { Box, Text, useAnimationFrame, useTerminalSize } from '../../ui';
+import type { BackgroundJobOutputLine } from '../../view/contracts/channel-view';
+import { type BackgroundJobStatus, formatJobDuration } from '../../view/jobs';
+import type { JobRow } from '../../view/runtime';
 import { ProgressBar } from '../design-system/ProgressBar';
 
 /** 瀑布窗口镜像子代理卡片：恒定高度区域。 */

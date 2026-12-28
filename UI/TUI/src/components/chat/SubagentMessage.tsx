@@ -5,9 +5,9 @@ import { t } from '../../i18n';
 import type { ClickEvent } from '../../ink/events/click-event';
 import { stringWidth } from '../../ink/string-width';
 import { isMinimalUiMode } from '../../minimal-ui-mode';
-import type { SubagentRow } from '../../view/runtime';
 import type { Theme } from '../../theme';
 import { Box, Text, useAnimationFrame, useTerminalSize } from '../../ui';
+import type { SubagentRow } from '../../view/runtime';
 import { resolvePreset } from '../activity-frames';
 import { toolNameColor } from '../messages/AssistantToolUseMessage';
 

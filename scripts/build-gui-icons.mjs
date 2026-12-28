@@ -1,7 +1,7 @@
 // scripts/build-gui-icons.mjs
 // 从 UI/WebUI/public/MOSS.png 生成 Electron 应用图标与托盘图标。
 
-import fs from 'node:fs';
+import { access, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -11,14 +11,18 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 export async function generateGuiIcons() {
   const src = path.join(ROOT, 'UI', 'WebUI', 'public', 'MOSS.png');
-  if (!fs.existsSync(src)) {
+  try {
+    await access(src);
+  } catch {
     throw new Error(`缺少图标源文件：${src}`);
   }
 
   const electronAssets = path.join(ROOT, 'electron', 'assets');
   const buildDir = path.join(ROOT, 'build');
-  fs.mkdirSync(electronAssets, { recursive: true });
-  fs.mkdirSync(buildDir, { recursive: true });
+  await Promise.all([
+    mkdir(electronAssets, { recursive: true }),
+    mkdir(buildDir, { recursive: true }),
+  ]);
 
   const tasks = [
     { out: path.join(buildDir, 'icon.png'), size: 1024, grayscale: false },

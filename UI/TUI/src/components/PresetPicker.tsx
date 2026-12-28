@@ -2,8 +2,8 @@
 import React from 'react';
 
 import { t } from '../i18n';
-import type { PresetOption } from '../view/runtime';
 import { Box, Text } from '../ui';
+import type { PresetOption } from '../view/runtime';
 import { HintLine } from './design-system/HintLine';
 import { Pane } from './design-system/Pane';
 import { Select } from './Select';

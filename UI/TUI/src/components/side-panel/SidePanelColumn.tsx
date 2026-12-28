@@ -6,9 +6,9 @@
  */
 import React from 'react';
 
-import type { TuiRuntime } from '../../view/contracts/ui-policy';
 import { t } from '../../i18n';
 import { Box, Text, useTerminalSize } from '../../ui';
+import type { TuiRuntime } from '../../view/contracts/ui-policy';
 import { useSurfaceEdges } from '../SurfaceEdges';
 import { registerBuiltinPanels } from './BuiltinPanels';
 import { panelStore } from './panel-store';

@@ -1,8 +1,6 @@
 // UI/TUI/src/components/MessageList.tsx
 import React, { useState } from 'react';
 
-import { transcriptRowIdentity } from '../view/contracts/read-view';
-import type { TurnUsageSummary } from '../view/contracts/channel-view';
 import type { Brand } from '../branding';
 import { useRevealVersion } from '../hooks/useRevealVersion';
 import { getLang, type Lang, subscribeLang, t } from '../i18n';
@@ -16,6 +14,13 @@ import { truncateToWidth } from '../ink/truncate-to-width';
 import { foldLongLines } from '../lib/fold-long-lines';
 import { primaryComboString } from '../lib/keymap';
 import { stripNarration } from '../lib/narration';
+import { BLACK_CIRCLE } from '../terminal-utils/figures';
+import type { JobGroupFoldMode } from '../tui-display-prefs';
+import type { ToolBackground } from '../tui-display-prefs';
+import { Box, type ScrollBoxHandle, Text, useTerminalSize } from '../ui';
+import type { TurnUsageSummary } from '../view/contracts/channel-view';
+import { transcriptRowIdentity } from '../view/contracts/read-view';
+import { normalizeIdePath } from '../view/ide-channel';
 import type {
   ChatRow,
   JobGroupRow,
@@ -25,12 +30,7 @@ import type {
   ToolResultView,
   ToolRow,
 } from '../view/runtime';
-import { normalizeIdePath } from '../view/ide-channel';
 import type { TranscriptImage } from '../view/transcript-images';
-import { BLACK_CIRCLE } from '../terminal-utils/figures';
-import type { JobGroupFoldMode } from '../tui-display-prefs';
-import type { ToolBackground } from '../tui-display-prefs';
-import { Box, type ScrollBoxHandle, Text, useTerminalSize } from '../ui';
 import { JobCard } from './chat/JobCard';
 import { JobGroupHeader } from './chat/JobGroupHeader';
 import { SubagentMessage } from './chat/SubagentMessage';

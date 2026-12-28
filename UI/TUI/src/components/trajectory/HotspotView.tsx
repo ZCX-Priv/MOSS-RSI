@@ -2,11 +2,11 @@
 import React from 'react';
 
 import { t } from '../../i18n';
-import type { HotspotRow, HotspotSort, TrajAggregate } from '../../view/types';
 import { getTheme } from '../../theme';
 import { formatDuration, formatTokens, truncateWidth } from '../../trajectory/format';
 import { mix, reproject } from '../../trajectory/motion';
 import { Box, Text, useTheme } from '../../ui';
+import type { HotspotRow, HotspotSort, TrajAggregate } from '../../view/types';
 
 /**
  * 热点视图——会话按成本而非时间排序。

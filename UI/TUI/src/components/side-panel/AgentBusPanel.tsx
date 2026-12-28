@@ -3,12 +3,12 @@
 // 成员树 + 通信消息 + 白板规则；支持按成员过滤消息、终止运行中的子代理。
 import React from 'react';
 
-import type { PanelAgentBusMember } from '../../view/contracts/channel-panels';
 import { t } from '../../i18n';
 import type { WheelEvent } from '../../ink/events/wheel-event';
 import { stringWidth } from '../../ink/string-width';
 import { truncateWidth } from '../../sessions/format';
 import { Box, Text } from '../../ui';
+import type { PanelAgentBusMember } from '../../view/contracts/channel-panels';
 import { Divider } from '../design-system/Divider';
 import { useSidePanelChannel } from './SidePanelRuntimeContext';
 import type { PanelProps } from './types';

@@ -15,9 +15,9 @@
  * 纯函数：只做解析和格式化；channel 核心的 `backendGoals`
  * 宿主执行能力调用。
  */
-import type { ChannelGoal } from '../view/contracts/channel-view';
 import { t } from '../i18n';
 import { formatDuration, formatTokens } from '../terminal-utils/format';
+import type { ChannelGoal } from '../view/contracts/channel-view';
 
 /** 一行 `/goal` 请求的内容。 */
 type GoalCommand =

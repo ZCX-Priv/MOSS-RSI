@@ -8,8 +8,8 @@
  */
 
 import { buildTheme, type CustomThemeSpec, listCustomThemes, type ThemeBase } from './custom-theme';
-import type { TuiThemeHost, TuiThemeRegistration } from './view/themes';
 import { AUTO_THEME_NAME, getTheme, normalizeThemePalette, type Theme, THEME_NAMES } from './theme';
+import type { TuiThemeHost, TuiThemeRegistration } from './view/themes';
 
 /** 一条目录项的来源。 */
 type ThemeCatalogSource = 'auto' | 'builtin' | 'static' | 'runtime';

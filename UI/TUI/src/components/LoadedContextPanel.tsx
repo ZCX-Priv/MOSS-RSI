@@ -3,8 +3,8 @@ import React from 'react';
 
 import { t } from '../i18n';
 import { summarizeLoadedContext, truncateContextText } from '../lib/loaded-context';
-import type { LoadedContext, LoadedContextEntry } from '../view/runtime';
 import { Box, Text } from '../ui';
+import type { LoadedContext, LoadedContextEntry } from '../view/runtime';
 
 /** 一个具名条目（节或动态上下文）及其完整文本。 */
 function Entry({ entry }: { entry: LoadedContextEntry }): React.ReactNode {

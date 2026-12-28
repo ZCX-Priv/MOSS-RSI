@@ -13,9 +13,9 @@ import { sessionWorkingDirectory } from '../channel/working-directory';
 import { t } from '../i18n';
 import { stringWidth } from '../ink/string-width';
 import { getGraphemeSegmenter } from '../lib/intl';
-import type { SessionKind, TitleSource } from '../view/sessions';
 import { BRANCH_MARK, FORK_MARK } from '../terminal-utils/figures';
 import type { Theme } from '../theme';
+import type { SessionKind, TitleSource } from '../view/sessions';
 
 /**
  * 截断到终端显示宽度，感知 CJK（宽字符占两列）。

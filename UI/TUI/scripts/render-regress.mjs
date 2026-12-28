@@ -34,9 +34,9 @@ import { StreamingMarkdown } from '../src/components/StreamingMarkdown.tsx';
 import { instances } from '../src/ink/instances.ts';
 import { cellAt, CellWidth, isEmptyCellAt } from '../src/ink/screen.ts';
 import { zeroWidthSteps } from '../src/ink/string-width.ts';
-import { createTuiRuntime } from '../src/view/runtime.ts';
 import { applyPageMargin, normalizePageMargin } from '../src/tui-display-prefs.ts';
 import { AlternateScreen, Box, render, ScrollBox, Text } from '../src/ui.ts';
+import { createTuiRuntime } from '../src/view/runtime.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, '..', '..', '..');

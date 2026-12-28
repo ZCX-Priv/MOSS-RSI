@@ -4,10 +4,11 @@
 // 纯函数模块（无服务状态），依赖 utils 层原子写。
 
 import { mkdirSync, readFileSync, renameSync } from 'node:fs';
+import { mkdir, readFile, rename } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 import type { Logger } from '../../core/types';
-import { atomicWriteFile } from '../../utils/fs-atomic';
+import { atomicWriteFile, atomicWriteFileAsync } from '../../utils/fs-atomic';
 import { markInternalWrite } from '../../utils/internal-writes';
 
 /**
@@ -56,5 +57,53 @@ export function readJsonStore<T>(path: string, fallback: T, logger?: Logger): T 
 export function writeJsonStore(path: string, data: unknown, opts?: { fsync?: boolean }): void {
   mkdirSync(dirname(path), { recursive: true });
   atomicWriteFile(path, JSON.stringify(data, null, 2), { fsync: opts?.fsync ?? true });
+  markInternalWrite(path);
+}
+
+/**
+ * 读取 JSON 存储（异步版）：与 readJsonStore 语义一致，但使用 fs/promises，
+ * 避免启动/首屏路径同步读盘阻塞事件循环。
+ */
+export async function readJsonStoreAsync<T>(
+  path: string,
+  fallback: T,
+  logger?: Logger,
+): Promise<T> {
+  let text: string;
+  try {
+    text = await readFile(path, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return fallback;
+    throw err;
+  }
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    const corruptPath = `${path}.corrupt-${Date.now()}`;
+    try {
+      await rename(path, corruptPath);
+      logger?.warn('filesys: corrupted store backed up, falling back to defaults', {
+        path,
+        corruptPath,
+      });
+    } catch {
+      logger?.warn('filesys: corrupted store detected but backup rename failed', { path });
+    }
+    return fallback;
+  }
+}
+
+/**
+ * 写入 JSON 存储（异步版）：mkdir + 原子写（tmp + fsync + rename），不阻塞事件循环。
+ */
+export async function writeJsonStoreAsync(
+  path: string,
+  data: unknown,
+  opts?: { fsync?: boolean },
+): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
+  await atomicWriteFileAsync(path, JSON.stringify(data, null, 2), {
+    fsync: opts?.fsync ?? true,
+  });
   markInternalWrite(path);
 }

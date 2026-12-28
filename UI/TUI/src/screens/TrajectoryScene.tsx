@@ -1,7 +1,6 @@
 // UI/TUI/src/screens/TrajectoryScene.tsx
 import React from 'react';
 
-import type { TuiRuntime as Channel } from '../view/contracts/ui-policy';
 import { Divider } from '../components/design-system/Divider';
 import { HintLine } from '../components/design-system/HintLine';
 import { hotspotRows, HotspotView } from '../components/trajectory/HotspotView';
@@ -14,6 +13,12 @@ import { t } from '../i18n';
 import type { WheelEvent } from '../ink/events/wheel-event';
 import { useAnimationFrame } from '../ink/hooks/useAnimationFrame';
 import { stringWidth } from '../ink/string-width';
+import { formatDuration, formatTokens, truncateWidth } from '../trajectory/format';
+import { MOTION_TICK_MS } from '../trajectory/motion';
+import { applyQuery, parseQuery } from '../trajectory/query';
+import { ledgerWindow } from '../trajectory/window';
+import { Box, Text, useInput, useTerminalSize } from '../ui';
+import type { TuiRuntime as Channel } from '../view/contracts/ui-policy';
 import {
   aggregate,
   burstErrors,
@@ -24,11 +29,6 @@ import {
 } from '../view/trajectory';
 import { HOTSPOT_SORTS, WAVE_PROJECTIONS } from '../view/trajectory';
 import type { HotspotRow, HotspotSort, WaveProjection } from '../view/types';
-import { formatDuration, formatTokens, truncateWidth } from '../trajectory/format';
-import { MOTION_TICK_MS } from '../trajectory/motion';
-import { applyQuery, parseQuery } from '../trajectory/query';
-import { ledgerWindow } from '../trajectory/window';
-import { Box, Text, useInput, useTerminalSize } from '../ui';
 
 /**
  * 轨迹场景——会话自己的屏幕。

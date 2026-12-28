@@ -7,8 +7,8 @@
  * 用户语言的错误消息排除了 ports。验证错误使用
  * 用户的语言抛出，因为编辑器会原样展示它们。
  */
-import type { ProviderModelCapabilities } from '../view/contracts/channel-settings';
 import { t } from '../i18n';
+import type { ProviderModelCapabilities } from '../view/contracts/channel-settings';
 
 const PROVIDER_REASONING_LEVELS = [
   'off',

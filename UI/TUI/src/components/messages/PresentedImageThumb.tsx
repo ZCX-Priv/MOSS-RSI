@@ -17,7 +17,6 @@ import React from 'react';
 
 import { getLang, subscribeLang, t } from '../../i18n';
 import type { TerminalImageSource } from '../../ink/terminal-image';
-import type { TranscriptImage } from '../../view/transcript-images';
 import { getImageBacking, subscribeImageBacking } from '../../tui-display-prefs';
 import {
   Box,
@@ -27,6 +26,7 @@ import {
   useTerminalImageCellSize,
   useTerminalImages,
 } from '../../ui';
+import type { TranscriptImage } from '../../view/transcript-images';
 import { useTerminalBackground } from '../design-system/ThemeProvider';
 import { presentedImageFacade } from './presented-image';
 import { loadTranscriptImageThumb } from './TranscriptImages';

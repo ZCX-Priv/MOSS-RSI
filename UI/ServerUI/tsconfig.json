@@ -10,6 +10,8 @@
     "verbatimModuleSyntax": false,
     "moduleDetection": "force",
     "noEmit": true,
+    "incremental": true,
+    "tsBuildInfoFile": "../../.cache/tsconfig.serverui.tsbuildinfo",
     "jsx": "react-jsx",
     "strict": true,
     "noImplicitAny": true,

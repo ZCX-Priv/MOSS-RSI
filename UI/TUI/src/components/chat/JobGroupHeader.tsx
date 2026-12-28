@@ -1,11 +1,11 @@
 // UI/TUI/src/components/chat/JobGroupHeader.tsx
 import React from 'react';
 
-import type { JobGroupRow } from '../../view/contracts/channel-view';
 import { t } from '../../i18n';
 import { isMinimalUiMode } from '../../minimal-ui-mode';
-import { formatJobDuration } from '../../view/jobs';
 import { Box, Text, useAnimationFrame } from '../../ui';
+import type { JobGroupRow } from '../../view/contracts/channel-view';
+import { formatJobDuration } from '../../view/jobs';
 
 /** 一个摘要芯片：计数文本加上承载其含义的颜色。 */
 type Chip = { key: string; text: string; color: 'warning' | 'error' | 'success' | undefined };

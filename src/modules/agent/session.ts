@@ -7,7 +7,12 @@
 // 启动时按需加载到内存。
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync } from 'node:fs';
-import { readdir as readdirAsync } from 'node:fs/promises';
+import {
+  readdir as readdirAsync,
+  readFile as readFileAsync,
+  rename as renameAsync,
+  stat as statAsync,
+} from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 import { t } from '../../core/i18n';
@@ -35,6 +40,7 @@ import {
   clearToolResultJournal,
   moveToolResultJournal,
   readToolResultJournal,
+  readToolResultJournalAsync,
   recoverDanglingFromJournal,
   removeToolResultJournal,
   toolJournalPath,
@@ -478,13 +484,77 @@ export class SessionStore {
     this.sessionFiles.delete(safeSessionId(sessionId));
   }
 
+  /** 损坏会话隔离（异步版）：改名留档并移除索引，不阻塞事件循环 */
+  private async quarantineCorruptSessionAsync(
+    sessionId: string,
+    filePath: string,
+    err: unknown,
+  ): Promise<void> {
+    const message = err instanceof Error ? err.message : String(err);
+    this.logger.error('agent: session file unreadable; quarantined', {
+      sessionId,
+      filePath,
+      error: message,
+    });
+    try {
+      if (filePath) {
+        await statAsync(filePath);
+        await renameAsync(filePath, `${filePath}.corrupt-${Date.now()}`);
+      }
+    } catch (renameErr) {
+      this.logger.warn('agent: failed to quarantine corrupt session file', {
+        sessionId,
+        filePath,
+        error: renameErr instanceof Error ? renameErr.message : String(renameErr),
+      });
+    }
+    this.sessionFiles.delete(safeSessionId(sessionId));
+  }
+
   /**
-   * 从磁盘按需加载单个 session（懒加载与运行时冗余加载共用）。
-   * 主动清理：检测到旧格式冗余（systemPrompt 字段 / 已废除的 skill-inject 消息）
-   * 时先移除再立即原子重写文件。
-   * 损坏文件（JSON 解析失败 / 内容 id 与文件名不一致）会被隔离为 .corrupt-*，
-   * 避免 getOrCreate 用空会话覆盖原历史。
+   * 异步确保会话已加载（首屏/HTTP 路由使用）：已缓存直接返回；未缓存则异步读盘 + journal。
+   * 磁盘 IO 全部走 fs/promises，避免同步读数 MB 会话文件阻塞事件循环。
    */
+  async ensureLoaded(sessionId: string): Promise<void> {
+    const pinned = this.pinnedSessions.get(sessionId);
+    if (pinned) {
+      this.sessions.set(sessionId, pinned.session);
+      return;
+    }
+    if (this.sessions.has(sessionId)) {
+      this.touchSession(sessionId);
+      return;
+    }
+    await this.loadFromDiskAsync(sessionId);
+  }
+
+  /** 异步按需加载单个会话（fs/promises + 异步 journal 读取） */
+  private async loadFromDiskAsync(sessionId: string): Promise<Session | null> {
+    const pinned = this.pinnedSessions.get(sessionId);
+    if (pinned) {
+      this.sessions.set(sessionId, pinned.session);
+      return pinned.session;
+    }
+    let filePath = '';
+    try {
+      await this.whenIndexed();
+      filePath = await this.sessionFilePathAsync(sessionId);
+      let raw: string;
+      try {
+        raw = await readFileAsync(filePath, 'utf8');
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+        throw err;
+      }
+      const journal = await readToolResultJournalAsync(toolJournalPath(filePath));
+      return this.hydrateLoadedSession(sessionId, filePath, raw, journal, true);
+    } catch (err) {
+      await this.quarantineCorruptSessionAsync(sessionId, filePath, err);
+      return null;
+    }
+  }
+
+  /** 从磁盘按需加载单个 session（同步兜底：同步 getter 兼容；关键路径请先 ensureLoaded） */
   private loadFromDisk(sessionId: string): Session | null {
     // 运行中会话已钉住：直接返回权威对象，绝不读盘、绝不用 healDanglingToolCalls
     // 给“实际可能已成功”的工具调用补写错误结果。
@@ -498,124 +568,193 @@ export class SessionStore {
       filePath = this.sessionFilePath(sessionId);
       if (!existsSync(filePath)) return null;
       const raw = readFileSync(filePath, 'utf8');
-      const parsed = JSON.parse(raw) as Partial<Session> & LegacySessionRecord;
-      if (typeof parsed.id === 'string' && Array.isArray(parsed.messages)) {
-        // 会话内容 id 与文件名不一致：可能是复制/改名/损坏，继续加载会跨会话覆盖
-        if (parsed.id !== sessionId) {
-          this.quarantineCorruptSession(
-            sessionId,
-            filePath,
-            new Error(`session id mismatch: file=${sessionId}, content=${parsed.id}`),
-          );
-          return null;
-        }
-        // 旧数据一次性清理：删除已废除的 skill 模式锚定消息
-        const hasSkillInject = parsed.messages.some(
-          (m) => m.role === 'system' && m.name === 'skill-inject',
-        );
-        const cleanMessages = hasSkillInject
-          ? parsed.messages.filter((m) => !(m.role === 'system' && m.name === 'skill-inject'))
-          : parsed.messages;
-        const dirty = parsed.systemPrompt !== undefined || hasSkillInject;
-        const session: Session = {
-          id: parsed.id,
-          messages: cleanMessages,
-          createdAt: parsed.createdAt ?? new Date().toISOString(),
-          updatedAt: parsed.updatedAt ?? new Date().toISOString(),
-          totalTokens: parsed.totalTokens ?? 0,
-          contextFiles: Array.isArray(parsed.contextFiles) ? parsed.contextFiles : [],
-          ...(parsed.permissionMode ? { permissionMode: parsed.permissionMode } : {}),
-          ...(typeof parsed.autoModelEnabled === 'boolean'
-            ? { autoModelEnabled: parsed.autoModelEnabled }
-            : {}),
-          ...(typeof parsed.autoModelId === 'string' && parsed.autoModelId
-            ? { autoModelId: parsed.autoModelId }
-            : {}),
-          ...(typeof parsed.autoReasoningEffort === 'string'
-            ? { autoReasoningEffort: parsed.autoReasoningEffort }
-            : {}),
-          ...(typeof parsed.autoReasoningLabel === 'string'
-            ? { autoReasoningLabel: parsed.autoReasoningLabel }
-            : {}),
-          ...(typeof parsed.autoModelReason === 'string'
-            ? { autoModelReason: parsed.autoModelReason }
-            : {}),
-          ...(typeof parsed.autoModelSelectedAt === 'string'
-            ? { autoModelSelectedAt: parsed.autoModelSelectedAt }
-            : {}),
-          ...(parsed.autoModelFallback === true ? { autoModelFallback: true } : {}),
-          ...(parsed.envContext ? { envContext: parsed.envContext } : {}),
-          ...(Array.isArray(parsed.compactions) ? { compactions: parsed.compactions } : {}),
-          // 上下文块 / ref 水位 / usage 锚点 / nudge 水位：随 session 恢复，否则压缩后失忆
-          ...(Array.isArray(parsed.contextBlocks) ? { contextBlocks: parsed.contextBlocks } : {}),
-          ...(typeof parsed.contextRefSeq === 'number' && Number.isFinite(parsed.contextRefSeq)
-            ? { contextRefSeq: parsed.contextRefSeq }
-            : {}),
-          ...(parsed.contextUsageAnchor ? { contextUsageAnchor: parsed.contextUsageAnchor } : {}),
-          ...(parsed.contextNudgeState ? { contextNudgeState: parsed.contextNudgeState } : {}),
-          ...(parsed.lastRunStats ? { lastRunStats: parsed.lastRunStats } : {}),
-          ...(parsed.lastError &&
-          typeof parsed.lastError.message === 'string' &&
-          typeof parsed.lastError.at === 'string'
-            ? { lastError: parsed.lastError }
-            : {}),
-          // 上下文遥测（usageTotals / usageDaily / cacheHits）：重启后恢复，否则再次落盘会丢累计数据
-          ...(parsed.contextTelemetry ? { contextTelemetry: parsed.contextTelemetry } : {}),
-          ...(Array.isArray(parsed.lastTruncations)
-            ? { lastTruncations: parsed.lastTruncations }
-            : parsed.lastTruncation
-              ? // 旧单对象格式兼容：包装为单元素数组（栈）
-                { lastTruncations: [parsed.lastTruncation] }
-              : {}),
-          ...(typeof parsed.msgSeq === 'number' && Number.isFinite(parsed.msgSeq)
-            ? { msgSeq: parsed.msgSeq }
-            : {}),
-        };
-        // 存量修复：用户中断工具时旧实现把结果追加到用户消息之后，
-        // 形成 assistant(tool_calls) → user → tool 的错位（摘要请求会 HTTP 400）。
-        // 先把已有结果搬回所属 assistant 之后，再对仍缺失的结果补错误消息。
-        const reordered = repairToolPairOrder(session.messages);
-        // 崩溃恢复优先级：journal 真实结果 → 错误占位。
-        // journal 是工具返回时同步追加的，能覆盖「会话文件还没落盘」的窗口；
-        // 只有 journal 也没有记录时才写占位，避免把已成功的工具误标为失败。
-        const journal = readToolResultJournal(toolJournalPath(filePath));
-        if (journal.badLines > 0) {
-          this.logger.warn('agent: tool journal has malformed lines (skipped)', {
-            sessionId,
-            badLines: journal.badLines,
-          });
-        }
-        const recoveredCount = recoverDanglingFromJournal(session.messages, journal.records);
-        if (recoveredCount > 0) {
-          this.logger.warn('agent: recovered tool results from journal', {
-            sessionId,
-            recovered: recoveredCount,
-          });
-        }
-        // 剩余缺失才补错误占位，恢复配对（否则 session 复用时 provider 报 HTTP 400）
-        const healedCount = healDanglingToolCalls(session.messages);
-        if (healedCount > 0) {
-          this.logger.warn(t('agent.healedDanglingToolCalls', { count: healedCount }), {
-            sessionId,
-          });
-        }
-        this.sessionFiles.set(session.id, {
-          dir: this.sessionFiles.get(session.id)?.dir ?? FALLBACK_SESSION_DIR,
-          filePath,
-        });
-        this.sessions.set(session.id, session);
-        this.evictSessions();
-        if (dirty || healedCount > 0 || reordered > 0 || recoveredCount > 0) {
-          // 重写瘦身：旧 systemPrompt 等废弃字段不再写入，自然消失；自愈/恢复结果同步落盘
-          this.saveSessionNow(session);
-        }
-        return session;
-      }
-      return null;
+      const journal = readToolResultJournal(toolJournalPath(filePath));
+      return this.hydrateLoadedSession(sessionId, filePath, raw, journal, false);
     } catch (err) {
       this.quarantineCorruptSession(sessionId, filePath, err);
       return null;
     }
+  }
+
+  /** 会话 JSON + journal → 内存 Session（同步/异步加载共用的纯解析与自愈逻辑） */
+  private hydrateLoadedSession(
+    sessionId: string,
+    filePath: string,
+    raw: string,
+    journal: { records: Map<string, unknown>; badLines: number },
+    asyncPersist: boolean,
+  ): Session | null {
+    const parsed = JSON.parse(raw) as Partial<Session> & LegacySessionRecord;
+    if (!(typeof parsed.id === 'string' && Array.isArray(parsed.messages))) return null;
+    // 会话内容 id 与文件名不一致：可能是复制/改名/损坏，继续加载会跨会话覆盖
+    if (parsed.id !== sessionId) {
+      const mismatch = new Error(`session id mismatch: file=${sessionId}, content=${parsed.id}`);
+      if (asyncPersist) void this.quarantineCorruptSessionAsync(sessionId, filePath, mismatch);
+      else this.quarantineCorruptSession(sessionId, filePath, mismatch);
+      return null;
+    }
+    // 旧数据一次性清理：删除已废除的 skill 模式锚定消息
+    const hasSkillInject = parsed.messages.some(
+      (m) => m.role === 'system' && m.name === 'skill-inject',
+    );
+    const cleanMessages = hasSkillInject
+      ? parsed.messages.filter((m) => !(m.role === 'system' && m.name === 'skill-inject'))
+      : parsed.messages;
+    const dirty = parsed.systemPrompt !== undefined || hasSkillInject;
+    const session: Session = {
+      id: parsed.id,
+      messages: cleanMessages,
+      createdAt: parsed.createdAt ?? new Date().toISOString(),
+      updatedAt: parsed.updatedAt ?? new Date().toISOString(),
+      totalTokens: parsed.totalTokens ?? 0,
+      contextFiles: Array.isArray(parsed.contextFiles) ? parsed.contextFiles : [],
+      ...(parsed.permissionMode ? { permissionMode: parsed.permissionMode } : {}),
+      ...(typeof parsed.autoModelEnabled === 'boolean'
+        ? { autoModelEnabled: parsed.autoModelEnabled }
+        : {}),
+      ...(typeof parsed.autoModelId === 'string' && parsed.autoModelId
+        ? { autoModelId: parsed.autoModelId }
+        : {}),
+      ...(typeof parsed.autoReasoningEffort === 'string'
+        ? { autoReasoningEffort: parsed.autoReasoningEffort }
+        : {}),
+      ...(typeof parsed.autoReasoningLabel === 'string'
+        ? { autoReasoningLabel: parsed.autoReasoningLabel }
+        : {}),
+      ...(typeof parsed.autoModelReason === 'string'
+        ? { autoModelReason: parsed.autoModelReason }
+        : {}),
+      ...(typeof parsed.autoModelSelectedAt === 'string'
+        ? { autoModelSelectedAt: parsed.autoModelSelectedAt }
+        : {}),
+      ...(parsed.autoModelFallback === true ? { autoModelFallback: true } : {}),
+      ...(parsed.envContext ? { envContext: parsed.envContext } : {}),
+      ...(Array.isArray(parsed.compactions) ? { compactions: parsed.compactions } : {}),
+      // 上下文块 / ref 水位 / usage 锚点 / nudge 水位：随 session 恢复，否则压缩后失忆
+      ...(Array.isArray(parsed.contextBlocks) ? { contextBlocks: parsed.contextBlocks } : {}),
+      ...(typeof parsed.contextRefSeq === 'number' && Number.isFinite(parsed.contextRefSeq)
+        ? { contextRefSeq: parsed.contextRefSeq }
+        : {}),
+      ...(parsed.contextUsageAnchor ? { contextUsageAnchor: parsed.contextUsageAnchor } : {}),
+      ...(parsed.contextNudgeState ? { contextNudgeState: parsed.contextNudgeState } : {}),
+      ...(parsed.lastRunStats ? { lastRunStats: parsed.lastRunStats } : {}),
+      ...(parsed.lastError &&
+      typeof parsed.lastError.message === 'string' &&
+      typeof parsed.lastError.at === 'string'
+        ? { lastError: parsed.lastError }
+        : {}),
+      // 上下文遥测（usageTotals / usageDaily / cacheHits）：重启后恢复，否则再次落盘会丢累计数据
+      ...(parsed.contextTelemetry ? { contextTelemetry: parsed.contextTelemetry } : {}),
+      ...(Array.isArray(parsed.lastTruncations)
+        ? { lastTruncations: parsed.lastTruncations }
+        : parsed.lastTruncation
+          ? // 旧单对象格式兼容：包装为单元素数组（栈）
+            { lastTruncations: [parsed.lastTruncation] }
+          : {}),
+      ...(typeof parsed.msgSeq === 'number' && Number.isFinite(parsed.msgSeq)
+        ? { msgSeq: parsed.msgSeq }
+        : {}),
+    };
+    // 存量修复：用户中断工具时旧实现把结果追加到用户消息之后，
+    // 形成 assistant(tool_calls) → user → tool 的错位（摘要请求会 HTTP 400）。
+    // 先把已有结果搬回所属 assistant 之后，再对仍缺失的结果补错误消息。
+    const reordered = repairToolPairOrder(session.messages);
+    if (journal.badLines > 0) {
+      this.logger.warn('agent: tool journal has malformed lines (skipped)', {
+        sessionId,
+        badLines: journal.badLines,
+      });
+    }
+    const recoveredCount = recoverDanglingFromJournal(
+      session.messages,
+      journal.records as Parameters<typeof recoverDanglingFromJournal>[1],
+    );
+    if (recoveredCount > 0) {
+      this.logger.warn('agent: recovered tool results from journal', {
+        sessionId,
+        recovered: recoveredCount,
+      });
+    }
+    // 剩余缺失才补错误占位，恢复配对（否则 session 复用时 provider 报 HTTP 400）
+    const healedCount = healDanglingToolCalls(session.messages);
+    if (healedCount > 0) {
+      this.logger.warn(t('agent.healedDanglingToolCalls', { count: healedCount }), {
+        sessionId,
+      });
+    }
+    this.sessionFiles.set(session.id, {
+      dir: this.sessionFiles.get(session.id)?.dir ?? FALLBACK_SESSION_DIR,
+      filePath,
+    });
+    this.sessions.set(session.id, session);
+    this.evictSessions();
+    if (dirty || healedCount > 0 || reordered > 0 || recoveredCount > 0) {
+      // 重写瘦身：旧 systemPrompt 等废弃字段不再写入，自然消失；自愈/恢复结果落盘
+      if (asyncPersist) this.enqueueSave(session);
+      else this.saveSessionNow(session);
+    }
+    return session;
+  }
+
+  /** session 文件路径（异步版）：优先内存索引/总管索引，未命中才异步扫描目录 */
+  private async sessionFilePathAsync(sessionId: string): Promise<string> {
+    const sid = safeSessionId(sessionId);
+    const known = this.sessionFiles.get(sid);
+    if (known) {
+      try {
+        await statAsync(known.filePath);
+        return known.filePath;
+      } catch {
+        // 文件已不在原位置：继续走索引/扫描
+      }
+    }
+    const indexedDir = this.resolveSessionDir(sessionId);
+    if (indexedDir) {
+      const rel = safeRelDir(indexedDir) || FALLBACK_SESSION_DIR;
+      const indexed = join(this.tasksDir, rel, `${sid}.json`);
+      this.sessionFiles.set(sid, { dir: rel, filePath: indexed });
+      return indexed;
+    }
+    const diskDir = await this.findDirOnDiskAsync(sid);
+    const fallbackDir = diskDir ?? FALLBACK_SESSION_DIR;
+    const filePath = join(this.tasksDir, fallbackDir, `${sid}.json`);
+    this.sessionFiles.set(sid, { dir: fallbackDir, filePath });
+    return filePath;
+  }
+
+  /** 兜底扫描（异步）：在分组目录（一级 / 二级嵌套）定位 <sid>.json 既有文件 */
+  private async findDirOnDiskAsync(sid: string): Promise<string | null> {
+    try {
+      const top = await readdirAsync(this.tasksDir, { withFileTypes: true });
+      for (const entry of top) {
+        if (!entry.isDirectory()) continue;
+        const d1Abs = join(this.tasksDir, entry.name);
+        try {
+          await statAsync(join(d1Abs, `${sid}.json`));
+          return entry.name;
+        } catch {
+          // 一级目录无此文件：继续检查二级目录
+        }
+        let subs;
+        try {
+          subs = await readdirAsync(d1Abs, { withFileTypes: true });
+        } catch {
+          continue;
+        }
+        for (const sub of subs) {
+          if (!sub.isDirectory()) continue;
+          try {
+            await statAsync(join(d1Abs, sub.name, `${sid}.json`));
+            return `${entry.name}/${sub.name}`;
+          } catch {
+            // 继续扫描
+          }
+        }
+      }
+    } catch {
+      // 扫描失败交由调用方回退默认组
+    }
+    return null;
   }
 
   /**

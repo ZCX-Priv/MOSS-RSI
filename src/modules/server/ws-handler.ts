@@ -36,8 +36,8 @@ interface ConnectionState {
   /** 慢客户端保护：当前统计窗口的起始时刻与已发送字节数 */
   bytesWindowStart: number;
   bytesSent: number;
-  /** 连续背压/丢帧计数（超过阈值主动断开，避免后端无限缓冲） */
-  backpressureStreak: number;
+  /** 持续背压起始时刻（0 = 当前无背压）：仅持续超过阈值才主动断开，避免输出高峰误杀连接 */
+  backpressureSince: number;
   /** 该连接发起的模型建档请求（连接断开时一并取消，避免无人接收仍消耗 token） */
   archiveRequests: Set<string>;
 }
@@ -289,7 +289,7 @@ export class WsHandler {
       subscribedSessions: new Set(),
       bytesWindowStart: Date.now(),
       bytesSent: 0,
-      backpressureStreak: 0,
+      backpressureSince: 0,
       archiveRequests: new Set(),
     });
     // 预置语音启动前缓冲：voice.start 被延迟时音频帧也不会丢
@@ -506,8 +506,11 @@ export class WsHandler {
 
   /** 每个连接每秒的发送字节预算：超过后丢弃流式文本帧（缺口由前端 resync 补齐） */
   private static readonly SLOW_CLIENT_BYTES_PER_SEC = 512 * 1024;
-  /** 连续背压阈值：超过即主动断开慢客户端，避免后端内存无界增长 */
-  private static readonly MAX_BACKPRESSURE_STREAK = 64;
+  /**
+   * 持续背压断开阈值（ms）：仅当客户端持续消费不过来超过该时长才主动断开，
+   * 避免长任务输出高峰/前端渲染繁忙时 2 秒内连续背压就误杀正常连接（频繁断联根因）。
+   */
+  private static readonly BACKPRESSURE_CLOSE_MS = 30_000;
 
   /** 发送消息到订阅该 session 的所有活跃连接（无订阅者时静默丢弃） */
   private sendToSubscribers(sessionId: string, message: unknown): void {
@@ -521,37 +524,36 @@ export class WsHandler {
       (message as { type?: string }).type === 'tool-call-delta';
     for (const state of this.states.values()) {
       if (!state.subscribedSessions.has(sessionId)) continue;
-      // 慢客户端预算窗口（1s）：超预算时丢弃流式分片，避免把浏览器/内核缓冲无限塞满
+      // 慢客户端预算窗口（1s）：超预算时丢弃流式分片，避免把浏览器/内核缓冲无限塞满。
+      // 丢弃帧不计入断连判定：缺口由前端 offset 校验 + resync 自愈，不因输出高峰断开连接。
       if (now - state.bytesWindowStart >= 1000) {
         state.bytesWindowStart = now;
         state.bytesSent = 0;
       }
       if (isStreamChunk && state.bytesSent > this.slowClientBudget()) {
-        state.backpressureStreak++;
-        if (state.backpressureStreak > WsHandler.MAX_BACKPRESSURE_STREAK) {
-          try {
-            state.conn.close();
-          } catch {
-            // 已关闭
-          }
-        }
         continue;
       }
       state.bytesSent += bytes;
       const result = state.conn.send(text);
-      // Bun 的 send 返回 -1（已入队但有背压）/0（连接异常被丢弃）；连续出现说明客户端消费不过来
-      if (typeof result === 'number' && result <= 0) {
-        state.backpressureStreak++;
-        if (state.backpressureStreak > WsHandler.MAX_BACKPRESSURE_STREAK) {
+      // Bun 的 send 返回 -1（背压丢帧）/0（连接异常被丢弃）
+      if (typeof result === 'number' && result < 0) {
+        if (state.backpressureSince === 0) state.backpressureSince = now;
+        if (now - state.backpressureSince > WsHandler.BACKPRESSURE_CLOSE_MS) {
+          this.logger.warn('server: 慢客户端持续背压，主动断开', {
+            connId: state.conn.id,
+            backpressureMs: now - state.backpressureSince,
+          });
+          state.backpressureSince = 0;
           try {
             state.conn.close();
           } catch {
             // 已关闭
           }
         }
-      } else {
-        state.backpressureStreak = 0;
+      } else if (typeof result === 'number' && result > 0) {
+        state.backpressureSince = 0;
       }
+      // result === 0：连接已关闭，等待 close 事件 unregister，无需额外处理
     }
   }
 

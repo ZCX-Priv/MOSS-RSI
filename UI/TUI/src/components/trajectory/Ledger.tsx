@@ -3,8 +3,6 @@ import React from 'react';
 
 import type { ClickEvent } from '../../ink/events/click-event';
 import { stringWidth } from '../../ink/string-width';
-import { burstDurationMs, burstErrors, previewText } from '../../view/trajectory';
-import type { TrajNode } from '../../view/types';
 import { getTheme } from '../../theme';
 import {
   costGlyph,
@@ -19,6 +17,8 @@ import {
 } from '../../trajectory/format';
 import { arrive, mix } from '../../trajectory/motion';
 import { Box, Text, useTheme } from '../../ui';
+import { burstDurationMs, burstErrors, previewText } from '../../view/trajectory';
+import type { TrajNode } from '../../view/types';
 
 /**
  * 账本——每个事件一行，所有行的列对齐。

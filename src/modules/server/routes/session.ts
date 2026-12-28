@@ -47,6 +47,8 @@ type AgentEngineExt = AgentEngine & {
     question: string;
     ruleSuggestion?: string;
   }>;
+  /** 异步确保会话从磁盘加载（避免首屏同步读大文件阻塞事件循环） */
+  ensureSessionLoaded?: (id: string) => Promise<void>;
 };
 
 /** 解析非负整数字符串（非法/缺省返回 undefined） */
@@ -180,6 +182,8 @@ export function createSessionHistoryHandler(services: ServiceRegistry): RouteHan
       // 503 语义：引擎未就绪（启动窗口）→ 可重试错误，避免前端误判为「该会话没有消息」
       return { status: 503, body: { error: ErrorCode.AGENT_ENGINE_UNAVAILABLE } };
     }
+    // 异步读盘：长会话 JSON/journal 读取不阻塞事件循环
+    await agent.ensureSessionLoaded?.(sessionId);
 
     const limit = toIndex(req.query?.limit);
     const before = toIndex(req.query?.before);
@@ -205,9 +209,10 @@ export function createSessionHistoryHandler(services: ServiceRegistry): RouteHan
       messages = agent.getHistory(sessionId);
     }
 
-    // 分页读取（首屏 / 上滑加载）返回轻量工具结果：完整正文与 IntelligentUI spec
-    // 在卡片展开时才按 toolCallId 拉取。after 尾部补齐例外：刚结束的完整结果不应被截断。
-    if (paged && after === undefined) {
+    // 分页读取（首屏 / 上滑加载 / 尾部补齐）统一返回轻量工具结果：完整正文与 IntelligentUI spec
+    // 在卡片展开时才按 toolCallId 拉取。after 尾部补齐同样轻量化——长任务期间单页工具结果
+    // 可达数 MB，整包序列化/传输/解析会同时阻塞后端事件循环与前端主线程（断联与 syncing 卡死根因）。
+    if (paged) {
       messages = lightenHistoryMessages(messages);
     }
 
@@ -247,6 +252,7 @@ export function createSessionNodesHandler(services: ServiceRegistry): RouteHandl
       // 与其它会话路由同约定：内核启动窗口返回可重试的 503
       return { status: 503, body: { error: ErrorCode.AGENT_ENGINE_UNAVAILABLE } };
     }
+    await agent.ensureSessionLoaded?.(sessionId);
     return { status: 200, body: { sessionId, nodes: agent.getUserNodes(sessionId) } };
   };
 }
@@ -266,6 +272,7 @@ export function createSessionToolResultHandler(services: ServiceRegistry): Route
     if (!agent?.getToolResult) {
       return { status: 503, body: { error: ErrorCode.AGENT_ENGINE_UNAVAILABLE } };
     }
+    await agent.ensureSessionLoaded?.(sessionId);
     const result = agent.getToolResult(sessionId, toolCallId);
     if (!result) {
       return { status: 404, body: { error: 'tool result not found', sessionId, toolCallId } };
@@ -292,6 +299,7 @@ export function createSessionStateHandler(services: ServiceRegistry): RouteHandl
       // 若返回 200 空快照，前端会把「未就绪」当成「无消息/无运行态」并置 loaded=true，不再重试。
       return { status: 503, body: { error: ErrorCode.AGENT_ENGINE_UNAVAILABLE } };
     }
+    await agent.ensureSessionLoaded?.(sessionId);
 
     let running = false;
     try {

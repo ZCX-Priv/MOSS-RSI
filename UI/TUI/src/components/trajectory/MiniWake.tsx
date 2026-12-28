@@ -4,11 +4,11 @@ import React from 'react';
 
 import { useAnimationFrame } from '../../ink/hooks/useAnimationFrame';
 import { useTerminalFocus } from '../../ink/hooks/useTerminalFocus';
-import { dominantChannel } from '../../view/trajectory';
-import type { WaveBand, WaveChannel } from '../../view/types';
 import { getTheme } from '../../theme';
 import { alive, mix } from '../../trajectory/motion';
 import { Box, NoSelect, Text, useTheme } from '../../ui';
+import { dominantChannel } from '../../view/trajectory';
+import type { WaveBand, WaveChannel } from '../../view/types';
 import { parseRGB } from '../spinner/spinner-utils';
 
 /**

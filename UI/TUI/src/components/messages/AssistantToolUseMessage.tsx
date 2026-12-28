@@ -4,7 +4,6 @@ import { basename, dirname, extname } from 'node:path';
 import * as JsDiff from 'diff';
 import React from 'react';
 
-import { transcriptRowIdentity } from '../../view/contracts/read-view';
 import { cleanRenderText } from '../../channel/sanitize';
 import { useRevealVersion } from '../../hooks/useRevealVersion';
 import { getLang, type I18nKey, t, tOr } from '../../i18n';
@@ -18,6 +17,13 @@ import { primaryComboString } from '../../lib/keymap';
 import { imagePathMediaType } from '../../lib/pasted-image-path';
 import { truncateMiddle } from '../../lib/truncate-middle';
 import { isMinimalUiMode } from '../../minimal-ui-mode';
+import { formatDuration } from '../../terminal-utils/format';
+import { getTheme, type Theme } from '../../theme';
+import { formatClock } from '../../trajectory/format';
+import type { ToolBackground } from '../../tui-display-prefs';
+import { getNerdFontIcons, subscribeNerdFontIcons } from '../../tui-display-prefs';
+import { Box, Text, useTerminalSize } from '../../ui';
+import { transcriptRowIdentity } from '../../view/contracts/read-view';
 import type {
   ToolCallView,
   ToolFileDiff,
@@ -25,12 +31,6 @@ import type {
   ToolResultView,
   ToolRow,
 } from '../../view/runtime';
-import { formatDuration } from '../../terminal-utils/format';
-import { getTheme, type Theme } from '../../theme';
-import { formatClock } from '../../trajectory/format';
-import type { ToolBackground } from '../../tui-display-prefs';
-import { getNerdFontIcons, subscribeNerdFontIcons } from '../../tui-display-prefs';
-import { Box, Text, useTerminalSize } from '../../ui';
 import { useTheme } from '../design-system/ThemeProvider';
 import { isPatchDiff, parseFilePatch, patchHeader, type ToolPatchDiff } from '../diff-patch';
 import { useRevealScope } from '../reveal-scope';

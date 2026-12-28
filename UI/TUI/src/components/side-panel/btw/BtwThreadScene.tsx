@@ -10,12 +10,12 @@
  */
 import React from 'react';
 
-import type { TuiRuntime } from '../../../view/contracts/ui-policy';
 import { t } from '../../../i18n';
 import { setClipboard } from '../../../ink/termio/osc';
 import type { ClipboardRead } from '../../../lib/clipboard';
 import { getBtwContextBudget, getBtwContextTurns } from '../../../tui-display-prefs';
 import { Box, type ScrollBoxHandle, Text, useInput, useTerminalSize } from '../../../ui';
+import type { TuiRuntime } from '../../../view/contracts/ui-policy';
 import { BtwComposer, btwComposerKey } from './BtwComposer';
 import { BtwThreadView } from './BtwThreadView';
 import type { BtwTurn } from './threads';

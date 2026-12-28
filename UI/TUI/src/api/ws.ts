@@ -14,7 +14,7 @@ interface MossWsOptions {
   readonly url: string;
   readonly onMessage: (message: MossWsInbound) => void;
   readonly onStatus?: (status: MossWsStatus) => void;
-  /** 重连后回调（用于重新订阅当前会话）。 */
+  /** 每次连接打开（含首次）回调：调用方做幂等订阅与状态刷新（清除启动失败标记等）。 */
   readonly onReconnect?: () => void;
 }
 
@@ -219,7 +219,8 @@ export class MossWsClient {
       this.lastPong = Date.now();
       this.options.onStatus?.('open');
       this.startHeartbeat();
-      if (this.hadOpen) this.options.onReconnect?.();
+      // 首次打开也回调：启动等待超时后迟到的首次连接同样需要订阅会话并清除离线状态
+      this.options.onReconnect?.();
       this.hadOpen = true;
       for (const waiter of [...this.openWaiters]) waiter();
     });

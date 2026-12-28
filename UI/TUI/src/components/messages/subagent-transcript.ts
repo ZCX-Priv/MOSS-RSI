@@ -6,10 +6,10 @@
  */
 import React from 'react';
 
-import type { SubagentTranscriptView, ToolRow } from '../../view/contracts/channel-view';
-import type { SubagentTranscriptWindow } from '../../view/contracts/capabilities';
-import type { AgentEvent } from '../../view/contracts/events';
 import { ARGS_PREVIEW_LIMIT, preview, RESULT_PREVIEW_LIMIT } from '../../channel/transcript';
+import type { SubagentTranscriptWindow } from '../../view/contracts/capabilities';
+import type { SubagentTranscriptView, ToolRow } from '../../view/contracts/channel-view';
+import type { AgentEvent } from '../../view/contracts/events';
 import type { SubagentOutputLine, SubagentState } from '../../view/subagents';
 import type { AgentMessageView } from './agent-team';
 

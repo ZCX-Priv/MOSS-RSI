@@ -1,14 +1,14 @@
 // UI/TUI/src/components/SubagentDashboard.tsx
 import React from 'react';
 
-import type { TeamTask, TeamView } from '../view/contracts/channel-view';
 import { isDegradedChannel, summarizeChannelFailures } from '../channel/subagent-failure';
 import { t } from '../i18n';
 import { actionMatches } from '../lib/keymap';
 import { isPlainReturnInput } from '../lib/modifiers';
 import { isMinimalUiMode } from '../minimal-ui-mode';
-import type { SubagentState } from '../view/subagents';
 import { Box, ScrollBox, type ScrollBoxHandle, Text, useInput, useTerminalSize } from '../ui';
+import type { TeamTask, TeamView } from '../view/contracts/channel-view';
+import type { SubagentState } from '../view/subagents';
 import { Divider } from './design-system/Divider';
 import type { AgentIdentity, AgentMessageView } from './messages/agent-team';
 import { AgentMessagesSummary } from './messages/AgentMessageFlow';

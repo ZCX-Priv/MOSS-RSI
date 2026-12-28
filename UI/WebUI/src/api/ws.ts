@@ -52,9 +52,15 @@ class WSClient {
   private nextRetryAt: number | null = null;
   /** 是否经历过断连（用于判定「已恢复」提示） */
   private hadDisconnect = false;
+  /** 系统唤醒/在线恢复回调的取消函数（disconnect 时释放） */
+  private readonly resumeUnsubs: Array<() => void> = [];
+  /** 恢复类事件监听是否已挂载（connect/disconnect 循环后可重新挂载） */
+  private listenersAttached = false;
   /** 心跳间隔与超时（毫秒） */
   private static readonly HEARTBEAT_INTERVAL = 15_000;
   private static readonly HEARTBEAT_TIMEOUT = 30_000;
+  /** 退避重连上限（本地后端，恢复应尽量秒级） */
+  private static readonly MAX_RECONNECT_DELAY = 10_000;
   /** 断连期间积压消息上限，超出丢弃最旧 */
   private static readonly MAX_PENDING = 500;
 
@@ -68,31 +74,62 @@ class WSClient {
     // 页面回前台/窗口聚焦：立即补一次探活与重连（后台时退避 setTimeout 同样被节流，
     // 可能延迟数分钟；回前台主动补连把恢复时间拉回秒级）
     this.onVisibilityChange = this.onVisibilityChange.bind(this);
+    this.onResumeEvent = this.onResumeEvent.bind(this);
+    this.attachResumeListeners();
+  }
+
+  /** 挂载恢复类事件监听（幂等；disconnect 后可被 connect 重新挂载） */
+  private attachResumeListeners(): void {
+    if (this.listenersAttached) return;
+    this.listenersAttached = true;
     document.addEventListener('visibilitychange', this.onVisibilityChange);
-    document.addEventListener(RESUME_EVENT, this.onVisibilityChange);
+    document.addEventListener(RESUME_EVENT, this.onResumeEvent);
     // bfcache/整页恢复（部分浏览器合盖唤醒后走 pageshow 而非 visibilitychange）
-    window.addEventListener('pageshow', this.onVisibilityChange);
-    window.addEventListener('focus', this.onVisibilityChange);
+    window.addEventListener('pageshow', this.onResumeEvent);
+    window.addEventListener('focus', this.onResumeEvent);
+    window.addEventListener('online', this.onResumeEvent);
+    // Electron 主进程 powerMonitor（解锁/睡眠唤醒）：不依赖页面可见性事件是否送达
+    const bridges = [
+      (window as unknown as { mossGui?: { onSystemResume?: (h: () => void) => () => void } })
+        .mossGui,
+      (window as unknown as { mossServerUi?: { onSystemResume?: (h: () => void) => () => void } })
+        .mossServerUi,
+    ];
+    for (const bridge of bridges) {
+      try {
+        const off = bridge?.onSystemResume?.(() => this.handleResume());
+        if (typeof off === 'function') this.resumeUnsubs.push(off);
+      } catch {
+        // 桥不可用不影响连接
+      }
+    }
+  }
+
+  /** visibilitychange 事件入口：仅在页面真正可见时处理 */
+  private onVisibilityChange(): void {
+    if (document.visibilityState !== 'visible') return;
+    this.handleResume();
+  }
+
+  /** 焦点/pageshow/online/系统唤醒事件入口：无条件执行恢复逻辑 */
+  private onResumeEvent(): void {
+    this.handleResume();
   }
 
   /**
-   * 页面可见/聚焦/从冻结恢复：连接存活则刷新探活基准；在等退避重连则立即重试。
-   * 切后台期间连接可能已被后端 idleTimeout 关闭，因此不能无条件刷新 lastPong
-   * （那会掩盖死链，导致要等下一次 30s 心跳超时才重连）。
+   * 恢复链路（解锁/回前台/聚焦/联网/系统唤醒共用）：
+   * - 连接 OPEN：探活时间明显过期（超过心跳超时）判定僵死并**立即**重连；
+   *   否则补发一次 ping（不做短超时强杀，避免后端长任务繁忙时误断正常连接）；
+   * - 连接非 OPEN：清零退避计数后立即重连（不再等最长 30s 的退避）。
+   * 切后台期间连接可能已被后端 idleTimeout 关闭，因此不能无条件刷新 lastPong。
    */
-  private onVisibilityChange(): void {
-    if (document.visibilityState !== 'visible') return;
+  private handleResume(): void {
     if (this.ws?.readyState === WebSocket.OPEN) {
       if (Date.now() - this.lastPong > WSClient.HEARTBEAT_TIMEOUT) {
-        // 僵死连接：立即关闭交给 onclose → 退避重连，不刷新探活基准
-        try {
-          this.ws.close();
-        } catch {
-          // 已关闭则忽略
-        }
+        // 已明显过期：直接按僵死连接处理，立即重连
+        this.closeForStaleAndRetry();
         return;
       }
-      this.lastPong = Date.now();
       try {
         this.ws.send(JSON.stringify({ type: 'ping' }));
       } catch {
@@ -100,13 +137,38 @@ class WSClient {
       }
       return;
     }
-    if (this.shouldReconnect) this.retryNow();
+    if (this.shouldReconnect) {
+      this.reconnectAttempts = 0;
+      this.retryNow();
+    }
+  }
+
+  /** 关闭僵死连接并立即重连（不走退避等待；先摘除旧回调避免迟到 onclose 污染新连接） */
+  private closeForStaleAndRetry(): void {
+    const old = this.ws;
+    this.ws = null;
+    if (old) {
+      old.onopen = null;
+      old.onmessage = null;
+      old.onerror = null;
+      old.onclose = null;
+      try {
+        old.close();
+      } catch {
+        // 已关闭则忽略
+      }
+    }
+    if (this.shouldReconnect) {
+      this.reconnectAttempts = 0;
+      this.retryNow();
+    }
   }
 
   connect(): void {
     // 每次显式 connect 都重置重连意愿：disconnect() 会将其置 false（React StrictMode
     // dev 双挂载、组件重挂载都会走 disconnect→connect），不重置会导致后续断开永不重连
     this.shouldReconnect = true;
+    this.attachResumeListeners();
     if (this.ws?.readyState === WebSocket.OPEN) return;
     // 清理旧实例的事件回调：旧连接 close 握手的迟到 onclose 会污染新连接的状态
     // （误报 closed / 误停新连接的心跳）
@@ -200,12 +262,21 @@ class WSClient {
 
   disconnect(): void {
     this.shouldReconnect = false;
+    this.listenersAttached = false;
     this.stopHeartbeat();
     this.clearReconnectTimer();
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
-    document.removeEventListener(RESUME_EVENT, this.onVisibilityChange);
-    window.removeEventListener('pageshow', this.onVisibilityChange);
-    window.removeEventListener('focus', this.onVisibilityChange);
+    document.removeEventListener(RESUME_EVENT, this.onResumeEvent);
+    window.removeEventListener('pageshow', this.onResumeEvent);
+    window.removeEventListener('focus', this.onResumeEvent);
+    window.removeEventListener('online', this.onResumeEvent);
+    for (const off of this.resumeUnsubs.splice(0)) {
+      try {
+        off();
+      } catch {
+        // 取消订阅失败忽略
+      }
+    }
     const ws = this.ws;
     this.ws = null;
     if (!ws) return;
@@ -335,7 +406,12 @@ class WSClient {
       } catch {
         // 发送失败视为断开
       }
-      if (Date.now() - this.lastPong > WSClient.HEARTBEAT_TIMEOUT) {
+      // 隐藏/锁屏态定时器可能被系统冻结：恢复后由 handleResume 探针判定死链，
+      // 不在隐藏态主动关闭（避免把正常连接误杀成断联）
+      if (
+        document.visibilityState === 'visible' &&
+        Date.now() - this.lastPong > WSClient.HEARTBEAT_TIMEOUT
+      ) {
         // 僵死连接：主动关闭以触发 onclose → 重连
         this.ws.close();
       }
@@ -355,9 +431,12 @@ class WSClient {
   }
 
   private scheduleReconnect(): void {
-    // 指数退避 + 抖动，封顶 30s；不设固定次数上限，弱网下持续重连
+    // 指数退避 + 抖动，封顶 10s；不设固定次数上限，弱网下持续重连
     this.reconnectAttempts++;
-    const base = Math.min(this.reconnectDelay * Math.pow(2, this.reconnectAttempts - 1), 30000);
+    const base = Math.min(
+      this.reconnectDelay * Math.pow(2, this.reconnectAttempts - 1),
+      WSClient.MAX_RECONNECT_DELAY,
+    );
     const delay = base + Math.random() * 500;
     this.clearReconnectTimer();
     this.nextRetryAt = Date.now() + delay;

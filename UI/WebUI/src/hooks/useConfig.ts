@@ -18,25 +18,25 @@ export function useConfig() {
   const setCurrentModel = useStore((s) => s.setCurrentModel);
 
   const loadConfig = useCallback(async () => {
-    try {
-      // 首屏不等待后端就绪：启动窗口 503 退避重试（后端监听后配置即就绪）
-      const [app, apiCfg] = await withRetry(() =>
-        Promise.all([api.getAppConfig(), api.getApiConfig()]),
-      );
-      setAppConfig(app);
-      setApiConfig(apiCfg);
-      // 从 appConfig 同步默认模型到 store
-      if (app.agent?.defaultModel) {
-        setCurrentModel(app.agent.defaultModel);
-      }
-      // 同步后端工作目录（终端运行目录）为默认 workingDirectory
-      if (app.agent?.workingDirectory && !useStore.getState().workingDirectory) {
-        useStore.getState().setWorkingDirectory(app.agent.workingDirectory);
-      }
-    } catch (err) {
-      // 后端未启动时静默（WS 会持续重连）
-      console.warn('loadConfig failed:', err);
-    }
+    // appConfig 与 apiConfig 各自独立异步到达：appConfig 先到即可推进 Splash 配置里程碑，
+    // 不被较慢的 apiConfig 拖住（两者均带 503 退避重试）。
+    const appTask = withRetry(() => api.getAppConfig(), { attempts: 3, baseDelayMs: 200 })
+      .then((app) => {
+        setAppConfig(app);
+        if (app.agent?.defaultModel) setCurrentModel(app.agent.defaultModel);
+        if (app.agent?.workingDirectory && !useStore.getState().workingDirectory) {
+          useStore.getState().setWorkingDirectory(app.agent.workingDirectory);
+        }
+      })
+      .catch((err) => {
+        console.warn('loadConfig(app) failed:', err);
+      });
+    const apiTask = withRetry(() => api.getApiConfig(), { attempts: 3, baseDelayMs: 200 })
+      .then((apiCfg) => setApiConfig(apiCfg))
+      .catch((err) => {
+        console.warn('loadConfig(api) failed:', err);
+      });
+    await Promise.all([appTask, apiTask]);
   }, [setAppConfig, setApiConfig, setCurrentModel]);
 
   useEffect(() => {

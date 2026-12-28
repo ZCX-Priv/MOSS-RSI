@@ -2,10 +2,10 @@
 import React from 'react';
 
 import { t } from '../../i18n';
-import type { InspectDetail, InspectSection } from '../../view/trajectory';
-import type { TrajNode } from '../../view/types';
 import { formatDuration } from '../../trajectory/format';
 import { Box, Text } from '../../ui';
+import type { InspectDetail, InspectSection } from '../../view/trajectory';
+import type { TrajNode } from '../../view/types';
 
 const redundantHeading = (detail: InspectDetail, section: InspectSection): boolean =>
   detail.sections.length === 1 && section.title.toLowerCase() === detail.title.toLowerCase();

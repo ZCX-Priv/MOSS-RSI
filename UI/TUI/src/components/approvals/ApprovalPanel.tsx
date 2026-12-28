@@ -21,7 +21,6 @@
 
 import React from 'react';
 
-import type { PermissionOptionView } from '../../view/contracts/events';
 import {
   panelOutcomeOf,
   type PermissionPanelDecision,
@@ -37,6 +36,7 @@ import { actionMatches, effectiveComboDisplay } from '../../lib/keymap';
 import { isPlainReturnInput } from '../../lib/modifiers';
 import { POINTER } from '../../terminal-utils/figures';
 import { Box, ScrollBox, type ScrollBoxHandle, Text, useInput, useTerminalSize } from '../../ui';
+import type { PermissionOptionView } from '../../view/contracts/events';
 import { Divider } from '../design-system/Divider';
 import { clipPreviewRows, pagePreview, type PreviewRowView } from '../preview-rows';
 

@@ -3,11 +3,11 @@
 // 展示本会话的净文件变更与内联 diff；文件变更事件触发防抖刷新。
 import React from 'react';
 
-import type { PanelFileChange } from '../../view/contracts/channel-panels';
 import { t } from '../../i18n';
 import type { WheelEvent } from '../../ink/events/wheel-event';
 import { truncateWidth } from '../../sessions/format';
 import { Box, Text } from '../../ui';
+import type { PanelFileChange } from '../../view/contracts/channel-panels';
 import { useSidePanelChannel } from './SidePanelRuntimeContext';
 import type { PanelProps } from './types';
 import { usePanelInput } from './usePanelInput';

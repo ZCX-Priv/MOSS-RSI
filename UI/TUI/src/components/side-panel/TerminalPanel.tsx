@@ -4,7 +4,6 @@
 // 键盘输入（含 Ctrl 组合键、粘贴）转发给 PTY。
 import React from 'react';
 
-import type { PanelTerminalFrame, PanelTerminalRun } from '../../view/contracts/channel-panels';
 import { t } from '../../i18n';
 import { stringWidth } from '../../ink/string-width';
 import type { Color } from '../../ink/styles';
@@ -12,6 +11,7 @@ import { readClipboard } from '../../lib/clipboard';
 import { actionMatches } from '../../lib/keymap';
 import { truncateWidth } from '../../sessions/format';
 import { Box, Text } from '../../ui';
+import type { PanelTerminalFrame, PanelTerminalRun } from '../../view/contracts/channel-panels';
 import { useSidePanelChannel } from './SidePanelRuntimeContext';
 import type { PanelProps, SidePanelKeyFlags } from './types';
 import { usePanelInput } from './usePanelInput';

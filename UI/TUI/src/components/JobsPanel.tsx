@@ -4,13 +4,6 @@ import React from 'react';
 import { t } from '../i18n';
 import { isPlainReturnInput } from '../lib/modifiers';
 import { isMinimalUiMode } from '../minimal-ui-mode';
-import {
-  type BackgroundJobState,
-  type BackgroundJobStatus,
-  formatJobDuration,
-  JOBS_MAX_OUTPUT_LINES,
-  type JobTimelineEvent,
-} from '../view/jobs';
 import type { Theme } from '../theme';
 import {
   Box,
@@ -21,6 +14,13 @@ import {
   useInput,
   useTerminalSize,
 } from '../ui';
+import {
+  type BackgroundJobState,
+  type BackgroundJobStatus,
+  formatJobDuration,
+  JOBS_MAX_OUTPUT_LINES,
+  type JobTimelineEvent,
+} from '../view/jobs';
 import { jobCommandRows, JobProgress, JobSection } from './chat/JobCard';
 import { Divider } from './design-system/Divider';
 import { Markdown } from './Markdown';

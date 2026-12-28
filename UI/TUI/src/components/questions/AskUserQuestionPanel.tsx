@@ -22,7 +22,6 @@
 
 import React from 'react';
 
-import type { ProviderModelEditor as ModelEditor } from '../../view/contracts/channel-settings';
 import type { QuestionDraft, QuestionIntentView, QuestionSelection } from '../../channel/questions';
 import { t } from '../../i18n';
 import { useDeclaredCursor, useNativeCursor } from '../../ink/hooks/useDeclaredCursor';
@@ -35,10 +34,11 @@ import {
   primaryComboString,
 } from '../../lib/keymap';
 import { isPlainReturnInput } from '../../lib/modifiers';
-import { flattenPasteInline } from '../../view/sanitize';
 import { POINTER } from '../../terminal-utils/figures';
 import { createHyperlink } from '../../terminal-utils/hyperlink';
 import { Box, ScrollBox, type ScrollBoxHandle, Text, useInput, useTerminalSize } from '../../ui';
+import type { ProviderModelEditor as ModelEditor } from '../../view/contracts/channel-settings';
+import { flattenPasteInline } from '../../view/sanitize';
 import { Divider } from '../design-system/Divider';
 import { listWindow } from '../list-window';
 import { clipPreviewRows, pagePreview } from '../preview-rows';

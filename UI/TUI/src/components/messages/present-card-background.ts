@@ -13,9 +13,9 @@
  * 悬停时同色相向白色提亮，而不是切换到
  * `toolCardBackground`，否则色调会在指针下消失。
  */
-import type { ToolBackground } from '../../view/contracts/channel-display';
 import { colorLuma, lightenColor, mixColor } from '../../lib/color-mix';
 import type { Theme } from '../../theme';
+import type { ToolBackground } from '../../view/contracts/channel-display';
 
 /** 色调强度：暗色调色板需要更重、更深的紫色。 */
 const DARK_SUBTLE_AMOUNT = 0.2;

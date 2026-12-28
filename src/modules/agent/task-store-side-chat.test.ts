@@ -57,7 +57,7 @@ function readTasksFile(path: string): TaskItem[] {
 }
 
 describe('TaskStore 侧边对话', () => {
-  it('createSideChat 校验父对话并写入默认标题/状态/父子字段，首次落盘即按父会话聚合', () => {
+  it('createSideChat 校验父对话并写入默认标题/状态/父子字段，首次落盘即按父会话聚合', async () => {
     const store = makeStore();
     const parent = store.createTask('主对话', undefined, 'parent-1');
 
@@ -75,6 +75,7 @@ describe('TaskStore 侧边对话', () => {
     expect(sc?.groupId).toBe('sidechat');
     // 侧边对话不能再作为父对话嵌套创建
     expect(store.createSideChat('sc-1', 'sc-nested')).toBeNull();
+    await store.flushWrites();
 
     // v8：同一父会话目录下的 task.json 数组，不再为 sc-1 建独立文件夹
     const ownerDir = join(dataDir, 'tasks', 'sidechat', 'parent-1');
@@ -119,6 +120,7 @@ describe('TaskStore 侧边对话', () => {
     expect(store.listSideChats(parentA.id).map((task) => task.id)).toEqual(['sc-a1', 'sc-a2']);
     expect(store.listSideChats(parentB.id).map((task) => task.id)).toEqual(['sc-b1']);
     expect(store.listSideChats('unknown')).toEqual([]);
+    await store.flushWrites();
 
     const aTasks = readTasksFile(join(dataDir, 'tasks', 'sidechat', 'parent-a', 'task.json'));
     expect(aTasks.map((tk) => tk.id).sort()).toEqual(['sc-a1', 'sc-a2']);
@@ -164,6 +166,7 @@ describe('TaskStore 侧边对话', () => {
     expect(store.updateSideChat('not-exist', { status: 'closed' })).toBeNull();
 
     // 重启恢复 keepConfirmed
+    await store.flushWrites();
     const reloaded = makeStore();
     await reloaded.whenReady();
     expect(reloaded.getTask('sc-1')?.sideChatKeepConfirmed).toBe(true);
@@ -184,18 +187,21 @@ describe('TaskStore 侧边对话', () => {
     expect(store.listSideChats(parent.id).map((task) => task.title)).toEqual(['自动生成标题']);
   });
 
-  it('删除单条侧边对话保留同父其它条目；删除最后一条回收目录与隐藏分组', () => {
+  it('删除单条侧边对话保留同父其它条目；删除最后一条回收目录与隐藏分组', async () => {
     const store = makeStore();
     const parent = store.createTask('主对话', undefined, 'parent-1');
     store.createSideChat(parent.id, 'sc-1');
     store.createSideChat(parent.id, 'sc-2');
+    await store.flushWrites();
 
     expect(store.deleteTask('sc-1')).toBe(true);
+    await store.flushWrites();
     const ownerDir = join(dataDir, 'tasks', 'sidechat', 'parent-1');
     expect(existsSync(ownerDir)).toBe(true);
     expect(readTasksFile(join(ownerDir, 'task.json')).map((tk) => tk.id)).toEqual(['sc-2']);
 
     expect(store.deleteTask('sc-2')).toBe(true);
+    await store.flushWrites();
     expect(store.listSideChats(parent.id)).toEqual([]);
     expect(store.listGroups().some((g) => g.id === 'sidechat')).toBe(false);
     expect(existsSync(ownerDir)).toBe(false);
@@ -211,6 +217,7 @@ describe('TaskStore 侧边对话', () => {
     });
     const session = sessions.getOrCreate('sc-1');
     sessions.persistSession(session);
+    await store.flushWrites();
     const sessionFile = join(dataDir, 'tasks', 'sidechat', 'parent-1', 'sc-1.json');
     const journalFile = join(dataDir, 'tasks', 'sidechat', 'parent-1', 'sc-1.tools.ndjson');
     expect(existsSync(sessionFile)).toBe(true);
@@ -228,6 +235,7 @@ describe('TaskStore 侧边对话', () => {
     // 任务元信息仍保留，直到 TaskStore 删除任务
     expect(existsSync(join(dataDir, 'tasks', 'sidechat', 'parent-1', 'task.json'))).toBe(true);
     expect(store.deleteTask('sc-1')).toBe(true);
+    await store.flushWrites();
     expect(existsSync(join(dataDir, 'tasks', 'sidechat', 'parent-1'))).toBe(false);
   });
 });
@@ -243,6 +251,7 @@ describe('TaskStore 子代理聚合目录', () => {
     store.createTask('Subagent · agent', group.id, 'sub-1', { rootSessionId: 'root-a' });
     store.createTask('Subagent · planner', group.id, 'sub-2', { rootSessionId: 'root-a' });
     store.createTask('Subagent · reviewer', group.id, 'sub-3', { rootSessionId: 'root-b' });
+    await store.flushWrites();
 
     const rootADir = join(dataDir, 'tasks', 'subagent', 'root-a');
     const rootBDir = join(dataDir, 'tasks', 'subagent', 'root-b');
@@ -263,6 +272,7 @@ describe('TaskStore 子代理聚合目录', () => {
     await new Promise<void>((resolve) => setTimeout(resolve, 5));
     store.touchTask('sub-1');
     store.updateTask('sub-1', { title: '改名后的子代理' });
+    await store.flushWrites();
     const rootATasks = readTasksFile(join(rootADir, 'task.json'));
     expect(rootATasks).toHaveLength(2);
     expect(rootATasks.find((tk) => tk.id === 'sub-1')?.title).toBe('改名后的子代理');
@@ -270,21 +280,24 @@ describe('TaskStore 子代理聚合目录', () => {
     expect(readFileSync(join(rootBDir, 'task.json'), 'utf8')).toBe(rootBBefore);
 
     expect(store.deleteTask('sub-1')).toBe(true);
+    await store.flushWrites();
     expect(readTasksFile(join(rootADir, 'task.json')).map((tk) => tk.id)).toEqual(['sub-2']);
     expect(existsSync(rootADir)).toBe(true);
     expect(store.deleteTask('sub-2')).toBe(true);
+    await store.flushWrites();
     expect(existsSync(rootADir)).toBe(false);
     expect(existsSync(rootBDir)).toBe(true);
 
     const reloaded = makeStore();
     await reloaded.whenReady();
+    await reloaded.flushWrites();
     expect(reloaded.getTask('sub-3')?.groupId).toBe('subagent');
     expect(reloaded.getTask('sub-3')?.subagentRootSessionId).toBe('root-b');
     expect(reloaded.listGroupTasks('subagent').tasks.map((tk) => tk.id)).toEqual(['sub-3']);
     expect(reloaded.getDirOf('sub-3')).toBe('subagent/root-b');
   });
 
-  it('无父会话的子代理回落自身 ID 独立目录（兼容旧调用）', () => {
+  it('无父会话的子代理回落自身 ID 独立目录（兼容旧调用）', async () => {
     const store = makeStore();
     const group = store.createGroup('Subagent', 'manual', {
       id: 'subagent',
@@ -292,6 +305,7 @@ describe('TaskStore 子代理聚合目录', () => {
       hidden: true,
     });
     const solo = store.createTask('Subagent · solo', group.id, 'sub-solo');
+    await store.flushWrites();
     expect(store.getDirOf(solo.id)).toBe('subagent/sub-solo');
     const soloFile = join(dataDir, 'tasks', 'subagent', 'sub-solo', 'task.json');
     expect(existsSync(soloFile)).toBe(true);
@@ -420,6 +434,8 @@ describe('TaskStore v7 → v8 启动迁移', () => {
     );
 
     const store = makeStore();
+    await store.whenReady();
+    await store.flushWrites();
     // 根版本升级
     const root = JSON.parse(readFileSync(join(dataDir, 'task.json'), 'utf8')) as {
       version: number;
@@ -521,6 +537,8 @@ describe('TaskStore v7 → v8 启动迁移', () => {
     mkdirSync(blockedPath, { recursive: true });
 
     const store = makeStore();
+    await store.whenReady();
+    await store.flushWrites();
     expect(existsSync(oldSc1Dir)).toBe(false);
     expect(existsSync(join(targetOwnerDir, 'sc-1.json'))).toBe(true);
     expect(readTasksFile(join(targetOwnerDir, 'task.json')).map((tk) => tk.id)).toEqual(['sc-1']);
@@ -532,6 +550,7 @@ describe('TaskStore v7 → v8 启动迁移', () => {
     rmdirSync(blockedPath);
     const retried = makeStore();
     await retried.whenReady();
+    await retried.flushWrites();
     expect(existsSync(oldSc2Dir)).toBe(false);
     expect(existsSync(join(targetOwnerDir, 'sc-2.json'))).toBe(true);
     expect(
@@ -583,6 +602,7 @@ describe('TaskStore v7 → v8 启动迁移', () => {
 
     const store = makeStore();
     await store.whenReady();
+    await store.flushWrites();
     expect(existsSync(childDir)).toBe(false);
     expect(existsSync(join(rootSelfDir, 'root-self.json'))).toBe(true);
     expect(existsSync(join(rootSelfDir, 'child-1.json'))).toBe(true);
@@ -639,6 +659,7 @@ describe('TaskStore v7 → v8 启动迁移', () => {
 
     const store = makeStore();
     await store.whenReady();
+    await store.flushWrites();
     expect(existsSync(join(sideDir, 'task.json'))).toBe(false);
     expect(existsSync(join(sideDir, 'parent-flat', 'task.json'))).toBe(true);
     expect(existsSync(join(sideDir, 'parent-flat', 'sc-flat.json'))).toBe(true);

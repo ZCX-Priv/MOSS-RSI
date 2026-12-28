@@ -3,11 +3,11 @@ import chalk from 'chalk';
 import React from 'react';
 
 import type { ClickEvent } from '../../ink/events/click-event';
-import { dominantChannel } from '../../view/trajectory';
-import type { WaveBand as Band, WaveChannel } from '../../view/types';
 import { getTheme } from '../../theme';
 import { alert, alive, mix } from '../../trajectory/motion';
 import { Box, Text, useTheme } from '../../ui';
+import { dominantChannel } from '../../view/trajectory';
+import type { WaveBand as Band, WaveChannel } from '../../view/types';
 import { parseRGB } from '../spinner/spinner-utils';
 
 /**

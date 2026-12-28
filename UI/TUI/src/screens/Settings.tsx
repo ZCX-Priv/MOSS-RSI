@@ -11,12 +11,12 @@ import {
   jsxs as __moss_jsxs,
 } from 'react/jsx-runtime';
 
-import type { TuiRuntime as Channel } from '../view/contracts/ui-policy';
 import { useTheme } from '../components/design-system/ThemeProvider';
 import { t } from '../i18n';
-import type { TuiStatusFieldEntry } from '../view/status';
 import { getTheme } from '../theme';
 import { Box, Text, useInput, useTerminalSize } from '../ui';
+import type { TuiRuntime as Channel } from '../view/contracts/ui-policy';
+import type { TuiStatusFieldEntry } from '../view/status';
 
 /** 设置页 props（与 Chat 的调用面一致）。 */
 interface SettingsProps {

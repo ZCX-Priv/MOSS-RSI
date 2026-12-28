@@ -139,54 +139,86 @@ function redirectToRemoteGate(): void {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+/** 单次请求的可选参数 */
+interface RequestOptions {
+  /** 超时（ms）：仅同步/恢复关键路径传入，避免把备份/模型拉取等长耗时接口误杀 */
+  timeoutMs?: number;
+}
+
+async function request<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  opts?: RequestOptions,
+): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
   const token = getAuthToken();
   if (token) headers['Authorization'] = `Bearer ${token}`;
 
-  const resp = await fetch(apiUrl(path), {
-    method,
-    headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
+  const timeoutMs = opts?.timeoutMs;
+  const controller = timeoutMs !== undefined ? new AbortController() : null;
+  const timer =
+    controller !== null && timeoutMs !== undefined
+      ? setTimeout(() => controller.abort(), timeoutMs)
+      : null;
 
-  if (!resp.ok) {
-    if (resp.status === 401) redirectToRemoteGate();
-    const text = await resp.text();
-    let msg = `HTTP ${resp.status}`;
-    try {
-      const json = JSON.parse(text) as { error?: unknown; message?: unknown };
-      const raw =
-        typeof json.error === 'string'
-          ? json.error
-          : typeof json.message === 'string'
-            ? json.message
-            : `HTTP ${resp.status}`;
-      // 避免把完整状态/日志 JSON 塞进 Toast
-      msg = i18n.exists(`errors.${raw}`) ? i18n.t(`errors.${raw}`) : raw;
-    } catch {
-      // 非 JSON：只保留截断后的文本
-      msg = text.length > 300 ? `${text.slice(0, 300)}…` : text || msg;
+  try {
+    const resp = await fetch(apiUrl(path), {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+
+    if (!resp.ok) {
+      if (resp.status === 401) redirectToRemoteGate();
+      const text = await resp.text();
+      let msg = `HTTP ${resp.status}`;
+      try {
+        const json = JSON.parse(text) as { error?: unknown; message?: unknown };
+        const raw =
+          typeof json.error === 'string'
+            ? json.error
+            : typeof json.message === 'string'
+              ? json.message
+              : `HTTP ${resp.status}`;
+        // 避免把完整状态/日志 JSON 塞进 Toast
+        msg = i18n.exists(`errors.${raw}`) ? i18n.t(`errors.${raw}`) : raw;
+      } catch {
+        // 非 JSON：只保留截断后的文本
+        msg = text.length > 300 ? `${text.slice(0, 300)}…` : text || msg;
+      }
+      if (msg.length > 300) msg = `${msg.slice(0, 300)}…`;
+      throw new Error(`${resp.status}: ${msg}`);
     }
-    if (msg.length > 300) msg = `${msg.slice(0, 300)}…`;
-    throw new Error(`${resp.status}: ${msg}`);
-  }
 
-  return (await resp.json()) as T;
+    return (await resp.json()) as T;
+  } catch (err) {
+    if (err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError')) {
+      const timeoutErr = new Error('请求超时，请稍后重试');
+      timeoutErr.name = 'TimeoutError';
+      throw timeoutErr;
+    }
+    throw err;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
 }
 
 /**
  * 瞬时失败判定（供退避重试使用，见 lib/retry.ts）：
  * - 网络层失败：fetch 抛 TypeError（后端未监听 / 连接被重置 / dev 代理 ECONNREFUSED）
  * - 503 服务暂不可用：后端内核启动窗口内 agent 引擎尚未注册（AGENT_ENGINE_UNAVAILABLE）
+ * - 请求超时：关键同步/恢复请求超时（AbortError/TimeoutError）
  * 其余（4xx 业务错误、参数错误、解析错误）不应重试。
  */
 export function isTransientFailure(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
   // fetch 网络失败统一抛 TypeError（request 内唯一的 TypeError 来源）
   if (err.name === 'TypeError') return true;
+  if (err.name === 'TimeoutError' || err.name === 'AbortError') return true;
   const msg = err.message;
   return msg.startsWith('503') || msg.includes('AGENT_ENGINE_UNAVAILABLE');
 }
@@ -214,7 +246,7 @@ export const api = {
   // ==========================================================================
   // 配置
   // ==========================================================================
-  getAppConfig: () => request<AppConfig>('GET', '/api/config'),
+  getAppConfig: () => request<AppConfig>('GET', '/api/config', undefined, { timeoutMs: 8_000 }),
   getUiCapabilities: () =>
     request<{
       cli: boolean;
@@ -235,7 +267,7 @@ export const api = {
       rules,
     }),
   updateAppConfig: (patch: Partial<AppConfig>) => request<AppConfig>('PUT', '/api/config', patch),
-  getApiConfig: () => request<ApiConfig>('GET', '/api/api-config'),
+  getApiConfig: () => request<ApiConfig>('GET', '/api/api-config', undefined, { timeoutMs: 8_000 }),
   updateApiConfig: (patch: Partial<ApiConfig>) =>
     request<ApiConfig>('PUT', '/api/api-config', patch),
 
@@ -260,6 +292,8 @@ export const api = {
     if (opts?.before !== undefined) qs.set('before', String(opts.before));
     if (opts?.after !== undefined) qs.set('after', String(opts.after));
     const q = qs.toString();
+    const paged =
+      opts?.limit !== undefined || opts?.before !== undefined || opts?.after !== undefined;
     const resp = await request<{
       sessionId: string;
       messages: unknown[];
@@ -267,7 +301,10 @@ export const api = {
       permissionMode?: 'ask' | 'auto' | 'skip';
       autoModel?: AutoModelState;
       lastRunStats?: RunStats;
-    }>('GET', `/api/session/${id}${q ? `?${q}` : ''}`);
+    }>('GET', `/api/session/${id}${q ? `?${q}` : ''}`, undefined, {
+      // 同步/恢复关键路径：请求悬挂会让 catchUpTail 的 syncing 状态永久卡住
+      timeoutMs: paged ? 8_000 : 30_000,
+    });
     return {
       sessionId: resp.sessionId,
       messages: adaptAgentMessages(resp.messages),
@@ -279,7 +316,9 @@ export const api = {
   },
   /** 会话状态快照：运行态 + 半截流式草稿 + 待答/待确认（刷新/重连恢复的唯一入口） */
   getSessionState: (id: string) =>
-    request<SessionState>('GET', `/api/session/${encodeURIComponent(id)}/state`),
+    request<SessionState>('GET', `/api/session/${encodeURIComponent(id)}/state`, undefined, {
+      timeoutMs: 10_000,
+    }),
   /** 对话节点列表（全部用户提问，不受分页影响；右侧导航刻度用） */
   getSessionNodes: async (id: string): Promise<{ nodes: ConversationNode[] }> => {
     const resp = await request<{ sessionId: string; nodes: ConversationNode[] }>(
@@ -320,6 +359,8 @@ export const api = {
     request<{ files: ContextFile[]; totalTokens: number; maxTokens: number }>(
       'GET',
       `/api/sessions/${id}/context`,
+      undefined,
+      { timeoutMs: 8_000 },
     ),
   /** 预览截断：要移除的消息 + 要回滚的文件变更 */
   previewTruncate: (id: string, messageTimestamp: string, content: string) =>
@@ -379,11 +420,15 @@ export const api = {
   // 上下文引擎（token 构成 / 缓存命中 / 压缩历史 / 手动压缩 / 摘要模型）
   // ==========================================================================
   getContextStats: (id: string) =>
-    request<ContextStats>('GET', `/api/context/${encodeURIComponent(id)}/stats`),
+    request<ContextStats>('GET', `/api/context/${encodeURIComponent(id)}/stats`, undefined, {
+      timeoutMs: 8_000,
+    }),
   getCompactions: (id: string) =>
     request<{ compactions: CompactionRecord[] }>(
       'GET',
       `/api/context/${encodeURIComponent(id)}/compactions`,
+      undefined,
+      { timeoutMs: 3_000 },
     ),
   compactPreview: (id: string) =>
     request<CompactPreview>('GET', `/api/context/${encodeURIComponent(id)}/compact-preview`),
@@ -653,7 +698,7 @@ export const api = {
       groups: TaskGroup[];
       tasks: TaskItem[];
       page?: { total: number; limit: number; offset: number; hasMore: boolean };
-    }>('GET', `/api/tasks${q ? `?${q}` : ''}`);
+    }>('GET', `/api/tasks${q ? `?${q}` : ''}`, undefined, { timeoutMs: 15_000 });
   },
   /** 按分组拉取任务（组内排序，可分页）；侧边栏按分组按需加载用 */
   listTasksInGroup: (groupId: string, opts?: { limit?: number; offset?: number }) => {
@@ -663,7 +708,7 @@ export const api = {
     return request<{
       tasks: TaskItem[];
       page?: { total: number; limit?: number; offset?: number; hasMore: boolean };
-    }>('GET', `/api/tasks?${qs.toString()}`);
+    }>('GET', `/api/tasks?${qs.toString()}`, undefined, { timeoutMs: 8_000 });
   },
   /**
    * 创建任务。deriveGroupName：工作目录名 → 服务端按目录归类建组（前端免一次
@@ -699,7 +744,7 @@ export const api = {
       contextFiles: ContextFile[];
       permissionMode?: 'ask' | 'auto' | 'skip';
       autoModel?: AutoModelState;
-    }>('GET', `/api/tasks/${id}`);
+    }>('GET', `/api/tasks/${id}`, undefined, { timeoutMs: 8_000 });
     return { ...resp, messages: adaptAgentMessages(resp.messages) };
   },
   updateTask: (id: string, patch: Partial<Pick<TaskItem, 'title' | 'groupId'>>) =>
@@ -708,7 +753,8 @@ export const api = {
   reorderTasks: (taskIds: string[]) =>
     request<{ reordered: boolean; tasks: TaskItem[] }>('PUT', '/api/tasks/reorder', { taskIds }),
 
-  listTaskGroups: () => request<{ groups: TaskGroup[] }>('GET', '/api/task-groups'),
+  listTaskGroups: () =>
+    request<{ groups: TaskGroup[] }>('GET', '/api/task-groups', undefined, { timeoutMs: 5_000 }),
   createTaskGroup: (name: string, source?: 'folder' | 'manual') =>
     request<TaskGroup>('POST', '/api/task-groups', { name, source }),
   updateTaskGroup: (id: string, patch: { name?: string; expanded?: boolean }) =>
@@ -1162,7 +1208,9 @@ export const api = {
   // Todo（见文档 3.2.9）
   // ==========================================================================
   listTodos: (sessionId: string) =>
-    request<{ todos: TodoItem[] }>('GET', `/api/todos/${sessionId}`),
+    request<{ todos: TodoItem[] }>('GET', `/api/todos/${sessionId}`, undefined, {
+      timeoutMs: 8_000,
+    }),
   setTodos: (sessionId: string, todos: TodoItem[]) =>
     request<{ todos: TodoItem[] }>('PUT', `/api/todos/${sessionId}`, { todos }),
 

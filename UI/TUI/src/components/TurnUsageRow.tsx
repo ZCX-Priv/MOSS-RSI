@@ -1,10 +1,10 @@
 // UI/TUI/src/components/TurnUsageRow.tsx
 import React from 'react';
 
-import type { TurnUsageSummary } from '../view/contracts/channel-view';
 import { t } from '../i18n';
 import { formatDuration, formatTokens } from '../terminal-utils/format';
 import { Text } from '../ui';
+import type { TurnUsageSummary } from '../view/contracts/channel-view';
 
 /**
  * 以显示段表示的轮次账本：输入/输出 token、缓存拆分（仅当

@@ -16,12 +16,21 @@ function resolveEngine(services: ServicesLike): ContextEngineServiceImpl | null 
   return services.tryResolve<ContextEngineServiceImpl>(ServiceNames.CONTEXT_ENGINE);
 }
 
+/** 异步确保会话已从磁盘加载（避免 context 路由同步读大文件阻塞事件循环） */
+async function ensureSessionLoaded(services: ServicesLike, sessionId: string): Promise<void> {
+  const agent = services.tryResolve<{ ensureSessionLoaded?: (id: string) => Promise<void> }>(
+    'agent.engine',
+  );
+  await agent?.ensureSessionLoaded?.(sessionId);
+}
+
 export function createContextStatsHandler(services: ServicesLike): RouteHandler {
   return async (_req: HttpRequest, params?: Record<string, string>): Promise<HttpResponse> => {
     const sessionId = params?.sessionId;
     if (!sessionId) return { status: 400, body: { error: 'sessionId required' } };
     const engine = resolveEngine(services);
     if (!engine) return { status: 503, body: { error: 'context engine unavailable' } };
+    await ensureSessionLoaded(services, sessionId);
     const stats = engine.getStats(sessionId);
     if (!stats) return { status: 404, body: { error: 'session not found' } };
     return { status: 200, body: stats };
@@ -34,6 +43,7 @@ export function createContextCompactionsHandler(services: ServicesLike): RouteHa
     if (!sessionId) return { status: 400, body: { error: 'sessionId required' } };
     const engine = resolveEngine(services);
     if (!engine) return { status: 503, body: { error: 'context engine unavailable' } };
+    await ensureSessionLoaded(services, sessionId);
     return { status: 200, body: { compactions: engine.getCompactions(sessionId) } };
   };
 }
@@ -44,6 +54,7 @@ export function createCompactPreviewHandler(services: ServicesLike): RouteHandle
     if (!sessionId) return { status: 400, body: { error: 'sessionId required' } };
     const engine = resolveEngine(services);
     if (!engine) return { status: 503, body: { error: 'context engine unavailable' } };
+    await ensureSessionLoaded(services, sessionId);
     const preview = engine.previewCompact(sessionId);
     if (!preview) return { status: 404, body: { error: 'session not found' } };
     return { status: 200, body: preview };
@@ -61,6 +72,7 @@ export function createManualCompactHandler(services: ServicesLike): RouteHandler
     const focus =
       typeof body.focus === 'string' && body.focus.trim() !== '' ? body.focus.trim() : undefined;
 
+    await ensureSessionLoaded(services, sessionId);
     const result = await engine.manualCompact(sessionId, focus);
     if (result.ok) {
       return { status: 200, body: { ok: true, compaction: result.compaction } };
@@ -89,6 +101,7 @@ export function createContextStatusHandler(services: ServicesLike): RouteHandler
     if (!sessionId) return { status: 400, body: { error: 'sessionId required' } };
     const engine = resolveEngine(services);
     if (!engine) return { status: 503, body: { error: 'context engine unavailable' } };
+    await ensureSessionLoaded(services, sessionId);
     const status = engine.getContextStatus(sessionId);
     if (!status) return { status: 404, body: { error: 'session not found' } };
     return { status: 200, body: status };
@@ -108,6 +121,7 @@ export function createDecompressBlockHandler(services: ServicesLike): RouteHandl
     const engine = resolveEngine(services);
     if (!engine) return { status: 503, body: { error: 'context engine unavailable' } };
     const body = (req.body ?? {}) as { inline?: unknown };
+    await ensureSessionLoaded(services, sessionId);
     const result = engine.decompressBlock(sessionId, blockId, {
       inline: body.inline === true,
     });

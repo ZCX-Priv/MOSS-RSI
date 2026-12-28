@@ -1,7 +1,6 @@
 // UI/TUI/src/components/ModelPicker.tsx
 import React from 'react';
 
-import type { EffortOption, LlmModelInfo } from '../view/contracts/channel-view';
 import { t } from '../i18n';
 import { useDeclaredCursor, useNativeCursor } from '../ink/hooks/useDeclaredCursor';
 import { stringWidth } from '../ink/string-width';
@@ -10,6 +9,7 @@ import type { ModelGroupRow } from '../model-groups';
 import { RECENTS_GROUP_PROVIDER } from '../model-groups';
 import type { ModelCursorZone } from '../screens/chat/useModelPicker';
 import { Box, Text, useTerminalSize } from '../ui';
+import type { EffortOption, LlmModelInfo } from '../view/contracts/channel-view';
 import { HintLine } from './design-system/HintLine';
 import { ListItem } from './design-system/ListItem';
 import { Pane } from './design-system/Pane';

@@ -38,10 +38,10 @@ import { type ClipboardRead, readClipboard } from '../../lib/clipboard';
 import { getGraphemeSegmenter } from '../../lib/intl';
 import { actionMatches, comboDisplay, primaryComboString } from '../../lib/keymap';
 import { isPlainReturnInput } from '../../lib/modifiers';
-import { flattenPasteInline } from '../../view/sanitize';
 import { wrapPathWidth } from '../../sessions/format';
 import { POINTER } from '../../terminal-utils/figures';
 import { Box, ScrollBox, type ScrollBoxHandle, Text, useInput, useTerminalSize } from '../../ui';
+import { flattenPasteInline } from '../../view/sanitize';
 import { Divider } from '../design-system/Divider';
 import { Markdown } from '../Markdown';
 

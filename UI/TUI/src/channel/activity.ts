@@ -24,7 +24,7 @@
  * 有界：每个子代理的输出行（160）和工具调用（200）、跟踪的子代理（100）
  * 和作业（40）、作业输出尾部（30 行）。
  */
-import { markChannelReadDirty } from '../view/contracts/read-view';
+import { t } from '../i18n';
 import type { TuiRuntime } from '../view/contracts/channel-ui';
 import type {
   AgentMessageView,
@@ -41,7 +41,7 @@ import type {
 } from '../view/contracts/channel-view';
 import type { AgentEvent, AgentEventOf, SubagentUsage, TaskStatus } from '../view/contracts/events';
 import { foldAgentMessage } from '../view/contracts/messages';
-import { t } from '../i18n';
+import { markChannelReadDirty } from '../view/contracts/read-view';
 import { formatJobDuration } from './job-format';
 import { preview } from './transcript';
 

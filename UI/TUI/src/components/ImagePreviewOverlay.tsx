@@ -11,7 +11,6 @@ import { DEFAULT_TERMINAL_CELL_SIZE } from '../ink/terminal-image';
 import { truncateToWidth } from '../ink/truncate-to-width';
 import { openFile } from '../lib/open-external';
 import { truncateMiddle } from '../lib/truncate-middle';
-import type { TranscriptImage } from '../view/transcript-images';
 import { formatBytes } from '../sessions/format';
 import {
   Box,
@@ -21,6 +20,7 @@ import {
   useTerminalImages,
   useTerminalSize,
 } from '../ui';
+import type { TranscriptImage } from '../view/transcript-images';
 import { IMAGE_ZOOM_LEVELS, inspectionCells } from './messages/image-inspection';
 import { exportOriginalImage } from './messages/original-image';
 import { transcriptImageLabel } from './messages/TranscriptImages';

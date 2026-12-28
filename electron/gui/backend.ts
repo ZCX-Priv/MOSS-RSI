@@ -334,6 +334,19 @@ export class BackendManager extends EventEmitter {
     return this.ready;
   }
 
+  /**
+   * 等待内核 HTTP 真正可响应（/api/health 返回 200）：
+   * PID 文件写出时 deferred 模块可能正占用事件循环，TUI 过早连接会健康检查超时/握手失败。
+   */
+  async whenResponsive(timeoutMs: number): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (await this.health(this.getPort(), 500)) return true;
+      await sleep(100);
+    }
+    return false;
+  }
+
   /** 手动重启「本进程拉起」的内核；复用外部内核时返回 false，由调用方提示用户。 */
   async restart(): Promise<boolean> {
     if (!this.owned) return false;

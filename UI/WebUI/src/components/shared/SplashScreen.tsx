@@ -17,7 +17,7 @@ const SPLASH_SESSION_KEY = 'moss-splash-shown';
 /** 最短展示时长：保证入场段完整（ms）；首屏已就绪时不额外拖延 */
 const MIN_DISPLAY_MS = 600;
 /** 兜底放行：后端异常 / 路由长期未就绪时不永久卡死（ms） */
-const FALLBACK_MS = 8_000;
+const FALLBACK_MS = 4_000;
 /** 淡出时长（ms），与 CSS transition duration 保持一致 */
 const EXIT_MS = 600;
 
@@ -104,7 +104,7 @@ export function SplashScreen() {
       const target = targetRef.current;
       if (displayRef.current < target) {
         displayRef.current = Math.min(
-          displayRef.current + (target - displayRef.current) * 0.06 + 0.15,
+          displayRef.current + (target - displayRef.current) * 0.1 + 0.15,
           target,
         );
         setPct(Math.floor(displayRef.current));

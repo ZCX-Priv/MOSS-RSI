@@ -308,6 +308,7 @@ async function main(): Promise<void> {
     onReconnect: () => {
       const sessionId = channelRef?.sessionId ?? '';
       if (sessionId !== '') ws.send({ type: 'session.subscribe', sessionId });
+      channelRef?.handleTransportReconnect();
     },
   });
   ws = wsClient;

@@ -189,6 +189,8 @@ type AgentEngineWithTasks = AgentEngine & {
   reorderTasks?: (taskIds: string[]) => boolean;
   /** 会话最近一次 run 的错误（任务/分组错误态事实源） */
   getSessionLastError?: (id: string) => { message: string; at: string } | undefined;
+  /** 异步确保会话从磁盘加载 */
+  ensureSessionLoaded?: (id: string) => Promise<void>;
   /** 某主对话下的侧边对话任务（隐藏 sidechat 分组；createdAt 升序） */
   listSideChats?: (parentId: string) => SideChatTaskLike[];
   listTaskGroups?: () => Array<{
@@ -357,6 +359,7 @@ export function createGetTaskHandler(services: ServiceRegistry, env: Environment
     if (!engine?.getTask) {
       return { status: 503, body: { error: ErrorCode.AGENT_ENGINE_UNAVAILABLE } };
     }
+    await engine.ensureSessionLoaded?.(id);
     const task = engine.getTask(id);
     if (!task) {
       return { status: 404, body: { error: ErrorCode.TASK_NOT_FOUND } };

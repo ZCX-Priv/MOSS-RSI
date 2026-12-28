@@ -1,43 +1,60 @@
 // UI/WebUI/scripts/copy-music-assets.mjs
 // 把 npm 包内的 GeneralUser GS 音色与 SpessaSynth AudioWorklet 复制到 public/。
-// 这些是不可打包的二进制/静态资源，必须在 dev / build 前就位。
-//
-// 两种触发方式：
-//   1. CLI：node scripts/copy-music-assets.mjs（predev / prebuild / 手动）
-//   2. vite.config.ts 的 mossMusicAssets 插件（buildStart / configureServer），
-//      用于根目录 scripts/dev.mjs 与 scripts/build.mjs 直接调用 Vite、绕过 npm pre 钩子的场景。
+// 全异步 + 增量：目标存在且大小一致、mtime 不旧于源时跳过，避免每次 dev/build 重复写 14MB。
 
-import { copyFileSync, cpSync, existsSync, mkdirSync } from 'node:fs';
+import { copyFile, mkdir, readdir, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** 复制目录并在源缺失时给出明确错误 */
-function copyDir(source, target, label) {
-  if (!existsSync(source)) {
-    console.error(`[music-assets] 缺少 ${label}: ${source}`);
-    console.error('[music-assets] 请先在 webui 目录执行 npm install');
-    process.exit(1);
+async function needsCopy(source, target) {
+  try {
+    const [srcInfo, dstInfo] = await Promise.all([stat(source), stat(target)]);
+    return !(dstInfo.size === srcInfo.size && dstInfo.mtimeMs >= srcInfo.mtimeMs);
+  } catch {
+    return true;
   }
-  mkdirSync(dirname(target), { recursive: true });
-  cpSync(source, target, { recursive: true, force: true });
 }
 
-/** 复制单文件并在源缺失时给出明确错误 */
-function copyFile(source, target, label) {
-  if (!existsSync(source)) {
-    console.error(`[music-assets] 缺少 ${label}: ${source}`);
-    console.error('[music-assets] 请先在 webui 目录执行 npm install');
-    process.exit(1);
+async function copyFileIncremental(source, target) {
+  await mkdir(dirname(target), { recursive: true });
+  if (await needsCopy(source, target)) {
+    await copyFile(source, target);
+    return { copied: 1, skipped: 0 };
   }
-  mkdirSync(dirname(target), { recursive: true });
-  copyFileSync(source, target);
+  return { copied: 0, skipped: 1 };
+}
+
+async function copyDirIncremental(source, target) {
+  let entries;
+  try {
+    entries = await readdir(source, { withFileTypes: true });
+  } catch {
+    throw new Error(`[music-assets] 缺少源目录: ${source}`);
+  }
+  await mkdir(target, { recursive: true });
+  let copied = 0;
+  let skipped = 0;
+  for (const entry of entries) {
+    const from = join(source, entry.name);
+    const to = join(target, entry.name);
+    if (entry.isDirectory()) {
+      const result = await copyDirIncremental(from, to);
+      copied += result.copied;
+      skipped += result.skipped;
+    } else {
+      const result = await copyFileIncremental(from, to);
+      copied += result.copied;
+      skipped += result.skipped;
+    }
+  }
+  return { copied, skipped };
 }
 
 /**
- * 把音乐资源复制到 public/。
+ * 把音乐资源复制到 public/（异步增量）。
  * @param {string} webuiRoot webui 目录绝对路径
  */
-export function copyMusicAssets(webuiRoot) {
+export async function copyMusicAssets(webuiRoot) {
   if (!webuiRoot) throw new Error('[music-assets] webuiRoot is required');
 
   const generalUserSource = join(
@@ -47,30 +64,28 @@ export function copyMusicAssets(webuiRoot) {
     'music-notation-sounds',
     'generaluser',
   );
-  copyDir(
+  const spessaRoot = join(webuiRoot, 'node_modules', 'spessasynth_lib');
+
+  const soundfont = await copyDirIncremental(
     generalUserSource,
     join(webuiRoot, 'public', 'soundfonts', 'generaluser'),
-    'GeneralUser GS 音色',
   );
-
-  const spessaRoot = join(webuiRoot, 'node_modules', 'spessasynth_lib');
-  copyFile(
+  const workletA = await copyFileIncremental(
     join(spessaRoot, 'dist', 'spessasynth_processor.min.js'),
     join(webuiRoot, 'public', 'spessasynth', 'spessasynth_processor.min.js'),
-    'SpessaSynth AudioWorklet',
   );
-  copyFile(
+  const workletB = await copyFileIncremental(
     join(spessaRoot, 'LICENSE'),
     join(webuiRoot, 'public', 'spessasynth', 'LICENSE'),
-    'SpessaSynth 许可证',
   );
-
-  console.log('[music-assets] GeneralUser GS 与 SpessaSynth Worklet 已就位');
+  const copied = soundfont.copied + workletA.copied + workletB.copied;
+  const skipped = soundfont.skipped + workletA.skipped + workletB.skipped;
+  console.log(`[music-assets] 已就位（复制 ${copied}，跳过 ${skipped}）`);
 }
 
 // CLI 直接运行时自动复制
 const scriptPath = fileURLToPath(import.meta.url);
 const entryPath = process.argv[1] ? resolve(process.argv[1]) : '';
 if (entryPath === resolve(scriptPath)) {
-  copyMusicAssets(resolve(dirname(scriptPath), '..'));
+  await copyMusicAssets(resolve(dirname(scriptPath), '..'));
 }

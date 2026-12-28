@@ -1,7 +1,6 @@
 // UI/TUI/src/components/side-panel/WorkspacePanel.tsx
 import React from 'react';
 
-import type { TuiWorkspaceEntry } from '../../view/contracts/channel-workspace';
 import { t } from '../../i18n';
 import type { ClickEvent } from '../../ink/events/click-event';
 import type { WheelEvent } from '../../ink/events/wheel-event';
@@ -10,6 +9,7 @@ import { spreadRow, truncateWidth } from '../../sessions/format';
 import { normalizeWorkspaceCwd } from '../../sessions/view';
 import { visibleWorkspaceSessions, workspaceSessionCounts } from '../../sessions/workspace-counts';
 import { Box, Text } from '../../ui';
+import type { TuiWorkspaceEntry } from '../../view/contracts/channel-workspace';
 import { useSidePanelChannel, useSidePanelFullscreen } from './SidePanelRuntimeContext';
 import type { PanelProps } from './types';
 import { usePanelInput } from './usePanelInput';

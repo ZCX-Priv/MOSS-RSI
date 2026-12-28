@@ -1,12 +1,12 @@
 // UI/TUI/src/screens/chat/useBackendChannels.ts
 import React from 'react';
 
-import type { BackendChannelsHost, TuiRuntime } from '../../view/contracts/channel-ui';
 import { runChannelWizard } from '../../channel/channel-wizard';
 import type { QuestionStore } from '../../channel/questions';
 import { WORKING_GATE_NOTICES } from '../../commands';
 import type { ChannelPickerRow } from '../../components/ChannelPicker';
 import { t } from '../../i18n';
+import type { BackendChannelsHost, TuiRuntime } from '../../view/contracts/channel-ui';
 import type { ChatOverlayAction } from '../chat-overlay';
 import { channelMapLines } from './backend-commands';
 

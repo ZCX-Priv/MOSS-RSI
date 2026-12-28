@@ -1821,7 +1821,12 @@ export async function fetchTailPages(
   const collected: TaskMessage[] = [];
   let cursor = after;
   let total = Math.max(0, after + 1);
+  /** 总时长预算：避免多页串行在慢响应下无限拖长尾部补齐（syncing 长期点亮） */
+  const deadline = Date.now() + 20_000;
   for (let guard = 0; guard < 4; guard++) {
+    if (Date.now() > deadline) {
+      return { messages: collected, newestIndex: cursor, total };
+    }
     let resp: Awaited<ReturnType<typeof api.getSessionHistory>>;
     try {
       // 游标缺失：只拉末页（首屏历史由 useSessionHistory 负责，不在这里全量重拉）

@@ -3,14 +3,14 @@
 // 以当前工作目录为根浏览目录、内置只读文本预览；文件变更事件触发防抖刷新。
 import React from 'react';
 
-import type {
-  PanelDirectoryEntry,
-  PanelDirectoryListing,
-} from '../../view/contracts/channel-panels';
 import { t } from '../../i18n';
 import type { WheelEvent } from '../../ink/events/wheel-event';
 import { formatBytes, truncateWidth } from '../../sessions/format';
 import { Box, Text } from '../../ui';
+import type {
+  PanelDirectoryEntry,
+  PanelDirectoryListing,
+} from '../../view/contracts/channel-panels';
 import { consumeFilePreview, subscribeFilePreview } from './files-request';
 import { useSidePanelChannel } from './SidePanelRuntimeContext';
 import type { PanelProps } from './types';

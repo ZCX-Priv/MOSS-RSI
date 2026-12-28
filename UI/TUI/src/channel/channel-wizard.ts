@@ -1,6 +1,6 @@
 // UI/TUI/src/channel/channel-wizard.ts
-import type { BackendChannelsHost } from '../view/contracts/channel-ui';
 import { t } from '../i18n';
+import type { BackendChannelsHost } from '../view/contracts/channel-ui';
 import { channelProfileSlug } from './channel-slug';
 import {
   isQuestionInterruption,

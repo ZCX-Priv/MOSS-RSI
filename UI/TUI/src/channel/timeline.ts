@@ -10,6 +10,8 @@
  * @module
  */
 
+import type { I18nKey } from '../i18n';
+import { t } from '../i18n';
 import type {
   TimelineAnnotation,
   TimelinePriority,
@@ -18,8 +20,6 @@ import type {
   TimelineTree,
   TimelineView,
 } from '../view/contracts/channel-view';
-import type { I18nKey } from '../i18n';
-import { t } from '../i18n';
 
 /** 分段进度条显示的四个部分。 */
 export type TimelineProgressPart = 'done' | 'active' | 'pending' | 'blocked';

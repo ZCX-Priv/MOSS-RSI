@@ -3,10 +3,10 @@
 // 后端中立事件词汇表，从而原样复用 view/projection 的视图折叠。
 import { readFile } from 'node:fs/promises';
 
+import type { MossAgentEvent, MossMessage } from '../api/protocol';
+import { sanitizeToolLine, sanitizeToolText } from '../channel/sanitize';
 import type { TranscriptImage } from './contracts/channel-view';
 import type { AgentEvent, TurnEndReason } from './contracts/events';
-import { sanitizeToolLine, sanitizeToolText } from '../channel/sanitize';
-import type { MossAgentEvent, MossMessage } from '../api/protocol';
 
 /** 一次翻译产出：事件 + 帧紧迫度。 */
 interface Translated {

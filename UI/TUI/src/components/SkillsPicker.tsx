@@ -2,8 +2,8 @@
 import React from 'react';
 
 import { t } from '../i18n';
-import type { SkillInfo } from '../view/runtime';
 import { Box, Text } from '../ui';
+import type { SkillInfo } from '../view/runtime';
 import { HintLine } from './design-system/HintLine';
 import { ListItem } from './design-system/ListItem';
 import { LoadingState } from './design-system/LoadingState';

@@ -6,6 +6,10 @@ import type { ClickEvent } from '../../ink/events/click-event';
 import type { WheelEvent } from '../../ink/events/wheel-event';
 import { useAnimationFrame } from '../../ink/hooks/useAnimationFrame';
 import { stringWidth } from '../../ink/string-width';
+import { truncateWidth } from '../../trajectory/format';
+import { MOTION_TICK_MS } from '../../trajectory/motion';
+import { ledgerWindow } from '../../trajectory/window';
+import { Box, Text } from '../../ui';
 import {
   aggregate,
   columnOfIndex,
@@ -16,10 +20,6 @@ import {
   WAVE_PROJECTIONS,
 } from '../../view/trajectory';
 import type { HotspotRow, HotspotSort, WaveProjection } from '../../view/types';
-import { truncateWidth } from '../../trajectory/format';
-import { MOTION_TICK_MS } from '../../trajectory/motion';
-import { ledgerWindow } from '../../trajectory/window';
-import { Box, Text } from '../../ui';
 import { Divider } from '../design-system/Divider';
 import { hotspotRows, HotspotView } from '../trajectory/HotspotView';
 import { Inspector } from '../trajectory/Inspector';

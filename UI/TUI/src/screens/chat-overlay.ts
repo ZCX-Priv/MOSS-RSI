@@ -21,8 +21,8 @@
  *      它们跨开/关持久存在，使重新打开的选择器可以在加载新列表时先绘制旧
  *      列表，与之前完全一样。
  */
-import type { BackendModeOption, ChatRow, PermissionPresetSnapshot } from '../view/runtime';
 import type { TuiRewindMode } from '../view/extension-events';
+import type { BackendModeOption, ChatRow, PermissionPresetSnapshot } from '../view/runtime';
 import type { TranscriptImage } from '../view/transcript-images';
 import type { TuiWorkspaceCommandResult } from '../workspaces';
 

@@ -11,6 +11,7 @@ import { app, BrowserWindow, nativeTheme, shell } from 'electron';
 
 import type { GuiPaths } from './paths';
 import { SERVER_UI_ENTRY_URL, SERVER_UI_SCHEME } from './server-ui-protocol';
+import { ensureBoundsOnSomeDisplay } from './window';
 import {
   GUI_TITLEBAR_HEIGHT,
   type GuiTheme,
@@ -46,6 +47,8 @@ export class ServerUiWindowManager {
   private readonly chrome: WindowChromeController;
   private win: BrowserWindow | null = null;
   private quitting = false;
+  /** 用户主动隐藏（关闭到托盘 / 控制通道 hide）：锁屏唤醒自愈不得强行弹出 */
+  private hiddenByUser = false;
 
   constructor(options: ServerUiWindowOptions) {
     this.options = options;
@@ -111,6 +114,13 @@ export class ServerUiWindowManager {
 
     this.win = win;
     this.chrome.register(win, { theme: initialTheme });
+
+    // 长时间锁屏/挂起恢复后渲染进程可能异常退出：自动重新加载面板页面
+    win.webContents.on('render-process-gone', (_event, details) => {
+      if (this.quitting || details.reason === 'clean-exit') return;
+      console.error('[moss-gui] server-ui renderer process gone:', details.reason);
+      if (!win.isDestroyed()) void this.loadServerUi(win);
+    });
 
     win.webContents.setWindowOpenHandler(({ url }) => {
       if (/^https?:/i.test(url) || /^mailto:/i.test(url)) {
@@ -188,18 +198,53 @@ export class ServerUiWindowManager {
 
   show(): void {
     const win = this.win && !this.win.isDestroyed() ? this.win : this.create();
+    this.hiddenByUser = false;
     if (process.platform === 'darwin') {
       app.dock?.show();
     }
     if (win.isMinimized()) win.restore();
+    win.setSkipTaskbar(false);
+    ensureBoundsOnSomeDisplay(win);
     win.show();
+    win.moveTop();
     win.focus();
   }
 
   hide(): void {
     if (!this.win || this.win.isDestroyed()) return;
+    this.hiddenByUser = true;
     this.chrome.settle(this.win);
     this.win.hide();
+  }
+
+  /** 锁屏/唤醒/显示器变化后的窗口自愈：隐藏→显示、最小化→恢复、离屏→归位、崩溃→重载。 */
+  recoverAfterSystemResume(options: { wasVisible?: boolean } = {}): void {
+    if (this.quitting) return;
+    const win = this.win && !this.win.isDestroyed() ? this.win : null;
+    if (!win) {
+      if (options.wasVisible === true || !this.hiddenByUser) this.show();
+      return;
+    }
+    // 用户刻意隐藏到托盘且锁屏前就不可见：只归位窗口，不强行弹出
+    if (this.hiddenByUser && options.wasVisible !== true) {
+      ensureBoundsOnSomeDisplay(win);
+      return;
+    }
+    if (win.isMinimized()) win.restore();
+    ensureBoundsOnSomeDisplay(win);
+    win.setSkipTaskbar(false);
+    if (!win.isVisible()) win.show();
+    win.moveTop();
+    win.focus();
+    if (win.webContents.isCrashed() || win.webContents.getURL() === '') {
+      void this.loadServerUi(win);
+    }
+  }
+
+  /** 显示器拓扑/分辨率变化：把窗口拉回有效显示器范围。 */
+  revalidateWindowBounds(): void {
+    const win = this.getWindow();
+    if (win) ensureBoundsOnSomeDisplay(win);
   }
 
   isVisible(): boolean {

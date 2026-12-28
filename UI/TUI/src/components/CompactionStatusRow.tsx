@@ -1,7 +1,6 @@
 // UI/TUI/src/components/CompactionStatusRow.tsx
 import React from 'react';
 
-import type { CompactionStatus } from '../view/contracts/channel-view';
 import { t } from '../i18n';
 import { useAnimationFrame } from '../ink/hooks/useAnimationFrame';
 import { useTerminalSize } from '../ink/hooks/useTerminalSize';
@@ -9,6 +8,7 @@ import { stringWidth } from '../ink/string-width';
 import { getGraphemeSegmenter } from '../lib/intl';
 import { formatDuration, formatTokens } from '../terminal-utils/format';
 import { Box, Text } from '../ui';
+import type { CompactionStatus } from '../view/contracts/channel-view';
 import { type FramePreset, resolvePreset } from './activity-frames';
 import { SpinnerGlyph } from './spinner/SpinnerGlyph';
 

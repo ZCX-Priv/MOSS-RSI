@@ -8,8 +8,6 @@
 // 不新增定时器、不轮询。
 import React from 'react';
 
-import type { TuiRuntime as Channel } from '../view/contracts/ui-policy';
-import type { SessionSummary } from '../view/contracts/channel-session';
 import { t } from '../i18n';
 import { stringWidth } from '../ink/string-width';
 import { comboDisplay, primaryComboString } from '../lib/keymap';
@@ -24,6 +22,8 @@ import {
 import { normalizeWorkspaceCwd } from '../sessions/view';
 import type { Theme } from '../theme';
 import { Box, Text, useTerminalSize } from '../ui';
+import type { SessionSummary } from '../view/contracts/channel-session';
+import type { TuiRuntime as Channel } from '../view/contracts/ui-policy';
 import { LogoV2 } from './LogoV2';
 import { modeStateOf, type ShellBackendMode } from './ShellHeader';
 

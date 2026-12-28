@@ -3,11 +3,11 @@ import React from 'react';
 
 import { t } from '../../i18n';
 import type { ClickEvent } from '../../ink/events/click-event';
-import type { ToolRow } from '../../view/runtime';
-import type { TranscriptImage } from '../../view/transcript-images';
 import type { Theme } from '../../theme';
 import type { ToolBackground } from '../../tui-display-prefs';
 import { Box, Text } from '../../ui';
+import type { ToolRow } from '../../view/runtime';
+import type { TranscriptImage } from '../../view/transcript-images';
 import type { AgentMessageState, AgentMessageVia, AgentMessageView } from './agent-team';
 import { AssistantTextMessage } from './AssistantTextMessage';
 import { AssistantThinkingMessage } from './AssistantThinkingMessage';

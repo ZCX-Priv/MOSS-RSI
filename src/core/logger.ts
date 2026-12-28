@@ -16,7 +16,13 @@ import {
   statSync,
   unlinkSync,
 } from 'node:fs';
-import { appendFile } from 'node:fs/promises';
+import {
+  appendFile,
+  mkdir as mkdirAsync,
+  readdir as readdirAsync,
+  stat as statAsync,
+  unlink as unlinkAsync,
+} from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type {
@@ -123,14 +129,39 @@ class FileLogWriter {
       maxFileBytes: policy.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES,
       retentionDays: policy.retentionDays ?? DEFAULT_RETENTION_DAYS,
     };
-    try {
-      // 目录通常已存在：避免每次启动无条件 mkdirSync 的系统调用
-      if (!existsSync(this.logsDir)) mkdirSync(this.logsDir, { recursive: true });
-    } catch (err) {
-      this.reportFailure('mkdir', err);
-    }
+    // 构造不做任何同步文件 IO：目录创建、文件序号扫描与大小校准延后到首次异步写盘
     this.currentDate = localDate();
-    this.openFile();
+  }
+
+  /** 异步准备当前写入文件：创建目录、扫描当天最大序号、stat 校准大小 */
+  private async prepareCurrentFileAsync(date: string, seq?: number): Promise<void> {
+    await mkdirAsync(this.logsDir, { recursive: true });
+    const targetSeq = seq ?? (await this.scanMaxSeqAsync(date));
+    this.currentDate = date;
+    this.currentSeq = targetSeq;
+    this.currentFile = join(this.logsDir, this.fileName(date, targetSeq));
+    try {
+      const st = await statAsync(this.currentFile);
+      this.currentSize = st.size;
+    } catch {
+      this.currentSize = 0;
+    }
+  }
+
+  private async scanMaxSeqAsync(date: string): Promise<number> {
+    let max = 0;
+    try {
+      for (const name of await readdirAsync(this.logsDir)) {
+        const m = /^moss-(\d{4}-\d{2}-\d{2})(?:-(\d+))?\.log$/.exec(name);
+        if (m && m[1] === date) {
+          const seq = m[2] ? parseInt(m[2], 10) : 0;
+          if (seq > max) max = seq;
+        }
+      }
+    } catch {
+      // 目录读取失败按 0 处理
+    }
+    return max;
   }
 
   /** 运行期更新策略（config 热更新） */
@@ -181,21 +212,15 @@ class FileLogWriter {
   private async writeChunk(chunk: string): Promise<void> {
     const bytes = Buffer.byteLength(chunk, 'utf8');
     const today = localDate();
-    if (today !== this.currentDate) {
-      // 跨天：切换新文件；过期日志清理延后到空闲，避免阻塞写盘
-      this.currentDate = today;
-      this.openFile();
+    if (!this.currentFile || today !== this.currentDate) {
+      // 首次写入或跨天：异步准备新文件；过期日志清理延后到空闲，避免阻塞写盘
+      await this.prepareCurrentFileAsync(today);
       setTimeout(() => {
-        try {
-          this.cleanup(this.policy.retentionDays);
-        } catch {
-          // 清理失败不影响写日志
-        }
+        void this.cleanupNowAsync();
       }, 0);
     } else if (this.currentSize + bytes > this.policy.maxFileBytes) {
       // 超限：滚动到下一序号文件
-      this.currentSeq += 1;
-      this.openFile();
+      await this.prepareCurrentFileAsync(today, this.currentSeq + 1);
     }
     await appendFile(this.currentFile, chunk, 'utf8');
     this.currentSize += bytes;
@@ -260,6 +285,31 @@ class FileLogWriter {
 
   cleanupNow(): number {
     return this.cleanup(this.policy.retentionDays);
+  }
+
+  /** 异步清理过期日志（启动后台清理使用，不阻塞事件循环） */
+  async cleanupNowAsync(): Promise<number> {
+    try {
+      const names = await readdirAsync(this.logsDir);
+      const cutoff = Date.now() - this.policy.retentionDays * 24 * 60 * 60 * 1000;
+      let removed = 0;
+      for (const name of names) {
+        if (!LOG_FILE_RE.test(name)) continue;
+        const full = join(this.logsDir, name);
+        try {
+          const st = await statAsync(full);
+          if (st.mtimeMs < cutoff) {
+            await unlinkAsync(full);
+            removed += 1;
+          }
+        } catch {
+          // 单文件失败跳过
+        }
+      }
+      return removed;
+    } catch {
+      return 0;
+    }
   }
 
   /** 列出全部日志文件（mtime 降序 = 最新优先） */

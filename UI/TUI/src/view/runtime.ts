@@ -704,8 +704,16 @@ class MossChannel implements Channel {
   async start() {
     this.options.ws.connect();
     try {
-      // 启动阶段先等实时通道真正 OPEN，避免界面可交互时 ws 仍在握手导致首条消息被拒。
-      const wsOpen = await this.options.ws.waitUntilOpen(10_000);
+      // 启动阶段先等实时通道真正 OPEN（总预算 30s，分段重试）：
+      // 后端冷启动 / deferred 模块初始化期间事件循环可能短暂繁忙，单次 10s 超时会误判离线。
+      const deadline = Date.now() + 30_000;
+      let wsOpen = false;
+      while (Date.now() < deadline) {
+        this.options.ws.connect();
+        const remaining = deadline - Date.now();
+        wsOpen = await this.options.ws.waitUntilOpen(Math.min(3_000, Math.max(500, remaining)));
+        if (wsOpen) break;
+      }
       if (!wsOpen) throw new Error(t('runtime-ws-connect-timeout'));
       await this.refreshProviders();
       await this.refreshMcpStatus();
@@ -722,8 +730,23 @@ class MossChannel implements Channel {
       this.startupFailure = error instanceof Error ? error.message : String(error);
       this.status = 'idle';
       this.ready = true;
+      this.emit();
       this.notify(this.startupFailure, { color: 'error' });
     }
+  }
+
+  /**
+   * 实时通道就绪/重连回调（entry 在每次 WS open 时调用）：
+   * 清除启动失败标记（ShellHeader 的「离线」红叉），并刷新会话状态与模型/技能元数据。
+   */
+  handleTransportReconnect(): void {
+    const hadFailure = this.startupFailure !== undefined;
+    this.startupFailure = undefined;
+    if (!this.ready) return;
+    void this.refreshProviders();
+    void this.refreshMcpStatus();
+    if (this.sessionId !== '') void this.refreshState();
+    if (hadFailure) this.emit();
   }
   releaseContributions() {
     if (this.disposed) return;

@@ -1,7 +1,8 @@
 // src/modules/server/static-assets.ts
 // 前端静态资源服务：从 dist/webui 读取（SPA fallback），并为 /server-ui/ 托管 dist/server-ui。
 
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 
 import type { Environment } from '../../core/types';
@@ -60,12 +61,13 @@ export class StaticAssets {
   }
 
   /**
-   * 尝试返回静态资源。若路径是 /api 开头或文件不存在返回 null。
+   * 尝试返回静态资源（异步：fs/promises 读盘 + 内存缓存，首次加载不阻塞事件循环）。
+   * 若路径是 /api 开头或文件不存在返回 null。
    * SPA fallback：未匹配文件时返回 index.html（仅对非资源请求）。
    */
-  tryServe(
+  async tryServe(
     path: string,
-  ): { status: number; headers: Record<string, string>; body: Buffer | string } | null {
+  ): Promise<{ status: number; headers: Record<string, string>; body: Buffer | string } | null> {
     if (path.startsWith('/api/') || path.startsWith('/ws')) return null;
 
     // ServerUI 面板：由后端托管在 /server-ui/（GUI 与 WebUI 模式共用同源 HTTP）
@@ -84,21 +86,25 @@ export class StaticAssets {
       return { status: 403, headers: {}, body: 'Forbidden' };
     }
 
-    if (existsSync(filePath) && statSync(filePath).isFile()) {
-      return this.serveFile(filePath);
+    try {
+      if ((await stat(filePath)).isFile()) {
+        return await this.serveFile(filePath);
+      }
+    } catch {
+      // 文件不存在：走 SPA fallback
     }
 
     // SPA fallback：对非静态资源请求返回 index.html
     const ext = extname(cleanPath).toLowerCase();
     if (ext === '' || ext === '.html') {
-      return this.serveFile(this.indexHtml);
+      return await this.serveFile(this.indexHtml);
     }
     return null;
   }
 
-  private tryServeServerUi(
+  private async tryServeServerUi(
     path: string,
-  ): { status: number; headers: Record<string, string>; body: Buffer | string } | null {
+  ): Promise<{ status: number; headers: Record<string, string>; body: Buffer | string } | null> {
     if (!this.hasServerUi) return null;
     let subPath = path.replace(/^\/server-ui/, '');
     if (subPath === '' || subPath === '/') subPath = '/index.html';
@@ -110,24 +116,28 @@ export class StaticAssets {
       return { status: 403, headers: {}, body: 'Forbidden' };
     }
 
-    if (existsSync(fullPath) && statSync(fullPath).isFile()) {
-      return this.serveServerUiFile(fullPath);
+    try {
+      if ((await stat(fullPath)).isFile()) {
+        return await this.serveServerUiFile(fullPath);
+      }
+    } catch {
+      // 文件不存在：走 SPA fallback
     }
 
     const ext = extname(cleanPath).toLowerCase();
     if (ext === '' || ext === '.html') {
-      return this.serveServerUiFile(this.serverUiIndexHtml);
+      return await this.serveServerUiFile(this.serverUiIndexHtml);
     }
     return null;
   }
 
   /** ServerUI 产物均为非 hash 文件：强制 no-cache（不进入内存缓存），保证更新即时生效。 */
-  private serveServerUiFile(filePath: string): {
+  private async serveServerUiFile(filePath: string): Promise<{
     status: number;
     headers: Record<string, string>;
     body: Buffer;
-  } {
-    const body = readFileSync(filePath);
+  }> {
+    const body = await readFile(filePath);
     const ext = extname(filePath).toLowerCase();
     const mime = MIME[ext] ?? 'application/octet-stream';
     return {
@@ -140,17 +150,17 @@ export class StaticAssets {
     };
   }
 
-  private serveFile(filePath: string): {
+  private async serveFile(filePath: string): Promise<{
     status: number;
     headers: Record<string, string>;
     body: Buffer;
-  } {
+  }> {
     const cached = this.cache.get(filePath);
     if (cached) {
       // 返回副本语义不必要：body 为只读响应负载，多请求共享同一 Buffer 安全
       return cached;
     }
-    const body = readFileSync(filePath);
+    const body = await readFile(filePath);
     const ext = extname(filePath).toLowerCase();
     const mime = MIME[ext] ?? 'application/octet-stream';
     // SW 注册脚本与 manifest 固定文件名（无 hash）：强制 no-cache 保证新版本及时生效；

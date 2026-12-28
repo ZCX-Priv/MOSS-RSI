@@ -8,13 +8,13 @@
  *    最小-最大归一化迷你折线图；颜色为绿色 ≥ 50 tps、
  *    黄色 ≥ 20、低于则红色。
  */
-import type { ContextBreakdown, ContextOccupancy } from '../view/contracts/channel-view';
 import { t } from '../i18n';
 import { colorize } from '../ink/colorize';
 import { stringWidth } from '../ink/string-width';
 import type { Color } from '../ink/styles';
-import { resolveContextOccupancy } from '../view/context-occupancy';
 import type { Theme } from '../theme';
+import { resolveContextOccupancy } from '../view/context-occupancy';
+import type { ContextBreakdown, ContextOccupancy } from '../view/contracts/channel-view';
 
 /**
  * 屏幕渲染所用的占用读数。
