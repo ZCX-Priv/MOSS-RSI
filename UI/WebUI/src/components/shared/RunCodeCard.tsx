@@ -200,7 +200,7 @@ export const RunCodeCard = memo(function RunCodeCard({
   };
 
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-2">
       {/* 程序卡片：预览 = 文本结果，源码 = 程序代码；页面调用同样保留这行标准工具行。 */}
       <MessageErrorBoundary scope="card" orderKey={`card:${toolCall.id}:main`}>
         <ToolCallDetails
@@ -232,7 +232,7 @@ export const RunCodeCard = memo(function RunCodeCard({
 
       {/* 内嵌页面（page 参数）：html 生成期渐进渲染；tsx 完成后编译渲染 */}
       {hasPageToRender && pageInfo?.source && !isError && (
-        <div className="mt-0.5 min-w-0">
+        <div className="min-w-0">
           <PageFrame
             mode={pageInfo.mode === 'tsx' ? 'tsx' : 'html'}
             source={pageInfo.source}
@@ -247,7 +247,7 @@ export const RunCodeCard = memo(function RunCodeCard({
 
       {/* 工具调用：直接复用普通工具调用卡片，与原生 tool 行完全同源同构 */}
       {calls.length > 0 && (
-        <div className="flex flex-col gap-1.5">
+        <div className="flex flex-col gap-2">
           {calls.map((call) => {
             // 父程序结束后不再有「运行中」的嵌套调用（最终 metadata 才是权威）
             const view = nestedToolView(call, running);
@@ -278,7 +278,7 @@ export const RunCodeCard = memo(function RunCodeCard({
       {/* IntelligentUI：执行期渲染渐进快照；结果到达后以 metadata 为准（失败不渲染）；
           折叠代码卡也常显（历史投影 hasUi=true 时自动补拉 spec） */}
       {renderedUiSpec && !isError && (
-        <div className="mt-0.5 ml-1 min-w-0">
+        <div className="ml-1 min-w-0">
           <LazyModuleSlot
             moduleKey="render/genui/GenUIRenderer"
             importer={() => import('../../render/genui/GenUIRenderer')}

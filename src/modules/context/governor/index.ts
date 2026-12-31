@@ -77,6 +77,8 @@ export interface GovernorDeps {
   scaleEstimate?(estimateTokens: number): number | null;
   /** 最近一次压缩失败（用于抑制压力提醒，防止模型反复重试） */
   getCompactionFailure?(sessionId: string): { at: number; reason: string } | undefined;
+  /** 记忆检索索引预热（异步建索引后再走同步召回，避免首条消息主线程同步读盘分词） */
+  prepareMemory?(cwd: string): Promise<void>;
 }
 
 interface PrepareRequestInput {
@@ -281,6 +283,8 @@ export async function prepareRequest(
       : undefined;
   if (memoryEngine && config.memory.enabled) {
     try {
+      // 索引预热（TTL 内瞬时返回）：冷启动走异步扫描，后续 buildL1/buildRecall 直接命中索引
+      await deps.prepareMemory?.(cwd);
       const memoryParts: string[] = [];
 
       // L1 关键事实：每轮作为背景块注入（不持久化）。

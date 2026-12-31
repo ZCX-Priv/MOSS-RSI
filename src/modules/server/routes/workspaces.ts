@@ -8,7 +8,7 @@
 //   - 本地 MCP 读取工作台目录定义、合并凭证后写入 ~/.moss/mcps/<name>.json；
 //   - 全部条目成功后写 .install.json；任一条失败则保留未安装状态，重试幂等。
 
-import { cpSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { cp, mkdir, readFile, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 
 import type {
@@ -26,6 +26,7 @@ import type {
   McpMarketInstallOption,
   McpMarketService,
 } from '../../mcp/market';
+import { seedBuiltinAgentPromptsAsync } from '../../tools/shared/agent-seed';
 import { installMarketSkill } from '../../tools/shared/skill-market';
 import type { SkillRegistry } from '../../tools/shared/skill-registry';
 import {
@@ -98,23 +99,25 @@ function resolveInside(root: string, relPath: string): string | null {
 }
 
 /** 工作台图标文件与版本（mtime）；缺失返回 version 0 */
-function readIconInfo(entry: WorkspaceEntry): { path: string; version: number } {
+async function readIconInfoAsync(
+  entry: WorkspaceEntry,
+): Promise<{ path: string; version: number }> {
   const path = join(entry.rootDir, 'icon.png');
   try {
-    return { path, version: statSync(path).mtimeMs };
+    return { path, version: (await stat(path)).mtimeMs };
   } catch {
     return { path, version: 0 };
   }
 }
 
-function toSummary(entry: WorkspaceEntry): WorkspaceSummaryBody {
-  const icon = readIconInfo(entry);
+async function toSummary(entry: WorkspaceEntry): Promise<WorkspaceSummaryBody> {
+  const iconVersion = entry.iconVersion ?? (await readIconInfoAsync(entry)).version;
   return {
     id: entry.id,
     name: entry.name,
     description: entry.description,
     iconEmoji: entry.iconEmoji,
-    iconVersion: icon.version,
+    iconVersion,
     order: entry.order,
     version: entry.version,
     installed: entry.installed,
@@ -124,13 +127,31 @@ function toSummary(entry: WorkspaceEntry): WorkspaceSummaryBody {
   };
 }
 
-function isSkillInstalled(
+async function isSkillInstalled(
   ref: WorkspaceSkillRef,
   skillRegistry: SkillRegistry | null,
   env: Environment,
-): boolean {
+): Promise<boolean> {
   if (skillRegistry?.get(ref.name)) return true;
-  return existsSync(join(env.dataDir, 'skills', ref.name));
+  try {
+    await stat(join(env.dataDir, 'skills', ref.name));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function rescanWorkspaces(registry: WorkspaceRegistry): Promise<void> {
+  await registry.rescanAsync();
+}
+
+async function pathExistsAsync(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function isMcpInstalled(ref: WorkspaceMcpRef, manager: MCPManager | null): boolean {
@@ -217,12 +238,10 @@ export function createListWorkspacesHandler(services: ServiceRegistry): RouteHan
   return async (): Promise<HttpResponse> => {
     const registry = resolveWorkspaceRegistry(services);
     if (!registry) return { status: 503, body: { error: 'WORKSPACE_REGISTRY_UNAVAILABLE' } };
-    // 用户可直接向 ~/.moss/agent/workspace 增删文件夹；市场列表每次重新扫描
-    registry.rescan();
-    return {
-      status: 200,
-      body: { workspaces: registry.list().map(toSummary) },
-    };
+    // 用户可直接向 ~/.moss/agent/workspace 增删文件夹；市场列表每次重新扫描（异步单飞）
+    await rescanWorkspaces(registry);
+    const workspaces = await Promise.all(registry.list().map((entry) => toSummary(entry)));
+    return { status: 200, body: { workspaces } };
   };
 }
 
@@ -234,11 +253,9 @@ export function createWorkspaceIconHandler(services: ServiceRegistry): RouteHand
     if (!registry || !id) return { status: 404, body: { error: 'WORKSPACE_NOT_FOUND' } };
     const entry = registry.get(id);
     if (!entry) return { status: 404, body: { error: 'WORKSPACE_NOT_FOUND' } };
-    const icon = readIconInfo(entry);
+    const icon = await readIconInfoAsync(entry);
     try {
-      if (!existsSync(icon.path))
-        return { status: 404, body: { error: 'WORKSPACE_ICON_NOT_FOUND' } };
-      const buf = readFileSync(icon.path);
+      const buf = await readFile(icon.path);
       return {
         status: 200,
         headers: {
@@ -266,19 +283,21 @@ export function createGetWorkspaceHandler(
     const id = readId(params);
     if (!registry) return { status: 503, body: { error: 'WORKSPACE_REGISTRY_UNAVAILABLE' } };
     if (!id) return { status: 404, body: { error: 'WORKSPACE_NOT_FOUND' } };
-    registry.rescan();
+    await rescanWorkspaces(registry);
     const entry = registry.get(id);
     if (!entry) return { status: 404, body: { error: 'WORKSPACE_NOT_FOUND' } };
 
-    const skills = entry.skills.map((ref) => ({
-      source: ref.source,
-      name: ref.name,
-      title: ref.title,
-      ...(ref.description ? { description: ref.description } : {}),
-      ...(ref.canonicalName ? { canonicalName: ref.canonicalName } : {}),
-      ...(ref.iconUrl ? { iconUrl: ref.iconUrl } : {}),
-      installed: isSkillInstalled(ref, skillRegistry, env),
-    }));
+    const skills = await Promise.all(
+      entry.skills.map(async (ref) => ({
+        source: ref.source,
+        name: ref.name,
+        title: ref.title,
+        ...(ref.description ? { description: ref.description } : {}),
+        ...(ref.canonicalName ? { canonicalName: ref.canonicalName } : {}),
+        ...(ref.iconUrl ? { iconUrl: ref.iconUrl } : {}),
+        installed: await isSkillInstalled(ref, skillRegistry, env),
+      })),
+    );
 
     const mcps = await Promise.all(
       entry.mcps.map(async (ref) => {
@@ -326,7 +345,7 @@ export function createGetWorkspaceHandler(
 
     return {
       status: 200,
-      body: { workspace: toSummary(entry), skills, mcps },
+      body: { workspace: await toSummary(entry), skills, mcps },
     };
   };
 }
@@ -348,7 +367,9 @@ export function createInstallWorkspaceHandler(
     if (!registry) return { status: 503, body: { error: 'WORKSPACE_REGISTRY_UNAVAILABLE' } };
     if (!skillRegistry) return { status: 503, body: { error: 'SKILL_REGISTRY_UNAVAILABLE' } };
     if (!id) return { status: 404, body: { error: 'WORKSPACE_NOT_FOUND' } };
-    registry.rescan();
+    // 写操作前确保用户目录已播种，避免回退到包内工作台目录后写入 .install.json
+    await seedBuiltinAgentPromptsAsync(env);
+    await rescanWorkspaces(registry);
     const entry = registry.get(id);
     if (!entry) return { status: 404, body: { error: 'WORKSPACE_NOT_FOUND' } };
 
@@ -389,7 +410,7 @@ export function createInstallWorkspaceHandler(
         continue;
       }
       const src = ref.dir ? resolveInside(entry.rootDir, ref.dir) : null;
-      if (!src || !existsSync(src)) {
+      if (!src || !(await pathExistsAsync(src))) {
         results.push({
           kind: 'skill',
           name: ref.name,
@@ -399,13 +420,13 @@ export function createInstallWorkspaceHandler(
         continue;
       }
       const dest = join(env.dataDir, 'skills', ref.name);
-      if (existsSync(dest)) {
+      if (await pathExistsAsync(dest)) {
         results.push({ kind: 'skill', name: ref.name, ok: true, message: 'already-installed' });
         continue;
       }
       try {
-        mkdirSync(join(env.dataDir, 'skills'), { recursive: true });
-        cpSync(src, dest, { recursive: true, force: true });
+        await mkdir(join(env.dataDir, 'skills'), { recursive: true });
+        await cp(src, dest, { recursive: true, force: true });
         results.push({ kind: 'skill', name: ref.name, ok: true, message: 'copied' });
       } catch (err) {
         results.push({ kind: 'skill', name: ref.name, ok: false, message: errorMessage(err) });
@@ -464,7 +485,7 @@ export function createInstallWorkspaceHandler(
         continue;
       }
       const file = ref.file ? resolveInside(entry.rootDir, ref.file) : null;
-      if (!file || !existsSync(file)) {
+      if (!file || !(await pathExistsAsync(file))) {
         results.push({
           kind: 'mcp',
           name: ref.name,
@@ -474,7 +495,7 @@ export function createInstallWorkspaceHandler(
         continue;
       }
       try {
-        const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
+        const parsed: unknown = JSON.parse(await readFile(file, 'utf8'));
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
           results.push({ kind: 'mcp', name: ref.name, ok: false, message: 'invalid definition' });
           continue;
@@ -504,7 +525,7 @@ export function createInstallWorkspaceHandler(
     }
 
     // 先落盘再广播：前端收到事件后读取到的是最新安装状态
-    skillRegistry.rescan();
+    await skillRegistry.rescanAsync();
     void eventBus.broadcast('resources:changed', { kind: 'skill', name: '*' }).catch(() => {});
     void eventBus.broadcast('resources:changed', { kind: 'workspace', name: id }).catch(() => {});
 
@@ -524,13 +545,16 @@ export function createInstallWorkspaceHandler(
 export function createUninstallWorkspaceHandler(
   services: ServiceRegistry,
   eventBus: EventBus,
+  env: Environment,
 ): RouteHandler {
   return async (_req: HttpRequest, params?: Record<string, string>): Promise<HttpResponse> => {
     const registry = resolveWorkspaceRegistry(services);
     const id = readId(params);
     if (!registry) return { status: 503, body: { error: 'WORKSPACE_REGISTRY_UNAVAILABLE' } };
     if (!id) return { status: 404, body: { error: 'WORKSPACE_NOT_FOUND' } };
-    registry.rescan();
+    // 写操作前确保用户目录已播种，避免回退到包内工作台目录后写入 .uninstalled.json
+    await seedBuiltinAgentPromptsAsync(env);
+    await rescanWorkspaces(registry);
     const entry = registry.get(id);
     if (!entry) return { status: 404, body: { error: 'WORKSPACE_NOT_FOUND' } };
 

@@ -13,12 +13,22 @@
 // 包内 agent/workspace/ 只作为播种源；运行期唯一加载源是用户目录。
 // 安装状态写入用户目录的 .install.json，绝不写入包内目录。
 
-import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  type Dirent,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { Environment, Logger } from '../../../core/types';
+import { DEFAULT_IO_CONCURRENCY, mapWithConcurrency } from '../../../utils/concurrency';
 import type { McpMarketEnvField, McpMarketSource } from '../../mcp/market';
-import { seedBuiltinAgentPrompts } from './agent-seed';
+import { isAgentInitialCopyInProgress } from './agent-seed';
 
 /** 工作台 id：文件夹名，限制为安全的小写标识 */
 export const WORKSPACE_ID_RE = /^[a-z0-9][a-z0-9-]*$/;
@@ -88,6 +98,8 @@ export interface WorkspaceEntry {
   mcps: WorkspaceMcpRef[];
   /** prompt.md 内容（缺失为 null） */
   prompt: string | null;
+  /** icon.png mtime（异步扫描时顺带 stat；缺失为 0；同步扫描路径不填） */
+  iconVersion?: number;
   /** 清单内的技能名集合 */
   skillNames: string[];
   /** 清单内的 MCP 服务器名集合 */
@@ -105,6 +117,8 @@ export interface WorkspaceRegistry {
   /** 解除安装：清除 .install.json，写入 .uninstalled.json；保留工作台定义 */
   markUninstalled(id: string): void;
   rescan(): void;
+  /** 异步重扫（HTTP 热路径用：不阻塞事件循环；并发请求单飞去重） */
+  rescanAsync(): Promise<void>;
   root(): string;
 }
 
@@ -116,6 +130,26 @@ function readJsonObject(path: string): Record<string, unknown> | null {
       : null;
   } catch {
     return null;
+  }
+}
+
+async function readJsonObjectAsync(path: string): Promise<Record<string, unknown> | null> {
+  try {
+    const parsed: unknown = JSON.parse(await readFile(path, 'utf8'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+async function fileExistsAsync(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -254,6 +288,9 @@ function normalizeMcpRefs(raw: unknown): WorkspaceMcpRef[] {
 
 class WorkspaceRegistryImpl implements WorkspaceRegistry {
   private cache: WorkspaceEntry[] | null = null;
+  private rescanPromise: Promise<void> | null = null;
+  /** 包内工作台目录只读且随安装包固定，异步回退扫描结果可长期缓存 */
+  private pkgCache: WorkspaceEntry[] | null = null;
 
   constructor(
     private readonly env: Environment,
@@ -266,14 +303,19 @@ class WorkspaceRegistryImpl implements WorkspaceRegistry {
 
   private ensure(): WorkspaceEntry[] {
     if (this.cache) return this.cache;
-    // 工作台列表可能早于首次对话被访问：这里主动执行一次播种（幂等）。
-    seedBuiltinAgentPrompts(this.env);
-    this.cache = this.scan();
+    // 只读回退：用户目录尚无内容时读包内内置工作台（不主动触发全量 agent 播种，
+    // 播种由 subagent 模块后台负责，写操作在 handler 内显式等待播种完成）。
+    const userRoot = this.root();
+    const pkgRoot = join(this.env.packageRoot, 'agent', 'workspace');
+    let scanned = existsSync(userRoot) ? this.scan(userRoot) : [];
+    if (scanned.length === 0 && pkgRoot !== userRoot && existsSync(pkgRoot)) {
+      scanned = this.scan(pkgRoot);
+    }
+    this.cache = scanned;
     return this.cache;
   }
 
-  private scan(): WorkspaceEntry[] {
-    const root = this.root();
+  private scan(root: string = this.root()): WorkspaceEntry[] {
     let entries: string[] = [];
     try {
       entries = readdirSync(root);
@@ -410,6 +452,111 @@ class WorkspaceRegistryImpl implements WorkspaceRegistry {
         error: err instanceof Error ? err.message : String(err),
       });
     }
+  }
+
+  /** 异步扫描（fs/promises + 有界并发；保持与同步 scan 完全一致的字段/排序/日志语义） */
+  private async scanAsync(root: string = this.root()): Promise<WorkspaceEntry[]> {
+    let dirents: Dirent[];
+    try {
+      dirents = await readdir(root, { withFileTypes: true });
+    } catch {
+      return [];
+    }
+    const ids = dirents
+      .filter((entry) => entry.isDirectory() && WORKSPACE_ID_RE.test(entry.name))
+      .map((entry) => entry.name);
+    const scanned = await mapWithConcurrency(
+      ids,
+      DEFAULT_IO_CONCURRENCY,
+      async (id): Promise<WorkspaceEntry | null> => {
+        const dir = join(root, id);
+        // 单个工作台的元数据/清单/提示词/图标版本互不依赖，一次并行读取（原先 8 次串行 IO 往返）
+        const [meta, skillsJson, mcpsJson, state, tombstone, rawPrompt, iconVersion] =
+          await Promise.all([
+            readJsonObjectAsync(join(dir, 'workspace.json')),
+            readJsonObjectAsync(join(dir, 'skills.json')),
+            readJsonObjectAsync(join(dir, 'mcps.json')),
+            readJsonObjectAsync(join(dir, '.install.json')),
+            fileExistsAsync(join(dir, '.uninstalled.json')),
+            readFile(join(dir, 'prompt.md'), 'utf8').catch(() => null),
+            stat(join(dir, 'icon.png')).then(
+              (st) => st.mtimeMs,
+              () => 0,
+            ),
+          ]);
+        if (!meta) {
+          this.logger.warn('workspace: workspace.json missing or invalid', { id, dir });
+          return null;
+        }
+        const name = asTrimmedString(meta.name);
+        if (!name) {
+          this.logger.warn('workspace: workspace.json has no name', { id, dir });
+          return null;
+        }
+        const installedAt = state ? asTrimmedString(state.installedAt) : '';
+        const defaultInstalled = meta.defaultInstalled === true;
+        const unrestricted = meta.unrestricted === true;
+        // 通用工作台默认安装：没有显式安装状态时，只要没有卸载墓碑就视为已安装
+        const installed = installedAt !== '' || (defaultInstalled && !tombstone);
+        const skills = normalizeSkillRefs(skillsJson?.skills);
+        const mcps = normalizeMcpRefs(mcpsJson?.mcps);
+        const prompt =
+          rawPrompt === null
+            ? null
+            : rawPrompt.charCodeAt(0) === 0xfeff
+              ? rawPrompt.slice(1)
+              : rawPrompt;
+        return {
+          id,
+          name,
+          description: asTrimmedString(meta.description),
+          iconEmoji: asTrimmedString(meta.iconEmoji) || '🗂️',
+          version: asTrimmedString(meta.version) || '1.0.0',
+          order: typeof meta.order === 'number' && Number.isFinite(meta.order) ? meta.order : 999,
+          rootDir: dir,
+          installed,
+          ...(installedAt ? { installedAt } : {}),
+          defaultInstalled,
+          unrestricted,
+          skills,
+          mcps,
+          prompt,
+          iconVersion,
+          skillNames: skills.map((skill) => skill.name),
+          mcpNames: mcps.map((mcp) => mcp.name),
+        };
+      },
+    );
+    return scanned
+      .filter((entry): entry is WorkspaceEntry => entry !== null)
+      .sort((a, b) => (a.order === b.order ? a.name.localeCompare(b.name) : a.order - b.order));
+  }
+
+  /** 异步重扫：并发请求单飞去重；扫描完成前保留旧缓存，完成后原子替换 */
+  async rescanAsync(): Promise<void> {
+    if (this.rescanPromise) return this.rescanPromise;
+    this.rescanPromise = (async () => {
+      // 只读列表不主动触发全量 agent 播种（避免首屏被 4MB 级复制/扫描抢占 IO）；
+      // 播种由 subagent 模块后台负责，安装/卸载等写操作在 handler 内显式等待播种完成。
+      const userRoot = this.root();
+      const pkgRoot = join(this.env.packageRoot, 'agent', 'workspace');
+      let scanned: WorkspaceEntry[];
+      if (pkgRoot !== userRoot && isAgentInitialCopyInProgress()) {
+        // 首次播种正在复制用户目录：直接使用只读包内工作台，避免扫描半成品目录
+        if (this.pkgCache === null) this.pkgCache = await this.scanAsync(pkgRoot);
+        scanned = this.pkgCache;
+      } else {
+        scanned = await this.scanAsync(userRoot);
+        if (scanned.length === 0 && pkgRoot !== userRoot) {
+          if (this.pkgCache === null) this.pkgCache = await this.scanAsync(pkgRoot);
+          scanned = this.pkgCache;
+        }
+      }
+      this.cache = scanned;
+    })().finally(() => {
+      this.rescanPromise = null;
+    });
+    return this.rescanPromise;
   }
 
   rescan(): void {

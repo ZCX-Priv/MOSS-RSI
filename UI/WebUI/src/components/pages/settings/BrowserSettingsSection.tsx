@@ -53,6 +53,13 @@ export function BrowserSettingsSection() {
   const [controlBusy, setControlBusy] = useState(false);
 
   useEffect(() => {
+    // 标记用户已进入浏览器设置页：全局安装确认弹窗此后才启用状态轮询
+    try {
+      sessionStorage.setItem('moss-browser-settings-visited', '1');
+    } catch {
+      // 隐私模式等场景忽略
+    }
+    window.dispatchEvent(new Event('moss:browser-settings-visited'));
     if (mobileUnavailable) return;
     let alive = true;
     const load = () => {

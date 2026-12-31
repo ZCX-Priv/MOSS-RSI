@@ -86,6 +86,10 @@ export class StaticAssets {
       return { status: 403, headers: {}, body: 'Forbidden' };
     }
 
+    // 已缓存的 hashed 资源直接返回，省掉每请求一次磁盘 stat（no-cache 文件不进缓存）
+    const cached = this.cache.get(filePath);
+    if (cached) return cached;
+
     try {
       if ((await stat(filePath)).isFile()) {
         return await this.serveFile(filePath);

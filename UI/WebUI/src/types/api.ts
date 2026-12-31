@@ -660,6 +660,13 @@ export interface AppConfig {
   safety?: SafetyConfig;
   /** 上下文引擎配置（context 模块；可选，旧 config 无此段时用默认值） */
   context?: ContextEngineConfig;
+  /** 语音识别配置（可选；旧配置无此段时按默认关闭处理） */
+  voice?: {
+    enabled: boolean;
+    localModel: string;
+    language: string;
+    languageExplicit?: boolean;
+  };
   /** 外观主题色（WebUI 同步写入，computer 原生光标颜色使用） */
   appearance?: { accentColor: string };
 }
@@ -2733,4 +2740,41 @@ export interface BackupInspection {
   counts: Record<string, number>;
   encrypted: boolean;
   sessions: number;
+}
+
+// ============================================================================
+// 首屏合并端点（GET /api/bootstrap）
+// ============================================================================
+
+export const BOOTSTRAP_PARTS = [
+  'config',
+  'apiConfig',
+  'tools',
+  'skills',
+  'agents',
+  'workspaces',
+  'commands',
+  'taskGroups',
+] as const;
+
+export type BootstrapPart = (typeof BOOTSTRAP_PARTS)[number];
+
+export interface BootstrapFailure {
+  status: number;
+  error?: string;
+}
+
+export interface BootstrapResponse {
+  ok: boolean;
+  generatedAt: number;
+  config?: AppConfig;
+  apiConfig?: ApiConfig;
+  tools?: { tools: ToolItem[] };
+  skills?: { skills: SkillItem[] };
+  agents?: { agents: AgentItem[]; default: string };
+  workspaces?: { workspaces: WorkspaceSummary[] };
+  commands?: { commands: CommandItem[] };
+  taskGroups?: { groups: TaskGroup[] };
+  failures: Partial<Record<BootstrapPart, BootstrapFailure>>;
+  timings?: Partial<Record<BootstrapPart, number>>;
 }

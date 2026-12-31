@@ -22,10 +22,9 @@ export type {
   GenUIStateValue,
 } from './genui/types';
 
-// 文件预览
+// 文件预览（FilePreviewPane 体积大且依赖预览分发，改由使用方动态 import，不经 barrel 拉入首屏）
 export { FilePreviewCard } from './file/FilePreviewCard';
 export { FilePreviewDialog } from './file/FilePreviewDialog';
-export { FilePreviewPane } from './file/FilePreviewPane';
 export { detectFileKind, fileNameOf, fileExtension } from './file/detector';
 export {
   pathSource,
@@ -41,7 +40,6 @@ export { useRenderSettings } from './core/settings';
 export { DEFAULT_RENDER_SETTINGS, isValidRenderSettings } from './core/types';
 export type { RenderSettings, RenderBlock, RendererKind } from './core/types';
 
-// 样式（katex 字体 + 排版 + 文件预览）
-import 'katex/dist/katex.min.css';
+// 样式（排版 + 文件预览）；KaTeX CSS/字体随公式引擎动态加载，无公式消息不下载
 import './styles/markdown.css';
 import './styles/file-preview.css';

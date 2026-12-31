@@ -148,8 +148,6 @@ export default defineConfig({
           '**/*.{html,ico,woff2}',
           'assets/index-*.{js,css}',
           'assets/vendor-react-*.js',
-          'assets/vendor-icons-*.js',
-          'assets/vendor-ui-*.js',
           'assets/vendor-markdown-*.js',
         ],
         navigateFallbackDenylist: [/^\/api\//, /^\/ws/],
@@ -296,16 +294,12 @@ export default defineConfig({
               test: /node_modules[\\/](react|react-dom|scheduler|react-router|react-router-dom|zustand|sonner|i18next|react-i18next)[\\/]/,
             },
             {
-              name: 'vendor-icons',
-              test: /node_modules[\\/](lucide-react|@lobehub|@icons-pack)[\\/]/,
-            },
-            {
-              name: 'vendor-ui',
-              test: /node_modules[\\/](radix-ui|@radix-ui|@dnd-kit|cmdk)[\\/]/,
-            },
-            {
+              // 不再把全部图标/UI 组件强制合并成入口共享 chunk：
+              // 旧分组会把懒加载页面（设置/预览/概览等）用到的 lucide 图标一并打进
+              // 首屏 vendor-icons（实测 747KB）；交给打包器按引用关系拆分，懒页面图标只进各自 chunk。
               name: 'vendor-markdown',
-              test: /node_modules[\\/](markdown-it|katex)[\\/]/,
+              // katex 已改为按需动态 import，此处只收 markdown-it（首屏消息渲染必需）
+              test: /node_modules[\\/](markdown-it)[\\/]/,
             },
           ],
         },

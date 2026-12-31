@@ -11,6 +11,13 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
+import {
+  copyFile as copyFileAsync,
+  mkdir as mkdirAsync,
+  readFile as readFileAsync,
+  stat as statAsync,
+  writeFile as writeFileAsync,
+} from 'node:fs/promises';
 import { join } from 'node:path';
 
 interface BackupResult {
@@ -95,6 +102,96 @@ export function readBackup(backupPath: string): Buffer {
     throw new Error(`backup not found: ${backupPath}`);
   }
   return readFileSync(backupPath);
+}
+
+/** 异步版 backupByHash（语义与同步版一致，不阻塞事件循环） */
+export async function backupByHashAsync(absPath: string, backupDir: string): Promise<BackupResult> {
+  let stat;
+  try {
+    stat = await statAsync(absPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { hash: '', backupPath: null, created: false, bytes: 0 };
+    }
+    throw new Error(
+      `backup: failed to read ${absPath}: ${err instanceof Error ? err.message : err}`,
+    );
+  }
+  let buf: Buffer;
+  try {
+    buf = await readFileAsync(absPath);
+  } catch (err) {
+    throw new Error(
+      `backup: failed to read ${absPath}: ${err instanceof Error ? err.message : err}`,
+    );
+  }
+  const hash = createHash('sha256').update(buf).digest('hex');
+  const bytes = stat.size;
+  const backupPath = join(backupDir, `${hash}.bak`);
+  try {
+    await statAsync(backupPath);
+    return { hash, backupPath, created: false, bytes };
+  } catch {
+    // 备份尚不存在：继续创建
+  }
+  try {
+    await mkdirAsync(backupDir, { recursive: true });
+  } catch (err) {
+    throw new Error(
+      `backup: failed to mkdir ${backupDir}: ${err instanceof Error ? err.message : err}`,
+    );
+  }
+  try {
+    await copyFileAsync(absPath, backupPath);
+  } catch (err) {
+    throw new Error(
+      `backup: failed to copy ${absPath} → ${backupPath}: ${err instanceof Error ? err.message : err}`,
+    );
+  }
+  return { hash, backupPath, created: true, bytes };
+}
+
+/** 异步读取备份内容（不存在时抛与同步版一致的错误） */
+export async function readBackupAsync(backupPath: string): Promise<Buffer> {
+  try {
+    return await readFileAsync(backupPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw new Error(`backup not found: ${backupPath}`);
+    }
+    throw err;
+  }
+}
+
+/** 异步版 backupBufferByHash（同内容去重语义一致） */
+export async function backupBufferByHashAsync(
+  buf: Buffer,
+  backupDir: string,
+): Promise<BackupResult> {
+  const hash = createHash('sha256').update(buf).digest('hex');
+  const bytes = buf.length;
+  const backupPath = join(backupDir, `${hash}.bak`);
+  try {
+    await statAsync(backupPath);
+    return { hash, backupPath, created: false, bytes };
+  } catch {
+    // 备份尚不存在：继续创建
+  }
+  try {
+    await mkdirAsync(backupDir, { recursive: true });
+  } catch (err) {
+    throw new Error(
+      `backup: failed to mkdir ${backupDir}: ${err instanceof Error ? err.message : err}`,
+    );
+  }
+  try {
+    await writeFileAsync(backupPath, buf);
+  } catch (err) {
+    throw new Error(
+      `backup: failed to write ${backupPath}: ${err instanceof Error ? err.message : err}`,
+    );
+  }
+  return { hash, backupPath, created: true, bytes };
 }
 
 /**

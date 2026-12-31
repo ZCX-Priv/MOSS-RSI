@@ -67,7 +67,7 @@ import type { OverlayType } from '../../types';
 import type { SideChatMeta, TaskGroup, TaskItem } from '../../types/api';
 import { ConfirmDialog } from '../overlays/ConfirmDialog';
 import { UserMenu } from '../overlays/UserMenu';
-import { settingsNavItems, settingsSearchIndex } from '../pages/SettingsPage';
+import { settingsNavItems, settingsSearchIndex } from '../pages/settings-meta';
 import { SideChatSubList } from '../side-chat/SideChatSubList';
 import {
   AlertDialog,

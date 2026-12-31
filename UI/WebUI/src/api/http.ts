@@ -14,6 +14,8 @@ import type {
   AutomationRun,
   AutoModelState,
   BackupInspection,
+  BootstrapPart,
+  BootstrapResponse,
   BrowserModePreference,
   BrowserStatus,
   CommandItem,
@@ -242,6 +244,16 @@ export const api = {
       moduleStates: Record<string, string>;
       pluginStates: Record<string, string>;
     }>('GET', '/api/health'),
+
+  // ==========================================================================
+  // 首屏合并端点
+  // ==========================================================================
+  getBootstrap: (parts?: BootstrapPart[]) => {
+    const qs = parts && parts.length > 0 ? `?parts=${encodeURIComponent(parts.join(','))}` : '';
+    return request<BootstrapResponse>('GET', `/api/bootstrap${qs}`, undefined, {
+      timeoutMs: 3_000,
+    });
+  },
 
   // ==========================================================================
   // 配置
@@ -524,7 +536,8 @@ export const api = {
   // ==========================================================================
   // 工具（完整信息 + 启停）
   // ==========================================================================
-  listTools: () => request<{ tools: ToolItem[] }>('GET', '/api/tools'),
+  listTools: () =>
+    request<{ tools: ToolItem[] }>('GET', '/api/tools', undefined, { timeoutMs: 15_000 }),
   updateTool: (name: string, patch: { enabled?: boolean; config?: Record<string, unknown> }) =>
     request<{ name: string; config?: Record<string, unknown> }>(
       'PATCH',
@@ -554,7 +567,8 @@ export const api = {
   // ==========================================================================
   // Browser（扩展桥接 / 内置 Chrome / Chrome for Testing）
   // ==========================================================================
-  getBrowserStatus: () => request<BrowserStatus>('GET', '/api/browser/status'),
+  getBrowserStatus: () =>
+    request<BrowserStatus>('GET', '/api/browser/status', undefined, { timeoutMs: 15_000 }),
   openBrowserExtensionDir: () =>
     request<{ ok: boolean; path: string }>('POST', '/api/browser/extension/open'),
   controlBrowserBuiltin: (action: 'launch' | 'close') =>
@@ -871,7 +885,10 @@ export const api = {
   // ==========================================================================
   // Agent 管理（见文档 3.2.3）
   // ==========================================================================
-  listAgents: () => request<{ agents: AgentItem[]; default: string }>('GET', '/api/agents'),
+  listAgents: () =>
+    request<{ agents: AgentItem[]; default: string }>('GET', '/api/agents', undefined, {
+      timeoutMs: 15_000,
+    }),
   getAgent: (id: string) => request<AgentDetail>('GET', `/api/agents/${id}`),
   createAgent: (data: {
     name: string;
@@ -914,7 +931,8 @@ export const api = {
   // ==========================================================================
   // Skills（见文档 3.2.5）
   // ==========================================================================
-  listSkills: () => request<{ skills: SkillItem[] }>('GET', '/api/skills'),
+  listSkills: () =>
+    request<{ skills: SkillItem[] }>('GET', '/api/skills', undefined, { timeoutMs: 15_000 }),
   /** SkillHub 技能市场列表（后端代理并按键内容指纹去重；exclude 用于跨页去重） */
   marketSkills: (params: {
     page?: number;
@@ -944,7 +962,10 @@ export const api = {
   // ==========================================================================
   // 工作台（/api/workspaces）
   // ==========================================================================
-  listWorkspaces: () => request<{ workspaces: WorkspaceSummary[] }>('GET', '/api/workspaces'),
+  listWorkspaces: () =>
+    request<{ workspaces: WorkspaceSummary[] }>('GET', '/api/workspaces', undefined, {
+      timeoutMs: 15_000,
+    }),
   getWorkspace: (id: string) =>
     request<WorkspaceDetail>('GET', `/api/workspaces/${encodeURIComponent(id)}`),
   installWorkspace: (id: string, env: Record<string, Record<string, string>>) =>
@@ -978,7 +999,8 @@ export const api = {
     files: Array<{ path: string; content?: string; base64?: string }>;
   }) => request<{ name: string; files: number }>('POST', '/api/skills/import', data),
   /** 自定义斜杠命令列表（~/.moss/commands/<name>.md；含 prompt 供前端渲染注入） */
-  listCommands: () => request<{ commands: CommandItem[] }>('GET', '/api/commands'),
+  listCommands: () =>
+    request<{ commands: CommandItem[] }>('GET', '/api/commands', undefined, { timeoutMs: 15_000 }),
   /** 创建自定义斜杠命令（写 <name>.md，热重载自动生效） */
   createCommand: (data: CommandUpsertBody) =>
     request<{ name: string }>('POST', '/api/commands', data),
@@ -1324,7 +1346,8 @@ export const api = {
   // ==========================================================================
   // 语音识别（voice：本地引擎 sherpa-onnx）
   // ==========================================================================
-  getVoiceStatus: () => request<VoiceStatus>('GET', '/api/voice/status'),
+  getVoiceStatus: () =>
+    request<VoiceStatus>('GET', '/api/voice/status', undefined, { timeoutMs: 15_000 }),
   listVoiceModels: () => request<{ models: VoiceModelStatus[] }>('GET', '/api/voice/models'),
   setVoiceEnabled: (enabled: boolean) =>
     request<VoiceStatus>('POST', '/api/voice/enable', { enabled }),
@@ -1359,6 +1382,8 @@ export const api = {
     request<UsageOverview>(
       'GET',
       `/api/usage/overview?range=${range}${opts?.fresh ? '&fresh=1' : ''}`,
+      undefined,
+      { timeoutMs: 30_000 },
     ),
 };
 // 说明：AI 诊断（错误原因 / Harness / 资源解读）已改为 WebSocket 流式通道

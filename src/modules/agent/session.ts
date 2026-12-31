@@ -6,7 +6,15 @@
 // tasks/subagent/<根会话id>/<subId>.json；历史无血缘子代理回落 subagent/<subId>/），
 // 启动时按需加载到内存。
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync } from 'node:fs';
+import {
+  type Dirent,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+} from 'node:fs';
 import {
   readdir as readdirAsync,
   readFile as readFileAsync,
@@ -17,7 +25,15 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 import { t } from '../../core/i18n';
 import type { Environment, Logger } from '../../core/types';
+import { mapWithConcurrency } from '../../utils/concurrency';
 import { atomicWriteFileAsync } from '../../utils/fs-atomic';
+import {
+  getExistingStateDb,
+  getOrCreateStateDb,
+  type StateDb,
+  type StoredSession,
+  type StoredSessionRow,
+} from '../../utils/state-db';
 import { SYSTEM_ERROR_MSG_NAME } from '../context/compiler/view-builder';
 import type {
   CompactionGuard,
@@ -45,6 +61,7 @@ import {
   removeToolResultJournal,
   toolJournalPath,
 } from './tool-result-journal';
+import { extractUsageEntry, loadSkillNamesSync } from './usage-extract';
 
 /** 上下文文件轨迹（与前端 ContextFile 对齐） */
 export interface ContextFile {
@@ -209,12 +226,27 @@ export class SessionStore {
   private indexPromise: Promise<void> | null = null;
   /** 内存中最多保留的会话数（1GB 低内存机必须限制） */
   private static readonly MAX_CACHED_SESSIONS = 8;
+  /** 超过该估算体积的会话切换到 SQLite 增量存储（小会话保留 JSON，兼容旧工具与测试） */
+  private static readonly DB_SWITCH_BYTES = 128 * 1024;
+  private readonly env: Environment;
+  /** DB 会话的持久化状态：稳定 mid、顺序、上次落盘 JSON（用于只写变化行） */
+  private readonly dbStates = new Map<
+    string,
+    { nextMid: number; order: number[]; lastJson: Map<number, string>; lastMetaJson: string }
+  >();
+  /** 内存消息对象 → 稳定 mid（对象插入/中间插入都不影响其他行） */
+  private readonly messageMid = new WeakMap<AgentMessage, number>();
+  /** 技能名集合缓存（用量快照用，技能目录很小） */
+  private skillNamesCache: Set<string> | null = null;
+  /** 用量快照延迟写定时器（合并短时间多次 persistSession，避免主线程同步全量提取） */
+  private readonly usageSnapshotTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor(
     env: Environment,
     logger: Logger,
     opts?: { resolveSessionDir?: (sessionId: string) => string | null },
   ) {
+    this.env = env;
     this.logger = logger;
     this.tasksDir = join(env.dataDir, 'tasks');
     this.resolveSessionDir = opts?.resolveSessionDir ?? (() => null);
@@ -234,46 +266,79 @@ export class SessionStore {
    */
   private async indexSessionFilesAsync(): Promise<void> {
     try {
-      if (!existsSync(this.tasksDir)) return;
-      const top = await readdirAsync(this.tasksDir, { withFileTypes: true });
-      for (const entry of top) {
-        if (!entry.isDirectory()) continue;
+      let top: Dirent[] = [];
+      try {
+        top = await readdirAsync(this.tasksDir, { withFileTypes: true });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      }
+      const topDirs = top.filter((entry) => entry.isDirectory());
+      // 一级分组有界并发扫描；每个分组内二级目录并发 readdir，结果按原顺序合并保证索引确定性
+      const scanned = await mapWithConcurrency(topDirs, 8, async (entry) => {
         const d1 = entry.name;
         const d1Abs = join(this.tasksDir, d1);
-        let entries;
+        let entries: Dirent[];
         try {
           entries = await readdirAsync(d1Abs, { withFileTypes: true });
         } catch {
-          continue;
+          return [] as Array<{ sid: string; dir: string; filePath: string }>;
         }
+        const records: Array<{ sid: string; dir: string; filePath: string }> = [];
         for (const item of entries) {
           if (item.isDirectory()) continue;
           if (!item.name.endsWith('.json') || item.name === 'task.json') continue;
-          this.sessionFiles.set(item.name.slice(0, -'.json'.length), {
+          records.push({
+            sid: item.name.slice(0, -'.json'.length),
             dir: d1,
             filePath: join(d1Abs, item.name),
           });
         }
-        for (const sub of entries) {
-          if (!sub.isDirectory()) continue;
-          const relDir = `${d1}/${sub.name}`;
-          const subAbs = join(d1Abs, sub.name);
-          let subEntries;
-          try {
-            subEntries = await readdirAsync(subAbs, { withFileTypes: true });
-          } catch {
-            continue;
-          }
-          for (const item of subEntries) {
-            if (!item.name.endsWith('.json') || item.name === 'task.json') continue;
-            this.sessionFiles.set(item.name.slice(0, -'.json'.length), {
-              dir: relDir,
-              filePath: join(subAbs, item.name),
-            });
-          }
+        const subDirs = entries.filter((sub) => sub.isDirectory());
+        const subResults = await Promise.all(
+          subDirs.map(async (sub) => {
+            const relDir = `${d1}/${sub.name}`;
+            const subAbs = join(d1Abs, sub.name);
+            let subEntries: Dirent[];
+            try {
+              subEntries = await readdirAsync(subAbs, { withFileTypes: true });
+            } catch {
+              return [] as Array<{ sid: string; dir: string; filePath: string }>;
+            }
+            const out: Array<{ sid: string; dir: string; filePath: string }> = [];
+            for (const item of subEntries) {
+              if (!item.name.endsWith('.json') || item.name === 'task.json') continue;
+              out.push({
+                sid: item.name.slice(0, -'.json'.length),
+                dir: relDir,
+                filePath: join(subAbs, item.name),
+              });
+            }
+            return out;
+          }),
+        );
+        for (const subRecords of subResults) records.push(...subRecords);
+        return records;
+      });
+      for (const records of scanned) {
+        for (const rec of records) {
+          this.sessionFiles.set(rec.sid, { dir: rec.dir, filePath: rec.filePath });
         }
-        // 每扫完一个一级分组让出事件循环，避免后台索引阻塞首条消息
-        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      // DB 中可能存在未落 JSON 的会话（大 session 切换 SQLite 后），补入索引
+      const db = getExistingStateDb(this.env);
+      if (db) {
+        for (const sessionId of db.listSessionIds()) {
+          const sid = safeSessionId(sessionId);
+          if (this.sessionFiles.has(sid)) continue;
+          const indexedDir = this.resolveSessionDir(sessionId);
+          const rel = indexedDir
+            ? safeRelDir(indexedDir) || FALLBACK_SESSION_DIR
+            : FALLBACK_SESSION_DIR;
+          this.sessionFiles.set(sid, {
+            dir: rel,
+            filePath: join(this.tasksDir, rel, `${sid}.json`),
+          });
+        }
       }
       this.logger.debug(t('agent.loadedSessions', { count: this.sessionFiles.size }));
     } catch (err) {
@@ -293,10 +358,103 @@ export class SessionStore {
     }
   }
 
-  /** 把单个 session 立即持久化到磁盘（store-io 统一原子写：tmp+fsync+rename+EXDEV 回退）。
+  /** 估算会话 JSON 体积（不序列化整份，用于决定是否切换 SQLite 增量存储） */
+  private estimateSessionBytes(session: Session): number {
+    let bytes = 512;
+    for (const m of session.messages) {
+      bytes += 256 + (m.content?.length ?? 0) + (m.thinking?.length ?? 0);
+      if (m.toolCalls) {
+        for (const tc of m.toolCalls) {
+          bytes += 128 + (tc.arguments?.length ?? 0) + (tc.name?.length ?? 0);
+        }
+      }
+    }
+    return bytes;
+  }
+
+  private shouldUseDb(session: Session): boolean {
+    if (this.dbStates.has(session.id)) return true;
+    if (process.env.MOSS_STORAGE === 'json') return false;
+    const existing = getExistingStateDb(this.env);
+    if (existing?.hasSession(session.id)) return true;
+    return this.estimateSessionBytes(session) >= SessionStore.DB_SWITCH_BYTES;
+  }
+
+  /**
+   * 增量写 SQLite：只 upsert 内容变化的 message 行 + 变化的元数据/顺序。
+   * 大会话不再整份 stringify/write/fsync，写放大与磁盘磨损从 O(total) 降为 O(delta)。
+   */
+  private saveSessionToDb(session: Session): boolean {
+    const db = getOrCreateStateDb(this.env);
+    if (!db) return false;
+    let state = this.dbStates.get(session.id);
+    const deletedMids: number[] = [];
+    if (!state) {
+      const stored = db.loadSession(session.id);
+      if (stored) {
+        // 未通过 load 建立 mid 映射（例如外部直接构造同 id 会话）：清掉旧行后全量重建，
+        // 避免旧 mid 残留在 messages 表里被 loadSession 当作尾部消息补回。
+        for (const row of stored.rows) deletedMids.push(row.mid);
+      }
+      const maxOld = deletedMids.reduce((max, mid) => Math.max(max, mid), 0);
+      state = {
+        nextMid: maxOld + 1,
+        order: [],
+        lastJson: new Map(),
+        lastMetaJson: '',
+      };
+      this.dbStates.set(session.id, state);
+    }
+
+    const newOrder: number[] = [];
+    const seen = new Set<number>();
+    const upserts: StoredSessionRow[] = [];
+    for (const message of session.messages) {
+      let mid = this.messageMid.get(message);
+      if (mid === undefined) {
+        mid = state.nextMid++;
+        this.messageMid.set(message, mid);
+      }
+      newOrder.push(mid);
+      seen.add(mid);
+      const json = JSON.stringify(message);
+      if (state.lastJson.get(mid) !== json) {
+        upserts.push({ mid, json });
+        state.lastJson.set(mid, json);
+      }
+    }
+    for (const mid of state.order) {
+      if (!seen.has(mid)) deletedMids.push(mid);
+    }
+    const uniqueDeleted = [...new Set(deletedMids)];
+    for (const mid of uniqueDeleted) state.lastJson.delete(mid);
+    const orderChanged =
+      newOrder.length !== state.order.length ||
+      newOrder.some((mid, index) => mid !== state.order[index]);
+    const { messages: _messages, ...meta } = session;
+    const metaJson = JSON.stringify(meta);
+    const metaChanged = metaJson !== state.lastMetaJson;
+    if (metaChanged || orderChanged || upserts.length > 0 || uniqueDeleted.length > 0) {
+      db.saveSession(
+        session.id,
+        metaChanged ? metaJson : null,
+        orderChanged ? newOrder : null,
+        upserts,
+        uniqueDeleted,
+      );
+      state.lastMetaJson = metaJson;
+      state.order = newOrder;
+    }
+    return true;
+  }
+
+  /** 把单个 session 立即持久化到磁盘/DB。
    * 关键路径专用：run 结束 / 撤回 / 压缩持久化 / 启动迁移 / dispose 后写入 */
   private saveSessionNow(session: Session): boolean {
     try {
+      if (this.shouldUseDb(session)) {
+        return this.saveSessionToDb(session);
+      }
       writeJsonStore(this.sessionFilePath(session.id), session);
       return true;
     } catch (err) {
@@ -369,6 +527,8 @@ export class SessionStore {
     }
     this.pendingSessions.clear();
     this.resaveRequested.clear();
+    for (const timer of this.usageSnapshotTimers.values()) clearTimeout(timer);
+    this.usageSnapshotTimers.clear();
   }
 
   /**
@@ -539,6 +699,15 @@ export class SessionStore {
     try {
       await this.whenIndexed();
       filePath = await this.sessionFilePathAsync(sessionId);
+      // 优先从 SQLite 加载（大会话增量存储；JSON 文件可能只是历史回退副本）
+      const db = getExistingStateDb(this.env);
+      if (db?.hasSession(sessionId)) {
+        const stored = db.loadSession(sessionId);
+        if (stored) {
+          const journal = await readToolResultJournalAsync(toolJournalPath(filePath));
+          return this.hydrateFromStoredSession(sessionId, filePath, stored, journal, true);
+        }
+      }
       let raw: string;
       try {
         raw = await readFileAsync(filePath, 'utf8');
@@ -566,6 +735,14 @@ export class SessionStore {
     let filePath = '';
     try {
       filePath = this.sessionFilePath(sessionId);
+      const db = getExistingStateDb(this.env);
+      if (db?.hasSession(sessionId)) {
+        const stored = db.loadSession(sessionId);
+        if (stored) {
+          const journal = readToolResultJournal(toolJournalPath(filePath));
+          return this.hydrateFromStoredSession(sessionId, filePath, stored, journal, false);
+        }
+      }
       if (!existsSync(filePath)) return null;
       const raw = readFileSync(filePath, 'utf8');
       const journal = readToolResultJournal(toolJournalPath(filePath));
@@ -574,6 +751,51 @@ export class SessionStore {
       this.quarantineCorruptSession(sessionId, filePath, err);
       return null;
     }
+  }
+
+  /** SQLite 行 → 内存 Session（重建稳定 mid 映射，后续保存只写变化行） */
+  private hydrateFromStoredSession(
+    sessionId: string,
+    filePath: string,
+    stored: StoredSession,
+    journal: { records: Map<string, unknown>; badLines: number },
+    asyncPersist: boolean,
+  ): Session | null {
+    let meta: Partial<Session>;
+    try {
+      meta = JSON.parse(stored.metaJson) as Partial<Session>;
+    } catch {
+      return null;
+    }
+    if (meta.id !== sessionId) {
+      this.logger.error('agent: state db session id mismatch', {
+        sessionId,
+        storedId: meta.id,
+      });
+      return null;
+    }
+    const messages: AgentMessage[] = [];
+    const lastJson = new Map<number, string>();
+    let maxMid = 0;
+    for (const row of stored.rows) {
+      try {
+        const message = JSON.parse(row.json) as AgentMessage;
+        messages.push(message);
+        this.messageMid.set(message, row.mid);
+        lastJson.set(row.mid, row.json);
+        if (row.mid > maxMid) maxMid = row.mid;
+      } catch {
+        // 单行损坏跳过，其余消息仍可恢复
+      }
+    }
+    this.dbStates.set(sessionId, {
+      nextMid: maxMid + 1,
+      order: stored.rows.map((r) => r.mid),
+      lastJson,
+      lastMetaJson: stored.metaJson,
+    });
+    const parsed = { ...meta, messages } as Partial<Session> & LegacySessionRecord;
+    return this.hydrateParsedSession(sessionId, filePath, parsed, journal, asyncPersist);
   }
 
   /** 会话 JSON + journal → 内存 Session（同步/异步加载共用的纯解析与自愈逻辑） */
@@ -585,6 +807,16 @@ export class SessionStore {
     asyncPersist: boolean,
   ): Session | null {
     const parsed = JSON.parse(raw) as Partial<Session> & LegacySessionRecord;
+    return this.hydrateParsedSession(sessionId, filePath, parsed, journal, asyncPersist);
+  }
+
+  private hydrateParsedSession(
+    sessionId: string,
+    filePath: string,
+    parsed: Partial<Session> & LegacySessionRecord,
+    journal: { records: Map<string, unknown>; badLines: number },
+    asyncPersist: boolean,
+  ): Session | null {
     if (!(typeof parsed.id === 'string' && Array.isArray(parsed.messages))) return null;
     // 会话内容 id 与文件名不一致：可能是复制/改名/损坏，继续加载会跨会话覆盖
     if (parsed.id !== sessionId) {
@@ -865,6 +1097,7 @@ export class SessionStore {
    */
   hasSessionFile(sessionId: string): boolean {
     const sid = safeSessionId(sessionId);
+    if (getExistingStateDb(this.env)?.hasSession(sessionId)) return true;
     const known = this.sessionFiles.get(sid);
     if (known && existsSync(known.filePath)) return true;
     return this.findDirOnDisk(sid) !== null;
@@ -925,7 +1158,18 @@ export class SessionStore {
     this.sessions.delete(sessionId);
     this.dirtySessions.delete(sessionId);
     this.pendingSessions.delete(sessionId);
+    this.dbStates.delete(sessionId);
+    const usageTimer = this.usageSnapshotTimers.get(sessionId);
+    if (usageTimer) {
+      clearTimeout(usageTimer);
+      this.usageSnapshotTimers.delete(sessionId);
+    }
     this.sessionFiles.delete(safeSessionId(sessionId));
+    try {
+      getExistingStateDb(this.env)?.deleteSession(sessionId);
+    } catch {
+      // DB 删除失败不阻塞 JSON 清理
+    }
     try {
       const filePath = this.sessionFilePath(sessionId);
       // journal 与会话同生命周期：先删 journal 再删会话文件
@@ -1399,6 +1643,45 @@ export class SessionStore {
     if (this.saveSessionNow(session)) {
       // 会话文件已包含全部工具结果，且单实例锁保证不会被其他进程覆盖 → 清空恢复日志
       clearToolResultJournal(toolJournalPath(this.sessionFilePath(session.id)));
+      this.scheduleUsageSnapshot(session);
+    }
+  }
+
+  /** 合并 300ms 内的多次用量快照请求：不在 persistSession 主路径同步遍历全部消息 */
+  private scheduleUsageSnapshot(session: Session): void {
+    const existing = this.usageSnapshotTimers.get(session.id);
+    if (existing) clearTimeout(existing);
+    const timer = setTimeout(() => {
+      this.usageSnapshotTimers.delete(session.id);
+      this.persistUsageSnapshotNow(session);
+    }, 300);
+    timer.unref?.();
+    this.usageSnapshotTimers.set(session.id, timer);
+  }
+
+  /**
+   * 轮次边界写用量快照到 SQLite：usage 路由直接聚合小行，不再 fs.watch 重解析整份会话。
+   * 仅在 DB 已存在（或本会话已切换 DB）时写；纯小 JSON 且未迁移的环境不额外创建 DB。
+   */
+  private persistUsageSnapshotNow(session: Session): void {
+    try {
+      const db = this.dbStates.has(session.id)
+        ? getOrCreateStateDb(this.env)
+        : getExistingStateDb(this.env);
+      if (!db) return;
+      if (this.skillNamesCache === null) {
+        this.skillNamesCache = loadSkillNamesSync(this.env);
+      }
+      const dir = this.resolveSessionDir(session.id) ?? FALLBACK_SESSION_DIR;
+      const entry = extractUsageEntry(session, dir, session.updatedAt, this.skillNamesCache);
+      if (entry) {
+        db.upsertUsage(session.id, JSON.stringify(entry), session.updatedAt);
+      }
+    } catch (err) {
+      this.logger.debug('agent: usage snapshot persist failed', {
+        sessionId: session.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 
@@ -1407,6 +1690,37 @@ export class SessionStore {
    * 失败只记日志（下一次防抖/关键路径会重试）。
    */
   private enqueueSave(session: Session): void {
+    if (this.shouldUseDb(session)) {
+      const queueKey = `db:${session.id}`;
+      this.pendingSessions.set(session.id, session);
+      if (this.writeQueues.has(queueKey)) {
+        this.resaveRequested.add(queueKey);
+        return;
+      }
+      const next = Promise.resolve()
+        .then(() => {
+          this.saveSessionToDb(session);
+        })
+        .catch((err) => {
+          this.logger.error(t('agent.saveSessionFailed'), {
+            sessionId: session.id,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        })
+        .finally(() => {
+          if (this.writeQueues.get(queueKey) === next) this.writeQueues.delete(queueKey);
+          if (this.resaveRequested.delete(queueKey)) {
+            const latest = this.pendingSessions.get(session.id);
+            if (latest) {
+              this.enqueueSave(latest);
+              return;
+            }
+          }
+          this.pendingSessions.delete(session.id);
+        });
+      this.writeQueues.set(queueKey, next);
+      return;
+    }
     const filePath = this.sessionFilePath(session.id);
     this.pendingSessions.set(session.id, session);
     // 目录创建是幂等的小操作（首次落盘时保证父目录存在；异步写本身不建目录）

@@ -85,6 +85,9 @@ export class VoiceServiceImpl implements VoiceService {
   /** 安装串行队列尾部：同一时刻只允许一个模型下载/解压 */
   private installTail: Promise<void> = Promise.resolve();
   private runtime: Awaited<ReturnType<typeof loadSherpa>> = null;
+  /** 已安装模型判定缓存（避免每次状态请求递归扫描大模型目录） */
+  private readonly installedCache = new Map<string, { at: number; value: boolean }>();
+  private static readonly INSTALLED_CACHE_TTL_MS = 5_000;
 
   /** VAD 模型路径（下载成功后缓存） */
   private vadModelPath: string | null = null;
@@ -108,9 +111,8 @@ export class VoiceServiceImpl implements VoiceService {
       this.runtime = mod;
       if (mod) {
         this.deps.logger.info('voice runtime ready', { version: sherpaVersion(mod) });
-        // 运行时加载完成后，把模型加载也提前到后台（Worker 线程内执行，不阻塞主线程）；
-        // 这样重启后端后的第一次录音无需等待冷加载。
-        if (this.voiceCfg().enabled) this.schedulePrewarm();
+        // 模型预热改为按需：仅在用户显式开启/切换模型/首次录音时加载，
+        // 避免每次启动因状态查询自动启动 12~15s 的 CPU 预热抢占首屏与交互。
       } else {
         // 记录真实失败原因与平台，便于诊断「为什么不可用」
         this.deps.logger.warn('voice runtime unavailable (sherpa-onnx-node 未加载)', {
@@ -161,19 +163,26 @@ export class VoiceServiceImpl implements VoiceService {
     return join(this.modelsRoot, def ? def.rootDir : id);
   }
 
-  /** 判定模型是否已安装：目录内同时存在 .onnx 与 tokens.txt */
+  /** 判定模型是否已安装：目录内同时存在 .onnx 与 tokens.txt（5s 缓存，安装/卸载时失效） */
   isInstalled(id: string): boolean {
-    const dir = this.modelDir(id);
-    if (!existsSync(dir)) return false;
-    try {
-      const files = listFilesRecursive(dir);
-      return (
-        files.some((f) => f.toLowerCase().endsWith('.onnx')) &&
-        files.some((f) => /tokens\.txt$/i.test(f))
-      );
-    } catch {
-      return false;
+    const cached = this.installedCache.get(id);
+    if (cached && Date.now() - cached.at < VoiceServiceImpl.INSTALLED_CACHE_TTL_MS) {
+      return cached.value;
     }
+    const dir = this.modelDir(id);
+    let value = false;
+    if (existsSync(dir)) {
+      try {
+        const files = listFilesRecursive(dir);
+        value =
+          files.some((f) => f.toLowerCase().endsWith('.onnx')) &&
+          files.some((f) => /tokens\.txt$/i.test(f));
+      } catch {
+        value = false;
+      }
+    }
+    this.installedCache.set(id, { at: Date.now(), value });
+    return value;
   }
 
   /**
@@ -330,6 +339,7 @@ export class VoiceServiceImpl implements VoiceService {
       );
       this.deploying.delete(id);
       this.installing.delete(id);
+      this.installedCache.delete(id);
       // 模型文件已更新：丢弃旧识别器缓存，下次录音按新文件重建
       invalidateLocalRecognizer();
       // 首次安装即为默认模型（若尚未设置）
@@ -353,6 +363,7 @@ export class VoiceServiceImpl implements VoiceService {
     this.deploying.delete(id);
     this.installing.delete(id);
     rmSync(this.modelDir(id), { recursive: true, force: true });
+    this.installedCache.delete(id);
     // 模型目录已删除：丢弃缓存，避免继续使用已卸载模型的识别器
     invalidateLocalRecognizer();
     if (this.voiceCfg().localModel === id) {

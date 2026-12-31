@@ -2,15 +2,18 @@
 // Agent 引擎模块入口：注册 AgentEngine 服务；向 context 引擎注入会话存取桥。
 
 import { t } from '../../core/i18n';
-import type { Module, ModuleContext } from '../../core/types';
+import type { Environment, Module, ModuleContext } from '../../core/types';
 import { ServiceNames } from '../../core/types';
+import { closeStateDb } from '../../utils/state-db';
 import type { ContextEngine } from '../contracts';
 import { AgentEngineImpl } from './engine';
 
 class AgentModule implements Module {
   private engine: AgentEngineImpl | null = null;
+  private env: Environment | null = null;
 
   async initialize(ctx: ModuleContext): Promise<void> {
+    this.env = ctx.env;
     this.engine = new AgentEngineImpl({
       services: ctx.services,
       config: ctx.config,
@@ -46,9 +49,14 @@ class AgentModule implements Module {
   }
 
   async destroy(): Promise<void> {
-    // 取消 filesys 事件订阅（由 engine.dispose 统一处理）
+    // 取消 filesys 事件订阅（由 engine.dispose 统一处理；内部会同步 flush 待写会话）
     this.engine?.dispose();
     this.engine = null;
+    // 关闭 SQLite（最后连接关闭时自动 checkpoint WAL 并释放文件句柄）
+    if (this.env) {
+      closeStateDb(this.env);
+      this.env = null;
+    }
   }
 }
 

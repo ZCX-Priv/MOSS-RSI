@@ -6,7 +6,7 @@
 
 **微内核 · 模块化 · 可扩展的 AI Agent 操作系统**
 
-[![Version: 2.0.2](https://img.shields.io/badge/Version-2.0.2-brightgreen.svg)](#)
+[![Version: 2.1.1](https://img.shields.io/badge/Version-2.1.1-brightgreen.svg)](#)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Runtime: Bun](https://img.shields.io/badge/Runtime-Bun%20%3E%3D%201.1.0-orange.svg)](https://bun.sh)
 [![UI: React 19](https://img.shields.io/badge/UI-React%2019-61dafb.svg)](https://react.dev)

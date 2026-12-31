@@ -961,7 +961,7 @@ export function createChannelProjection(state: ProjectionState, deps: ChannelPro
       // `compaction.end`（下方 `postTokens`）。`tokens.*` 是累计的
       // 会话计数器，且绝不会被压缩重写。
       //
-      // 分段条保留其自身的启发式构成（系统 + 
+      // 分段条保留其自身的启发式构成（系统 +
       // 摘要提示）：它描述表面由什么组成，从不描述
       // 占用总数。
       state.contextSegments = {

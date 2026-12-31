@@ -213,10 +213,10 @@ export interface TuiRuntime {
    *  会话 id）；随每次重新绑定更新。 */
   readonly sessionRef: ChannelSessionRef;
   /** 绑定的后端会话支持什么，以纯数据表示：UI 隐藏
- *  能力缺失的命令和操作提示，而不是让它们
- *  失败。MOSS 会话支持 TUI 提供的一切。不同于
- *  {@link TuiRuntime.capabilities}，后者描述当前
- *  MOSS 代理的组装配载了什么（压缩、`/plan`、技能等）。 */
+   *  能力缺失的命令和操作提示，而不是让它们
+   *  失败。MOSS 会话支持 TUI 提供的一切。不同于
+   *  {@link TuiRuntime.capabilities}，后者描述当前
+   *  MOSS 代理的组装配载了什么（压缩、`/plan`、技能等）。 */
   readonly backendCapabilities: ChannelCapabilities;
   /** 后端自身报告的会话费用（MOSS 的
    *  `total_cost_usd`），后端未报告时为 undefined；

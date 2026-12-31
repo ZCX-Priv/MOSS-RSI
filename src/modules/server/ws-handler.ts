@@ -282,6 +282,20 @@ export class WsHandler {
     this.messageHandlers.push(handler);
   }
 
+  /** 订阅索引：sessionId → 订阅连接集合，sendToSubscribers 从 O(连接数) 降为 O(订阅者数) */
+  private readonly sessionSubscribers = new Map<string, Set<ConnectionState>>();
+
+  private subscribe(state: ConnectionState, sessionId: string): void {
+    if (state.subscribedSessions.has(sessionId)) return;
+    state.subscribedSessions.add(sessionId);
+    let set = this.sessionSubscribers.get(sessionId);
+    if (!set) {
+      set = new Set();
+      this.sessionSubscribers.set(sessionId, set);
+    }
+    set.add(state);
+  }
+
   /** 注册新连接 */
   registerConnection(conn: WSConnection): void {
     this.states.set(conn.id, {
@@ -306,6 +320,14 @@ export class WsHandler {
         this.archiveRuns.delete(requestId);
       }
       state.archiveRequests.clear();
+      // 清理订阅索引，避免断连连接残留导致内存泄漏/无效遍历
+      for (const sessionId of state.subscribedSessions) {
+        const set = this.sessionSubscribers.get(sessionId);
+        if (!set) continue;
+        set.delete(state);
+        if (set.size === 0) this.sessionSubscribers.delete(sessionId);
+      }
+      state.subscribedSessions.clear();
     }
     this.voiceHost.dispose(id);
     this.states.delete(id);
@@ -522,8 +544,10 @@ export class WsHandler {
       (message as { type?: string }).type === 'assistant-thinking' ||
       (message as { type?: string }).type === 'assistant-thinking-translation' ||
       (message as { type?: string }).type === 'tool-call-delta';
-    for (const state of this.states.values()) {
-      if (!state.subscribedSessions.has(sessionId)) continue;
+    const subscribers = this.sessionSubscribers.get(sessionId);
+    if (!subscribers || subscribers.size === 0) return;
+    for (const state of subscribers) {
+      if (!this.states.has(state.conn.id)) continue;
       // 慢客户端预算窗口（1s）：超预算时丢弃流式分片，避免把浏览器/内核缓冲无限塞满。
       // 丢弃帧不计入断连判定：缺口由前端 offset 校验 + resync 自愈，不因输出高峰断开连接。
       if (now - state.bytesWindowStart >= 1000) {
@@ -671,7 +695,7 @@ export class WsHandler {
       msg.sessionId || `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     state.sessionId = sessionId;
     // 发起连接自动订阅该 session（事件按 session 路由；断连后任务继续，重连可恢复接收）
-    state.subscribedSessions.add(sessionId);
+    this.subscribe(state, sessionId);
 
     // 幂等：同一 clientMessageId/runId 的重复 task.stream 直接忽略（不 abort 当前 run、不重跑）
     const streamIdentity = payload.clientMessageId
@@ -1173,7 +1197,7 @@ export class WsHandler {
   private handleSessionSubscribe(state: ConnectionState, msg: WSMessage): void {
     if (msg.sessionId) {
       state.sessionId = msg.sessionId;
-      state.subscribedSessions.add(msg.sessionId);
+      this.subscribe(state, msg.sessionId);
       // 状态快照先行（同步发送，先于后续任何合帧冲刷）：
       // running 权威运行态 + 最新 index 游标 + 进行中的流式草稿。
       // 前端据此恢复「运行中」标记与半截回复，并按 offset 无缝续接后续分片。
@@ -1406,7 +1430,7 @@ export class WsHandler {
       return;
     }
     state.sessionId = taskId;
-    state.subscribedSessions.add(taskId);
+    this.subscribe(state, taskId);
     state.conn.send({
       type: 'session.subscribed',
       sessionId: taskId,
@@ -1491,7 +1515,7 @@ export class WsHandler {
   /** 列出会话终端（连接先订阅该会话，保证后续 terminal.data 可达） */
   private handleTerminalList(state: ConnectionState, msg: WSMessage): void {
     const sessionId = msg.sessionId ?? state.sessionId ?? '';
-    if (sessionId) state.subscribedSessions.add(sessionId);
+    if (sessionId) this.subscribe(state, sessionId);
     const svc = this.terminalService();
     const terminals = svc ? svc.list(sessionId) : [];
     const ptyBackend = this.ptyBackendInfo();
@@ -1528,7 +1552,7 @@ export class WsHandler {
       return;
     }
     // 先订阅该会话：terminal.created / terminal.data 才能路由到本连接
-    state.subscribedSessions.add(sessionId);
+    this.subscribe(state, sessionId);
     try {
       await svc.create({
         sessionId,

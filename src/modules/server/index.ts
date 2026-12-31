@@ -5,6 +5,7 @@ import type { Server, ServerWebSocket } from 'bun';
 
 import { isDevMode } from '../../core/env';
 import { t } from '../../core/i18n';
+import { startupProfiler } from '../../core/startup-profiler';
 import type { Module, ModuleContext } from '../../core/types';
 import { ServiceNames } from '../../core/types';
 import { detectHostUiCapabilities } from '../../core/ui-environment';
@@ -33,6 +34,7 @@ import {
   createTriggerAutomationHandler,
   createUpdateAutomationHandler,
 } from './routes/automations';
+import { createBootstrapHandler } from './routes/bootstrap';
 import {
   createBrowserBuiltinHandler,
   createBrowserCdpHandler,
@@ -210,7 +212,7 @@ import {
   createUpdateSkillHandler,
 } from './routes/skills';
 import { createCancelSubagentHandler, createRunSubagentHandler } from './routes/subagents';
-import { createSystemMonitorSnapshotHandler, warmResourceSnapshot } from './routes/system-monitor';
+import { createSystemMonitorSnapshotHandler } from './routes/system-monitor';
 import {
   createCreateTaskGroupHandler,
   createCreateTaskHandler,
@@ -233,12 +235,7 @@ import {
   createTruncateRestoreHandler,
 } from './routes/truncate';
 import { createUiCapabilitiesHandler } from './routes/ui';
-import {
-  createUsageOverviewHandler,
-  startUsageWatcher,
-  stopUsageWatcher,
-  warmUsageOverview,
-} from './routes/usage';
+import { createUsageOverviewHandler, stopUsageWatcher } from './routes/usage';
 import { createVersionHandler } from './routes/version';
 import {
   createVoiceEnableHandler,
@@ -298,26 +295,17 @@ class ServerModule implements Module {
       services: ctx.services,
       logger: ctx.logger,
     });
+    startupProfiler.mark('server.construct');
 
     this.registerRoutes();
+    startupProfiler.mark('server.routes');
 
     await this.startServer();
+    startupProfiler.mark('server.bind');
 
-    // 概览页数据预热：启动 1.5s 后后台跑一次资源采样与用量聚合，
-    // 用户首次打开「设置-概览」即可毫秒出数（不阻塞启动，不阻止进程退出）
-    const warmTimer = setTimeout(() => {
-      warmResourceSnapshot(ctx.env);
-      warmUsageOverview(ctx.env);
-    }, 1500);
-    warmTimer.unref?.();
-
-    // 概览「用量」热监控：tasks 目录文件变化 → 增量更新索引 → WS usage.changed
-    // （前端订阅后静默重拉，避免定时全盘扫描；watcher 失效时路由自动降级为 TTL 重建）
-    startUsageWatcher(
-      ctx.env,
-      () => this.wsHandler.broadcast({ type: 'usage.changed' }),
-      ctx.logger.child('usage'),
-    );
+    // 概览页数据不在启动期预热：system-monitor 在首次请求时后台采样；
+    // usage 改为按需查询（WP2 迁 SQLite 后为聚合查询），避免启动 1.5s 后
+    // PowerShell 采样与 150MB 会话全量解析抢占首屏 CPU/磁盘。
 
     // 注册 ServerInstance 服务（host/baseUrl 用 getter：热重绑后动态反映最新绑定）
     const self = this;
@@ -439,6 +427,13 @@ class ServerModule implements Module {
       pattern: '/api/version',
       handler: createVersionHandler(env),
       auth: false,
+    });
+
+    this.router.addRoute({
+      method: 'GET',
+      pattern: '/api/bootstrap',
+      handler: createBootstrapHandler(services, config, env),
+      auth: true,
     });
 
     this.router.addRoute({
@@ -721,7 +716,7 @@ class ServerModule implements Module {
     this.router.addRoute({
       method: 'POST',
       pattern: '/api/workspaces/:id/uninstall',
-      handler: createUninstallWorkspaceHandler(services, this.ctx.eventBus),
+      handler: createUninstallWorkspaceHandler(services, this.ctx.eventBus, env),
       auth: true,
     });
     // SkillHub 技能市场（静态路由必须先于 /api/skills/:name 注册，否则 market 会被当作技能名）
@@ -1803,6 +1798,12 @@ class ServerModule implements Module {
       idleTimeout: 60,
       fetch: async (req: Request, srv: BunServer): Promise<Response> => {
         const url = new URL(req.url);
+        // 按需激活 deferred 模块：首次访问对应路由前缀时初始化（并发幂等，不阻塞无关请求）
+        const deferredName = deferredModuleForPath(url.pathname);
+        if (deferredName) {
+          const ensure = this.ctx.ensureModule;
+          if (ensure) await ensure(deferredName);
+        }
         // WebSocket 升级
         if (
           req.headers.get('upgrade') === 'websocket' &&
@@ -1915,6 +1916,28 @@ class ServerModule implements Module {
   }
 }
 
+/** 路由前缀 → 需按需激活的 deferred 模块（首次访问触发 ensureModule） */
+const DEFERRED_PATH_PREFIXES: ReadonlyArray<readonly [string, string]> = [
+  ['/api/remote', 'remote'],
+  ['/api/im', 'im'],
+  ['/api/browser', 'browser'],
+  ['/api/computer', 'computer'],
+  ['/api/voice', 'voice'],
+  ['/api/automations', 'automation'],
+  ['/api/automation', 'automation'],
+  ['/api/file-history', 'file-history'],
+  ['/api/migration', 'migration'],
+  ['/api/agents', 'subagent'],
+  ['/api/subagents', 'subagent'],
+];
+
+function deferredModuleForPath(pathname: string): string | null {
+  for (const [prefix, name] of DEFERRED_PATH_PREFIXES) {
+    if (pathname === prefix || pathname.startsWith(prefix + '/')) return name;
+  }
+  return null;
+}
+
 /** 计算绑定地址：dev 未开远程回环（仅本机）→ remote.enabled（0.0.0.0）→ bindLocalhostOnly → server.host。 */
 export function computeBindHost(cfg: {
   remote?: { enabled?: boolean };
@@ -1984,7 +2007,15 @@ async function handleHttp(
   }
   const body = req.body ? await req.text() : '';
 
-  logger.debug(t('server.httpRequest', { method, url }));
+  // 先判级别再构造翻译字符串/对象：debug 关闭时避免每个请求都做 t() 字典遍历与分配
+  const debugLogger = logger as {
+    debug: (m: string, ctx?: Record<string, unknown>) => void;
+    isLevelEnabled?: (level: 'debug') => boolean;
+    getLevel?: () => string;
+  };
+  if (debugLogger.isLevelEnabled?.('debug') ?? debugLogger.getLevel?.() === 'debug') {
+    debugLogger.debug(t('server.httpRequest', { method, url }));
+  }
 
   const result = await router.handle(method, url, headers, body);
   const respHeaders: Record<string, string> = {

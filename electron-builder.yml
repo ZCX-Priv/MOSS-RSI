@@ -2,6 +2,14 @@ appId: com.solo-thinker.moss
 productName: MOSS
 copyright: Copyright © 2026 MOSS
 
+# 构建进度钩子：仅在 MOSS_BUILD_HOOKS=1（scripts/build.mjs 打包时）输出阶段标记，
+# 供进度条按 electron-builder 实际步骤推进；其它方式调用时零输出、无副作用。
+beforePack: ./scripts/lib/builder-hooks.cjs
+afterExtract: ./scripts/lib/builder-hooks.cjs
+afterPack: ./scripts/lib/builder-hooks.cjs
+artifactBuildStarted: ./scripts/lib/builder-hooks.cjs
+artifactBuildCompleted: ./scripts/lib/builder-hooks.cjs
+
 directories:
   app: build/gui/app
   buildResources: build
@@ -12,6 +20,7 @@ electronDist: node_modules/electron/dist
 
 files:
   - electron-dist/**/*
+  - installer-ui/**/*
   - assets/**/*
   - package.json
   - '!node_modules/**/*'
@@ -48,13 +57,21 @@ win:
 
 nsis:
   artifactName: ${productName}-${version}-win-${arch}-setup.${ext}
+  # 对齐 portable 目标的 options：AppPackageHelper 仅在 appPackageCacheKey 相同
+  # 时才复用同一 app 归档；nsis 默认 preCompressedFileExtensions 会让 portable
+  # 拿到不同 cacheKey，从而把整个 win-unpacked 再压缩一份（-2.nsis.7z）。
+  # schema 允许 null；本仓库 resources 内无视频类预压缩文件，不依赖该特性。
+  preCompressedFileExtensions: null
+  # 自定义安装脚本（由 scripts/build-gui.mjs 从 scripts/installer/*.template 生成到 build/）：
+  # 自绘安装/卸载界面（Electron）+ NSIS 解压/系统写入；详见 scripts/installer 与 electron/installer-ui。
+  script: build/installer.nsi
   # 关闭差分更新（项目未启用自动更新）：使 nsis 与 portable 的归档参数一致，
   # electron-builder 的 AppPackageHelper 可复用同一份 app 压缩包（只压缩一次），
   # 同时保持 compression: normal 与两个产物不变。
   differentialPackage: false
   oneClick: false
-  perMachine: false
-  allowToChangeInstallationDirectory: true
+  # 始终为所有用户安装（Program Files / HKLM / 公共快捷方式，安装与卸载均触发 UAC）
+  perMachine: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: MOSS

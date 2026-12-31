@@ -824,7 +824,19 @@ export default {
       return errorResult('action is required');
     }
 
-    const service = ctx.services.tryResolve<ComputerService>(ServiceNames.COMPUTER);
+    let service = ctx.services.tryResolve<ComputerService>(ServiceNames.COMPUTER);
+    if (!service) {
+      // 按需激活 deferred 模块（启动预热尚未完成时兜底；并发幂等）
+      const modules = ctx.services.tryResolve<{ ensure?: (name: string) => Promise<void> }>(
+        'kernel.modules',
+      );
+      try {
+        await modules?.ensure?.('computer');
+      } catch {
+        // 激活失败：下方统一返回服务不可用
+      }
+      service = ctx.services.tryResolve<ComputerService>(ServiceNames.COMPUTER);
+    }
     if (!service) {
       return errorResult(t('tools.computerServiceUnavailable'));
     }

@@ -6,128 +6,197 @@ import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-
 
 import { Sidebar } from './components/layout/Sidebar';
 import { SearchModal } from './components/overlays/SearchModal';
+import { importWithRetry } from './lib/import-retry';
 import type { OverlayType } from './types';
 
 // 任务页路由级懒加载：主包不再携带 127KB 的 TaskPage + 消息渲染树，
 // 首屏可先渲染侧边栏/shell，TaskPage 分块与后端初始化并行加载 → 打开即见界面。
 const TaskPage = lazy(() =>
-  import('./components/pages/TaskPage').then((m) => ({ default: m.TaskPage })),
+  importWithRetry(() => import('./components/pages/TaskPage')).then((m) => ({
+    default: m.TaskPage,
+  })),
 );
 
 // 非任务页全部路由级懒加载：设置/插件/自动化/系统监控及其重依赖（全量 lucide 图标、
 // 各类表单与表格）只在进入对应页面时下载，首屏 main chunk 不再被它们撑大。
 const OverviewSettings = lazy(() =>
-  import('./components/pages/overview/OverviewSettings').then((m) => ({
+  importWithRetry(() => import('./components/pages/overview/OverviewSettings')).then((m) => ({
     default: m.OverviewSettings,
   })),
 );
 const PluginMarketPage = lazy(() =>
-  import('./components/pages/PluginMarketPage').then((m) => ({ default: m.PluginMarketPage })),
+  importWithRetry(() => import('./components/pages/PluginMarketPage')).then((m) => ({
+    default: m.PluginMarketPage,
+  })),
 );
 const PluginDetailPage = lazy(() =>
-  import('./components/pages/PluginDetailPage').then((m) => ({ default: m.PluginDetailPage })),
+  importWithRetry(() => import('./components/pages/PluginDetailPage')).then((m) => ({
+    default: m.PluginDetailPage,
+  })),
 );
 const WorkspaceDetailPage = lazy(() =>
-  import('./components/pages/WorkspaceDetailPage').then((m) => ({
+  importWithRetry(() => import('./components/pages/WorkspaceDetailPage')).then((m) => ({
     default: m.WorkspaceDetailPage,
   })),
 );
 const SkillMarketPage = lazy(() =>
-  import('./components/pages/SkillMarketPage').then((m) => ({ default: m.SkillMarketPage })),
+  importWithRetry(() => import('./components/pages/SkillMarketPage')).then((m) => ({
+    default: m.SkillMarketPage,
+  })),
 );
 const AutomationPage = lazy(() =>
-  import('./components/pages/AutomationPage').then((m) => ({ default: m.AutomationPage })),
+  importWithRetry(() => import('./components/pages/AutomationPage')).then((m) => ({
+    default: m.AutomationPage,
+  })),
 );
 const ConfiguredTab = lazy(() =>
-  import('./components/pages/AutomationPage').then((m) => ({ default: m.ConfiguredTab })),
+  importWithRetry(() => import('./components/pages/AutomationPage')).then((m) => ({
+    default: m.ConfiguredTab,
+  })),
 );
 const HistoryTab = lazy(() =>
-  import('./components/pages/AutomationPage').then((m) => ({ default: m.HistoryTab })),
+  importWithRetry(() => import('./components/pages/AutomationPage')).then((m) => ({
+    default: m.HistoryTab,
+  })),
 );
 const SettingsPage = lazy(() =>
-  import('./components/pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
+  importWithRetry(() => import('./components/pages/SettingsPage')).then((m) => ({
+    default: m.SettingsPage,
+  })),
 );
 const GeneralSettings = lazy(() =>
-  import('./components/pages/SettingsPage').then((m) => ({ default: m.GeneralSettings })),
+  importWithRetry(() => import('./components/pages/SettingsPage')).then((m) => ({
+    default: m.GeneralSettings,
+  })),
 );
 const AgentSettings = lazy(() =>
-  import('./components/pages/SettingsPage').then((m) => ({ default: m.AgentSettings })),
+  importWithRetry(() => import('./components/pages/SettingsPage')).then((m) => ({
+    default: m.AgentSettings,
+  })),
 );
 const ProviderSettings = lazy(() =>
-  import('./components/pages/SettingsPage').then((m) => ({ default: m.ProviderSettings })),
+  importWithRetry(() => import('./components/pages/SettingsPage')).then((m) => ({
+    default: m.ProviderSettings,
+  })),
 );
 const ContextSettings = lazy(() =>
-  import('./components/pages/SettingsPage').then((m) => ({ default: m.ContextSettings })),
+  importWithRetry(() => import('./components/pages/SettingsPage')).then((m) => ({
+    default: m.ContextSettings,
+  })),
 );
 const ContextEngineSettings = lazy(() =>
-  import('./components/pages/SettingsPage').then((m) => ({ default: m.ContextEngineSettings })),
+  importWithRetry(() => import('./components/pages/SettingsPage')).then((m) => ({
+    default: m.ContextEngineSettings,
+  })),
 );
 const AppearanceSettings = lazy(() =>
-  import('./components/pages/SettingsPage').then((m) => ({ default: m.AppearanceSettings })),
+  importWithRetry(() => import('./components/pages/SettingsPage')).then((m) => ({
+    default: m.AppearanceSettings,
+  })),
 );
 const ToolsSettings = lazy(() =>
-  import('./components/pages/SettingsPage').then((m) => ({ default: m.ToolsSettings })),
+  importWithRetry(() => import('./components/pages/SettingsPage')).then((m) => ({
+    default: m.ToolsSettings,
+  })),
 );
 const SafetySettings = lazy(() =>
-  import('./components/pages/SettingsPage').then((m) => ({ default: m.SafetySettings })),
+  importWithRetry(() => import('./components/pages/SettingsPage')).then((m) => ({
+    default: m.SafetySettings,
+  })),
 );
 const LogsSettings = lazy(() =>
-  import('./components/pages/SettingsPage').then((m) => ({ default: m.LogsSettings })),
+  importWithRetry(() => import('./components/pages/SettingsPage')).then((m) => ({
+    default: m.LogsSettings,
+  })),
 );
 const AboutSettings = lazy(() =>
-  import('./components/pages/SettingsPage').then((m) => ({ default: m.AboutSettings })),
+  importWithRetry(() => import('./components/pages/SettingsPage')).then((m) => ({
+    default: m.AboutSettings,
+  })),
 );
 const CommandsSettings = lazy(() =>
-  import('./components/pages/SettingsPage').then((m) => ({ default: m.CommandsSettings })),
+  importWithRetry(() => import('./components/pages/SettingsPage')).then((m) => ({
+    default: m.CommandsSettings,
+  })),
 );
 const RenderSettingsSection = lazy(() =>
-  import('./components/pages/SettingsPage').then((m) => ({ default: m.RenderSettingsSection })),
+  importWithRetry(() => import('./components/pages/SettingsPage')).then((m) => ({
+    default: m.RenderSettingsSection,
+  })),
 );
 const AnimSettingsSection = lazy(() =>
-  import('./components/pages/SettingsPage').then((m) => ({ default: m.AnimSettingsSection })),
+  importWithRetry(() => import('./components/pages/SettingsPage')).then((m) => ({
+    default: m.AnimSettingsSection,
+  })),
 );
 const AppearanceSettingsSection = lazy(() =>
-  import('./components/pages/SettingsPage').then((m) => ({ default: m.AppearanceSettingsSection })),
+  importWithRetry(() => import('./components/pages/SettingsPage')).then((m) => ({
+    default: m.AppearanceSettingsSection,
+  })),
 );
 const RulesSettingsSection = lazy(() =>
-  import('./components/pages/SettingsPage').then((m) => ({ default: m.RulesSettingsSection })),
+  importWithRetry(() => import('./components/pages/SettingsPage')).then((m) => ({
+    default: m.RulesSettingsSection,
+  })),
 );
 const HooksSettingsSection = lazy(() =>
-  import('./components/pages/SettingsPage').then((m) => ({ default: m.HooksSettingsSection })),
+  importWithRetry(() => import('./components/pages/SettingsPage')).then((m) => ({
+    default: m.HooksSettingsSection,
+  })),
 );
 const MemorySettingsSection = lazy(() =>
-  import('./components/pages/SettingsPage').then((m) => ({ default: m.MemorySettingsSection })),
+  importWithRetry(() => import('./components/pages/SettingsPage')).then((m) => ({
+    default: m.MemorySettingsSection,
+  })),
 );
 const RemoteSettingsSection = lazy(() =>
-  import('./components/pages/SettingsPage').then((m) => ({ default: m.RemoteSettingsSection })),
+  importWithRetry(() => import('./components/pages/SettingsPage')).then((m) => ({
+    default: m.RemoteSettingsSection,
+  })),
 );
 const ImSettingsSection = lazy(() =>
-  import('./components/pages/SettingsPage').then((m) => ({ default: m.ImSettingsSection })),
+  importWithRetry(() => import('./components/pages/SettingsPage')).then((m) => ({
+    default: m.ImSettingsSection,
+  })),
 );
 const BrowserSettingsSection = lazy(() =>
-  import('./components/pages/SettingsPage').then((m) => ({ default: m.BrowserSettingsSection })),
+  importWithRetry(() => import('./components/pages/SettingsPage')).then((m) => ({
+    default: m.BrowserSettingsSection,
+  })),
 );
 const BrowserBuiltinSection = lazy(() =>
-  import('./components/pages/SettingsPage').then((m) => ({ default: m.BrowserBuiltinSection })),
+  importWithRetry(() => import('./components/pages/SettingsPage')).then((m) => ({
+    default: m.BrowserBuiltinSection,
+  })),
 );
 const BrowserExtensionSection = lazy(() =>
-  import('./components/pages/SettingsPage').then((m) => ({ default: m.BrowserExtensionSection })),
+  importWithRetry(() => import('./components/pages/SettingsPage')).then((m) => ({
+    default: m.BrowserExtensionSection,
+  })),
 );
 const BrowserCdpSection = lazy(() =>
-  import('./components/pages/SettingsPage').then((m) => ({ default: m.BrowserCdpSection })),
+  importWithRetry(() => import('./components/pages/SettingsPage')).then((m) => ({
+    default: m.BrowserCdpSection,
+  })),
 );
 const ComputerSettingsSection = lazy(() =>
-  import('./components/pages/SettingsPage').then((m) => ({ default: m.ComputerSettingsSection })),
+  importWithRetry(() => import('./components/pages/SettingsPage')).then((m) => ({
+    default: m.ComputerSettingsSection,
+  })),
 );
 const MigrationSettingsSection = lazy(() =>
-  import('./components/pages/SettingsPage').then((m) => ({ default: m.MigrationSettingsSection })),
+  importWithRetry(() => import('./components/pages/SettingsPage')).then((m) => ({
+    default: m.MigrationSettingsSection,
+  })),
 );
 import { BrowserInstallConfirmDialog } from './components/overlays/BrowserInstallConfirmDialog';
 import { SplashScreen } from './components/shared/SplashScreen';
 // 文件预览弹层按需加载：它会把 markdown/katex/文件预览整条渲染链带进入口静态依赖，
 // 改为首次打开时才加载，入口 modulepreload 链进一步缩短。
 const FilePreviewDialog = lazy(() =>
-  import('./render/file/FilePreviewDialog').then((m) => ({ default: m.FilePreviewDialog })),
+  importWithRetry(() => import('./render/file/FilePreviewDialog')).then((m) => ({
+    default: m.FilePreviewDialog,
+  })),
 );
 import { type GuiAction, GuiTitlebar } from '../../GUI/src/index';
 import { Button } from './components/ui/Button';

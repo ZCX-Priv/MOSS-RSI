@@ -273,10 +273,10 @@ function findStream(cfb: CFB.CFB$Container, re: RegExp): Uint8Array | null {
  * @param kind 'word' | 'ppt' | 'auto'（auto 依据内部流名推断）
  * @returns 尽力提取的文本（解析失败/非 OLE/加密时可能为空串，绝不抛错）
  */
-export function extractOleText(path: string, kind: OleKind = 'auto'): string {
+export function extractOleText(path: string, kind: OleKind = 'auto', buffer?: Buffer): string {
   let bytes: Uint8Array;
   try {
-    const buf = readFileSync(path);
+    const buf = buffer ?? readFileSync(path);
     bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
   } catch {
     return '';

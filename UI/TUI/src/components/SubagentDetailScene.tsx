@@ -347,7 +347,7 @@ export function SubagentDetailScene({
   const pageIndex = pages.indexOf(activePage);
 
   /** 折叠的推理段（转录的思考语法）。按 Enter 一次性翻转
- *  所有段，使单个按键在各思考步骤间保持可预期。 */
+   *  所有段，使单个按键在各思考步骤间保持可预期。 */
   const [thinkingOpen, setThinkingOpen] = React.useState(false);
   const blocks = groupOutputEvents(subagent.outputEvents);
   const hasThinking = blocks.some((block) => block.kind === 'thinking');

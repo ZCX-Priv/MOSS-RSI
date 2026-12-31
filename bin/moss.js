@@ -261,6 +261,14 @@ async function discoverBackend(timeoutMs = 2500) {
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!resp.ok) return null;
+    // 端口监听早于 agent 等关键模块注册：健康接口可能 200 但 agentReady=false。
+    // 旧后端无该字段时按可用处理（兼容）。
+    try {
+      const data = await resp.json();
+      if (isRecord(data) && data.agentReady === false) return null;
+    } catch {
+      // 非 JSON 健康响应：按 HTTP 状态判定
+    }
     return { port, url: `http://127.0.0.1:${port}` };
   } catch {
     return null;
@@ -352,24 +360,81 @@ function launchElectron(uiKind) {
   }
 }
 
+function readPidPort(info) {
+  if (!info || typeof info.port !== 'number') return 0;
+  return Number.isInteger(info.port) && info.port > 0 && info.port <= 65535 ? info.port : 0;
+}
+
+/** 桌面托管模式（Electron 已启动后端）：优先用宿主注入的地址，其次 PID 文件/配置端口 */
+function resolveDesktopBackendUrl() {
+  const explicit = process.env.MOSS_BACKEND_URL?.trim() ?? '';
+  if (explicit) {
+    try {
+      const url = new URL(explicit);
+      const port = Number(url.port || (url.protocol === 'https:' ? 443 : 80));
+      if (Number.isInteger(port) && port > 0) {
+        return { port, url: `${url.protocol}//${url.host}` };
+      }
+    } catch {
+      // 非法地址：继续回退
+    }
+  }
+  const info = readJson(PID_FILE);
+  const pidPort = readPidPort(info);
+  if (pidPort > 0) return { port: pidPort, url: `http://127.0.0.1:${pidPort}` };
+  const config = readJson(CONFIG_FILE);
+  const server = config && isRecord(config.server) ? config.server : null;
+  const cfgPort =
+    server && typeof server.port === 'number' && Number.isInteger(server.port) && server.port > 0
+      ? server.port
+      : 0;
+  if (cfgPort > 0) return { port: cfgPort, url: `http://127.0.0.1:${cfgPort}` };
+  return null;
+}
+
 async function ensureBackendRunning() {
   const existing = await discoverBackend();
   if (existing) return { backend: existing, started: false };
-  // PID 文件显示已有存活的 MOSS 进程：后端只是短暂繁忙（启动/长任务），等待其恢复健康，
-  // 不再重复执行 `bun start`（必然撞单实例锁失败，还要白等 5s）。
+  // PID 文件显示已有存活的 MOSS 进程：后端可能只是暂时繁忙/重启中。
+  // 只要拿到端口就立即返回，让 TUI 启动画面自己等待健康（不再静默黑窗等待）。
   const info = readJson(PID_FILE);
   if (info && typeof info.pid === 'number' && isPidAlive(info.pid)) {
-    const backend = await waitForBackend(20_000);
+    const pidPort = readPidPort(info);
+    if (pidPort > 0) {
+      return { backend: { port: pidPort, url: `http://127.0.0.1:${pidPort}` }, started: false };
+    }
+    const backend = await waitForBackend(5_000);
     if (backend) return { backend, started: false };
   }
   const code = runBackend(['start']);
-  // 启动进程返回非 0 可能是另一实例正在启动后端（单实例锁冲突）：继续等待其健康。
-  const backend = await waitForBackend(code === 0 ? 20_000 : 5_000);
+  // daemon 模式等待 PID 文件写出后返回；拿到端口即可交给 TUI BootScreen 等待健康。
+  const after = readJson(PID_FILE);
+  const afterPort = readPidPort(after);
+  if (afterPort > 0 && after && typeof after.pid === 'number' && isPidAlive(after.pid)) {
+    return {
+      backend: { port: afterPort, url: `http://127.0.0.1:${afterPort}` },
+      started: code === 0,
+    };
+  }
+  // 启动进程返回非 0 可能是另一实例正在启动后端（单实例锁冲突）：短等其写出端口。
+  const backend = await waitForBackend(code === 0 ? 5_000 : 2_000);
   return { backend, started: code === 0 && backend !== null };
 }
 
 async function launchTui() {
-  const { backend, started } = await ensureBackendRunning();
+  const hostPidRaw = process.env.MOSS_GUI_PID?.trim() ?? '';
+  const hostPid = /^\d+$/.test(hostPidRaw) ? Number(hostPidRaw) : null;
+  const desktopHosted = hostPid !== null;
+
+  // 桌面托管：Electron 已负责拉起后端，直接用宿主地址启动 TUI，让 BootScreen 自己等待健康，
+  // 不再在终端里静默等待 20s（黑窗根因）。
+  let backend = desktopHosted ? resolveDesktopBackendUrl() : null;
+  let started = false;
+  if (!backend) {
+    const ensured = await ensureBackendRunning();
+    backend = ensured.backend;
+    started = ensured.started;
+  }
   if (!backend) {
     fail('后端启动超时，请查看 ~/.moss/logs');
     return 1;
@@ -387,8 +452,6 @@ async function launchTui() {
       // 忽略
     }
   };
-  const hostPidRaw = process.env.MOSS_GUI_PID?.trim() ?? '';
-  const hostPid = /^\d+$/.test(hostPidRaw) ? Number(hostPidRaw) : null;
   return await new Promise((resolve) => {
     let childExited = false;
     let backendGone = false;
@@ -396,6 +459,8 @@ async function launchTui() {
     let downSince = 0;
     let monitoring = false;
     let terminating = false;
+    let monitor = null;
+    let hostMonitor = null;
 
     const child = spawn(runtime, [TUI_ENTRY, '--api', backend.url], {
       stdio: 'inherit',
@@ -417,52 +482,54 @@ async function launchTui() {
     process.on('SIGHUP', onTerminate);
     if (process.platform === 'win32') process.on('SIGBREAK', onTerminate);
 
-    // 后端健康监视：Electron 退出/独立守护停止后自动结束 TUI（终端标签随正常退出关闭）。
-    const monitor = setInterval(async () => {
-      if (childExited || monitoring || backendGone || hostGone) return;
-      monitoring = true;
-      let alive = false;
-      try {
-        const response = await fetch(`${backend.url}/api/health`, {
-          signal: AbortSignal.timeout(800),
-          cache: 'no-store',
-        });
-        alive = response.ok;
-      } catch {
-        alive = false;
-      }
-      monitoring = false;
-      if (childExited || hostGone) return;
-      if (alive) {
-        downSince = 0;
-        return;
-      }
-      if (downSince === 0) downSince = Date.now();
-      if (Date.now() - downSince >= 4000) {
-        backendGone = true;
-        clearInterval(monitor);
-        if (hostMonitor !== null) clearInterval(hostMonitor);
-        terminateTuiChild(child);
-      }
-    });
-    monitor.unref?.();
+    // 后端健康监视：仅独立 TUI 使用（宿主托管由 hostMonitor 管生命周期，后端重启由 TUI 重连恢复）。
+    // 明确 2s 周期 + 15s 宽限，避免后端事件循环短暂阻塞时误杀 TUI（闪退根因）。
+    if (!desktopHosted) {
+      monitor = setInterval(async () => {
+        if (childExited || monitoring || backendGone || hostGone) return;
+        monitoring = true;
+        let alive = false;
+        try {
+          const response = await fetch(`${backend.url}/api/health`, {
+            signal: AbortSignal.timeout(1500),
+            cache: 'no-store',
+          });
+          alive = response.ok;
+        } catch {
+          alive = false;
+        }
+        monitoring = false;
+        if (childExited || hostGone) return;
+        if (alive) {
+          downSince = 0;
+          return;
+        }
+        if (downSince === 0) downSince = Date.now();
+        if (Date.now() - downSince >= 15_000) {
+          backendGone = true;
+          clearInterval(monitor);
+          if (hostMonitor !== null) clearInterval(hostMonitor);
+          terminateTuiChild(child);
+        }
+      }, 2000);
+      monitor.unref?.();
+    }
 
     // 宿主存活监视：桌面托管模式下 Electron 退出后立即结束 TUI，不再等待后端健康检查超时。
-    const hostMonitor =
-      hostPid !== null
-        ? setInterval(() => {
-            if (childExited || hostGone) return;
-            if (isPidAlive(hostPid)) return;
-            hostGone = true;
-            clearInterval(hostMonitor);
-            clearInterval(monitor);
-            terminateTuiChild(child);
-          }, 150)
-        : null;
-    hostMonitor?.unref?.();
+    if (hostPid !== null) {
+      hostMonitor = setInterval(() => {
+        if (childExited || hostGone) return;
+        if (isPidAlive(hostPid)) return;
+        hostGone = true;
+        clearInterval(hostMonitor);
+        if (monitor !== null) clearInterval(monitor);
+        terminateTuiChild(child);
+      }, 150);
+      hostMonitor.unref?.();
+    }
 
     const cleanupListeners = () => {
-      clearInterval(monitor);
+      if (monitor !== null) clearInterval(monitor);
       if (hostMonitor !== null) clearInterval(hostMonitor);
       process.off('SIGINT', ignoreSigint);
       process.off('SIGTERM', onTerminate);

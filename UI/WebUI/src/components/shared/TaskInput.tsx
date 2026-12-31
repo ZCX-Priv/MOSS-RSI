@@ -635,7 +635,9 @@ export function TaskInput({
   // ==========================================================================
   const { platform } = usePlatform();
   const voiceMobileUnavailable = platform.isAndroid;
-  const { status: voiceStatus } = useVoiceStatus();
+  // 语音关闭时不请求 /api/voice/status，避免触发 deferred voice 模块与运行时预热
+  const voiceConfiguredEnabled = useStore((s) => s.appConfig?.voice?.enabled === true);
+  const { status: voiceStatus } = useVoiceStatus({ auto: voiceConfiguredEnabled });
   const voiceEnabled = Boolean(voiceStatus?.available && voiceStatus.enabled);
   // 服务端可用：运行时可用且已安装本地模型
   const serverVoiceReady = Boolean(

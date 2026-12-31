@@ -14,7 +14,7 @@
 //  - 名称是稳定标识：更新不允许改名；写文件后立即 registry.rescan()。
 //  - 所有错误以 ToolResult.isError 返回；写操作的权限分级在 safety/policy.ts 中按 action 判定。
 
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { t } from '../../../core/i18n';
@@ -87,8 +87,13 @@ function resolveSkillRegistry(ctx: ToolContext): SkillRegistry {
   return registry;
 }
 
-function isBuiltinSkill(env: Environment, name: string): boolean {
-  return existsSync(join(env.packageRoot, 'skills', name, 'SKILL.md'));
+async function isBuiltinSkill(env: Environment, name: string): Promise<boolean> {
+  try {
+    await stat(join(env.packageRoot, 'skills', name, 'SKILL.md'));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function buildSkillMarkdown(data: {
@@ -254,7 +259,11 @@ function requireName(p: SkillParams): string {
   return name;
 }
 
-function createSkill(p: SkillParams, ctx: ToolContext, env: Environment): ToolResult {
+async function createSkill(
+  p: SkillParams,
+  ctx: ToolContext,
+  env: Environment,
+): Promise<ToolResult> {
   const registry = resolveSkillRegistry(ctx);
   const name = requireName(p);
   if (!SKILL_NAME_RE.test(name)) {
@@ -267,8 +276,8 @@ function createSkill(p: SkillParams, ctx: ToolContext, env: Environment): ToolRe
   const skillDir = join(env.dataDir, 'skills', name);
   const file = join(skillDir, 'SKILL.md');
   const allowedTools = toStringArray(p.allowedTools);
-  mkdirSync(skillDir, { recursive: true });
-  writeFileSync(
+  await mkdir(skillDir, { recursive: true });
+  await writeFile(
     file,
     buildSkillMarkdown({
       name,
@@ -279,11 +288,11 @@ function createSkill(p: SkillParams, ctx: ToolContext, env: Environment): ToolRe
     }),
     'utf8',
   );
-  registry.rescan();
+  await registry.rescanAsync();
   return textResult(t('tools.skillCreated', { name }), { kind: 'skill', action: 'create', name });
 }
 
-function updateSkill(p: SkillParams, ctx: ToolContext): ToolResult {
+async function updateSkill(p: SkillParams, ctx: ToolContext): Promise<ToolResult> {
   const registry = resolveSkillRegistry(ctx);
   const name = requireName(p);
   const existing = registry.get(name);
@@ -293,7 +302,7 @@ function updateSkill(p: SkillParams, ctx: ToolContext): ToolResult {
   if (!target) throw new SkillError(t('tools.skillTargetNotFound', { name }));
 
   const allowedTools = toStringArray(p.allowedTools) ?? existing.allowedTools;
-  writeFileSync(
+  await writeFile(
     target,
     buildSkillMarkdown({
       name,
@@ -304,21 +313,25 @@ function updateSkill(p: SkillParams, ctx: ToolContext): ToolResult {
     }),
     'utf8',
   );
-  registry.rescan();
+  await registry.rescanAsync();
   return textResult(t('tools.skillUpdated', { name }), { kind: 'skill', action: 'update', name });
 }
 
-function deleteSkill(p: SkillParams, ctx: ToolContext, env: Environment): ToolResult {
+async function deleteSkill(
+  p: SkillParams,
+  ctx: ToolContext,
+  env: Environment,
+): Promise<ToolResult> {
   const registry = resolveSkillRegistry(ctx);
   const name = requireName(p);
   const existing = registry.get(name);
   if (!existing) throw new SkillError(t('tools.skillTargetNotFound', { name }));
-  if (isBuiltinSkill(env, name)) {
+  if (await isBuiltinSkill(env, name)) {
     throw new SkillError(t('tools.skillBuiltinUndeletable', { name }));
   }
   const target = existing.dir ?? existing.sourceFile;
   if (!target) throw new SkillError(t('tools.skillTargetNotFound', { name }));
-  rmSync(target, { recursive: true, force: true });
+  await rm(target, { recursive: true, force: true });
   registry.unregister(name);
   return textResult(t('tools.skillDeleted', { name }), { kind: 'skill', action: 'delete', name });
 }

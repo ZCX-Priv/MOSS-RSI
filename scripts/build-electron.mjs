@@ -1,6 +1,12 @@
 // scripts/build-electron.mjs
-// esbuild 打包 Electron 主进程、GUI preload 与 ServerUI preload，并生成图标资源。
-// ServerUI 前端产物由 UI/ServerUI（Vite）构建到 dist/server-ui，不在本脚本内处理。
+// esbuild 打包 Electron 入口分发器、应用主进程、安装/卸载界面主进程与预加载脚本，并生成图标资源。
+// 产物：
+//   electron-dist/main.cjs               入口分发器（--moss-installer-ui / --moss-uninstaller-ui 走界面主进程）
+//   electron-dist/app-main.cjs           MOSS 应用主进程（原 electron/main.ts）
+//   electron-dist/installer-ui-main.cjs  安装/卸载界面主进程
+//   electron-dist/installer-ui-preload.cjs
+//   electron-dist/preload.cjs            GUI 预加载
+//   electron-dist/server-ui-preload.cjs  ServerUI 预加载
 
 import { access, copyFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -31,12 +37,38 @@ async function main() {
   await Promise.all([
     build({
       entryPoints: [path.join(ROOT, 'electron', 'main.ts')],
-      outfile: path.join(OUT_DIR, 'main.cjs'),
+      outfile: path.join(OUT_DIR, 'app-main.cjs'),
       bundle: true,
       platform: 'node',
       format: 'cjs',
       target: 'node22',
       external: ['electron', 'bufferutil', 'utf-8-validate'],
+      minify: true,
+      sourcemap: false,
+      legalComments: 'none',
+      logLevel: 'warning',
+    }),
+    build({
+      entryPoints: [path.join(ROOT, 'electron', 'installer-ui', 'main.ts')],
+      outfile: path.join(OUT_DIR, 'installer-ui-main.cjs'),
+      bundle: true,
+      platform: 'node',
+      format: 'cjs',
+      target: 'node22',
+      external: ['electron'],
+      minify: true,
+      sourcemap: false,
+      legalComments: 'none',
+      logLevel: 'warning',
+    }),
+    build({
+      entryPoints: [path.join(ROOT, 'electron', 'installer-ui', 'preload.ts')],
+      outfile: path.join(OUT_DIR, 'installer-ui-preload.cjs'),
+      bundle: true,
+      platform: 'node',
+      format: 'cjs',
+      target: 'node22',
+      external: ['electron'],
       minify: true,
       sourcemap: false,
       legalComments: 'none',
@@ -70,13 +102,24 @@ async function main() {
     }),
   ]);
 
+  // 入口分发器（纯 CJS，原样复制）
+  await copyFile(path.join(ROOT, 'electron', 'entry.cjs'), path.join(OUT_DIR, 'main.cjs'));
+
   // Windows 下将主窗口 HICON 复制到 Electron 内部 DevTools 窗口的辅助脚本
   await copyFile(
     path.join(ROOT, 'electron', 'gui', 'win32-devtools-icon.ps1'),
     path.join(OUT_DIR, 'win32-devtools-icon.ps1'),
   );
 
-  for (const name of ['main.cjs', 'preload.cjs', 'server-ui-preload.cjs']) {
+  const required = [
+    'main.cjs',
+    'app-main.cjs',
+    'installer-ui-main.cjs',
+    'installer-ui-preload.cjs',
+    'preload.cjs',
+    'server-ui-preload.cjs',
+  ];
+  for (const name of required) {
     const out = path.join(OUT_DIR, name);
     if (!(await pathExists(out))) {
       throw new Error(`Electron 产物缺失：${out}`);
@@ -84,7 +127,7 @@ async function main() {
   }
 
   const cost = ((Date.now() - startedAt) / 1000).toFixed(2);
-  console.log(`[electron] built main.cjs + preload.cjs + server-ui-preload.cjs in ${cost}s`);
+  console.log(`[electron] built entry + app-main + installer-ui + preloads in ${cost}s`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

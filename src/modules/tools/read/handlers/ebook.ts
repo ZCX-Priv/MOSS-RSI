@@ -5,7 +5,7 @@
 // - MOBI/AZW3（mobi/azw3/azw）：无稳定纯 JS 解析方案，明确报错提示转换
 // 所有库均通过 await import() 动态懒加载。
 
-import { readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { basename, extname, posix } from 'node:path';
 
 import type { CheerioAPI } from 'cheerio';
@@ -21,14 +21,14 @@ const FB2_EXTS = new Set(['.fb2']);
 /**
  * 读取电子书文件，提取文本。
  */
-export async function readEbook(path: string): Promise<ToolResult> {
+export async function readEbook(path: string, buffer?: Buffer): Promise<ToolResult> {
   const ext = extname(path).toLowerCase();
   try {
     if (EPUB_EXTS.has(ext)) {
-      return await readEpub(path);
+      return await readEpub(path, buffer);
     }
     if (FB2_EXTS.has(ext)) {
-      return await readFb2(path);
+      return await readFb2(path, buffer);
     }
     // mobi / azw3 / azw
     return {
@@ -55,11 +55,11 @@ export async function readEbook(path: string): Promise<ToolResult> {
 }
 
 /** 读取 EPUB：按 spine 顺序逐章提取正文文本 */
-async function readEpub(path: string): Promise<ToolResult> {
+async function readEpub(path: string, buffer?: Buffer): Promise<ToolResult> {
   const JSZip = (await import('jszip')).default;
   const { load } = await import('cheerio');
 
-  const zip = await JSZip.loadAsync(readFileSync(path));
+  const zip = await JSZip.loadAsync(buffer ?? (await readFile(path)));
 
   // 1. 定位 OPF（package document）
   let opfPath = '';
@@ -158,9 +158,9 @@ function readOpfTitle($: CheerioAPI, fallback: string): string {
 }
 
 /** 读取 FB2（FictionBook）：取 <body> 文本，剔除内嵌二进制资源 */
-async function readFb2(path: string): Promise<ToolResult> {
+async function readFb2(path: string, buffer?: Buffer): Promise<ToolResult> {
   const { load } = await import('cheerio');
-  const xml = readFileSync(path).toString('utf-8');
+  const xml = buffer ? buffer.toString('utf-8') : await readFile(path, 'utf-8');
   const $ = load(xml, { xmlMode: true });
 
   const title = $('book-title').first().text().trim() || basename(path);

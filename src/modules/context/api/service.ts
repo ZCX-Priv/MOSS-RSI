@@ -11,6 +11,7 @@ import type { ConfigService, Environment, Logger, ServiceRegistry } from '../../
 import { ServiceNames } from '../../../core/types';
 import type { LLMRouter } from '../../contracts';
 import { isReasoningContentProvider } from '../../llm/providers/openai-chat';
+import type { MemoryEngineServiceImpl } from '../../memory/service';
 import { buildRulesSection } from '../../rules/inject';
 import type { RulesEngineServiceImpl } from '../../rules/service';
 import { blockRefsRange, findBlockById, findBlockByRef } from '../blocks/store';
@@ -25,6 +26,7 @@ import {
 } from '../compiler';
 import { ENV_CONTEXT_MSG_NAME } from '../compiler/env-context';
 import { ensureEnvProbed } from '../compiler/env-probe';
+import { ensureLocationProbed } from '../compiler/location';
 import type { PromptExtraSection, RulesSectionInput } from '../compiler/system-prompt';
 import { resolveSummaryModel } from '../compressor';
 import { planCompaction } from '../compressor/planner';
@@ -54,7 +56,11 @@ import type {
 } from '../types';
 import type { ContextBlock } from '../types';
 // 注：ContextStatsEventPayload 已删除——部分形状类型合法化了不完整 payload（白屏缺陷共犯）
-import { DEFAULT_CONTEXT_CONFIG, TELEMETRY_BUFFER_SIZE as BUFFER_SIZE } from '../types';
+import {
+  DEFAULT_CONTEXT_CONFIG,
+  DEFAULT_LOCATION_CONFIG,
+  TELEMETRY_BUFFER_SIZE as BUFFER_SIZE,
+} from '../types';
 
 /** 本地自然日 key（YYYY-MM-DD；概览按日遥测的桶键） */
 function localDayKey(date: Date): string {
@@ -151,16 +157,36 @@ export class ContextEngineServiceImpl {
     this.imageOptimizer = new ImageOptimizer(deps.logger, () => this.getConfig().imageOptimization);
   }
 
-  /** 模块初始化：只记录状态；提示词播种移到 onWarmup（启动路径零成本） */
+  /** 模块初始化：记录状态并后台启动首条消息所需的环境/位置探测（不 await、不阻塞启动） */
   onInitialize(): void {
     this.logger.info('context: engine initialized', {
       compaction: this.getConfig().compaction.enabled ? 'enabled' : 'disabled',
     });
+    // 提前启动探测：首条消息的 prepareRequest 直接复用进行中/已完成的 Promise
+    this.startProbes();
   }
 
   /** 后台预热：补充播种 compact/heal 提示词目录（幂等，仅缺失时复制） */
   onWarmup(): void {
     ensureContextPrompts(this.env);
+    // 环境/位置探测与工具链缓存（幂等；首条消息不必等待 14 个 spawn、chcp 与 IP 定位）
+    this.startProbes();
+    // 预热 always 规则编译与静态系统提示词文件缓存（结果丢弃，仅填充缓存）
+    try {
+      const rulesSection = this.buildRulesSectionForTelemetry('__system__');
+      buildStaticSystemPrompt(this.env, rulesSection);
+    } catch {
+      // 预热失败不影响功能
+    }
+  }
+
+  /** 后台探测环境与 IP 位置：两者均为幂等 Promise 缓存，失败静默 */
+  private startProbes(): void {
+    const locationCfg = this.getConfig().location ?? DEFAULT_LOCATION_CONFIG;
+    void Promise.all([
+      ensureEnvProbed(this.env),
+      ensureLocationProbed(this.env, locationCfg),
+    ]).catch(() => {});
   }
 
   /** 图片优化器访问器 */
@@ -972,6 +998,17 @@ export class ContextEngineServiceImpl {
         this.writeCompactionGuard(sessionId, guard);
       },
       getCompactionFailure: (sessionId: string) => this.compactionFailures.get(sessionId),
+      prepareMemory: async (cwd) => {
+        const memoryEngine = this.services.tryResolve<MemoryEngineServiceImpl>(
+          ServiceNames.MEMORY_ENGINE,
+        );
+        if (!memoryEngine) return;
+        try {
+          await memoryEngine.warmupForRecall(cwd);
+        } catch {
+          // 预热失败不阻断请求准备
+        }
+      },
       scaleEstimate: (estimateTokens: number) =>
         this.calibrator.scale(calibrationKey, estimateTokens),
       persistSession: (session) => this.sessionStore?.persist(session),

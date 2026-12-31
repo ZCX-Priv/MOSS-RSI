@@ -6,10 +6,12 @@
 //   - 工厂：export default function createExecute(env) { return { execute: ... } }
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { getBackendLocale, t } from '../../core/i18n';
 import type { Environment, Logger } from '../../core/types';
+import { DEFAULT_IO_CONCURRENCY, mapWithConcurrency } from '../../utils/concurrency';
 import type { JSONSchema, Tool, ToolAnnotations, ToolConfigManifest } from './types';
 
 // 类型定义已迁移至 types.ts，此处 re-export 保持兼容
@@ -35,15 +37,23 @@ interface ToolExecuteImpl {
 }
 type ToolExport = ToolExecuteImpl | ((env: Environment) => ToolExecuteImpl);
 
-/** 读取并校验 tool.json（失败返回 null 并记录日志） */
-function readToolManifest(dir: string, logger: Logger): ToolManifest | null {
+/** 异步读取并校验 tool.json（热路径用；与同步版语义一致） */
+async function readToolManifestAsync(dir: string, logger: Logger): Promise<ToolManifest | null> {
   const manifestPath = join(dir, 'tool.json');
-  if (!existsSync(manifestPath)) {
-    logger.warn(t('tools.skipNoManifest', { dir }));
+  let raw: string;
+  try {
+    raw = await readFile(manifestPath, 'utf8');
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') logger.warn(t('tools.skipNoManifest', { dir }));
+    else {
+      logger.warn(t('tools.skipInvalidManifest', { dir }), {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
     return null;
   }
   try {
-    const raw = readFileSync(manifestPath, 'utf8');
     const manifest = JSON.parse(raw) as ToolManifest;
     if (!isValidManifest(manifest)) {
       logger.warn(t('tools.skipMissingFields', { dir }));
@@ -97,7 +107,7 @@ export async function loadToolFromDir(
   const indexPath = join(dir, 'index.ts');
 
   // 1. 读取并校验 tool.json
-  const manifest = readToolManifest(dir, logger);
+  const manifest = await readToolManifestAsync(dir, logger);
   if (!manifest) return null;
 
   // 2. 动态 import index.ts
@@ -196,33 +206,72 @@ export function loadToolDescriptorsFromPrebuilt(
     const raw = JSON.parse(readFileSync(file, 'utf8')) as {
       tools?: Array<{ dir?: string; manifest?: ToolManifest }>;
     };
-    if (!Array.isArray(raw.tools)) return null;
-    const tools: Tool[] = [];
-    for (const item of raw.tools) {
-      if (!item || typeof item.dir !== 'string' || !item.manifest) continue;
-      if (!isValidManifest(item.manifest)) {
-        logger.warn(t('tools.skipMissingFields', { dir: join(dir, item.dir) }));
-        continue;
-      }
-      const fullDir = join(dir, item.dir);
-      const getImpl = createLazyImplLoader(fullDir, env, logger);
-      tools.push(
-        buildTool(item.manifest, fullDir, 'builtin', async (params, ctx) => {
-          const impl = await getImpl();
-          if (typeof impl.execute !== 'function') {
-            throw new Error(t('tools.skipNoExecute', { dir: fullDir }));
-          }
-          return impl.execute(params, ctx);
-        }),
-      );
-    }
-    return tools;
+    return buildPrebuiltTools(raw, dir, env, logger);
   } catch (err) {
     logger.warn(t('tools.skipInvalidManifest', { dir }), {
       error: err instanceof Error ? err.message : String(err),
     });
     return null;
   }
+}
+
+/** 异步版预生成清单读取（tools 初始化热路径用） */
+export async function loadToolDescriptorsFromPrebuiltAsync(
+  dir: string,
+  env: Environment,
+  logger: Logger,
+): Promise<Tool[] | null> {
+  const file = join(dir, '_tools.json');
+  let rawText: string;
+  try {
+    rawText = await readFile(file, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    logger.warn(t('tools.skipInvalidManifest', { dir }), {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return null;
+  }
+  try {
+    const raw = JSON.parse(rawText) as {
+      tools?: Array<{ dir?: string; manifest?: ToolManifest }>;
+    };
+    return buildPrebuiltTools(raw, dir, env, logger);
+  } catch (err) {
+    logger.warn(t('tools.skipInvalidManifest', { dir }), {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return null;
+  }
+}
+
+function buildPrebuiltTools(
+  raw: { tools?: Array<{ dir?: string; manifest?: ToolManifest }> },
+  dir: string,
+  env: Environment,
+  logger: Logger,
+): Tool[] | null {
+  if (!Array.isArray(raw.tools)) return null;
+  const tools: Tool[] = [];
+  for (const item of raw.tools) {
+    if (!item || typeof item.dir !== 'string' || !item.manifest) continue;
+    if (!isValidManifest(item.manifest)) {
+      logger.warn(t('tools.skipMissingFields', { dir: join(dir, item.dir) }));
+      continue;
+    }
+    const fullDir = join(dir, item.dir);
+    const getImpl = createLazyImplLoader(fullDir, env, logger);
+    tools.push(
+      buildTool(item.manifest, fullDir, 'builtin', async (params, ctx) => {
+        const impl = await getImpl();
+        if (typeof impl.execute !== 'function') {
+          throw new Error(t('tools.skipNoExecute', { dir: fullDir }));
+        }
+        return impl.execute(params, ctx);
+      }),
+    );
+  }
+  return tools;
 }
 
 /**
@@ -239,36 +288,43 @@ export async function loadToolDescriptorsFromDir(
 ): Promise<Tool[]> {
   let entries: string[];
   try {
-    entries = readdirSync(dir);
+    entries = await readdir(dir);
   } catch {
     return [];
   }
 
-  const toolDirs: string[] = [];
-  for (const entry of entries) {
-    const full = join(dir, entry);
-    try {
-      if (!statSync(full).isDirectory()) continue;
-    } catch {
-      continue;
-    }
-    if (!existsSync(join(full, 'tool.json'))) continue;
-    toolDirs.push(full);
-  }
-  toolDirs.sort();
-
-  const loaded = toolDirs.map((full) => {
-    const manifest = readToolManifest(full, logger);
-    if (!manifest) return null;
-    const getImpl = createLazyImplLoader(full, env, logger);
-    return buildTool(manifest, full, source, async (params, ctx) => {
-      const impl = await getImpl();
-      if (typeof impl.execute !== 'function') {
-        throw new Error(t('tools.skipNoExecute', { dir: full }));
+  const candidates = await mapWithConcurrency(
+    entries,
+    DEFAULT_IO_CONCURRENCY,
+    async (entry): Promise<string | null> => {
+      const full = join(dir, entry);
+      try {
+        if (!(await stat(full)).isDirectory()) return null;
+        await stat(join(full, 'tool.json'));
+        return full;
+      } catch {
+        return null;
       }
-      return impl.execute(params, ctx);
-    });
-  });
+    },
+  );
+  const toolDirs = candidates.filter((full): full is string => full !== null).sort();
+
+  const loaded = await mapWithConcurrency(
+    toolDirs,
+    DEFAULT_IO_CONCURRENCY,
+    async (full): Promise<Tool | null> => {
+      const manifest = await readToolManifestAsync(full, logger);
+      if (!manifest) return null;
+      const getImpl = createLazyImplLoader(full, env, logger);
+      return buildTool(manifest, full, source, async (params, ctx) => {
+        const impl = await getImpl();
+        if (typeof impl.execute !== 'function') {
+          throw new Error(t('tools.skipNoExecute', { dir: full }));
+        }
+        return impl.execute(params, ctx);
+      });
+    },
+  );
   return loaded.filter((tool): tool is Tool => tool !== null);
 }
 

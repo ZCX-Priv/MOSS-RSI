@@ -194,11 +194,7 @@ import type {
   PluginInstallSink,
   PluginInstallStep,
 } from '../view/plugin-install';
-import type {
-  PluginManageFlow,
-  PluginManageSink,
-  PluginManageStep,
-} from '../view/plugin-manage';
+import type { PluginManageFlow, PluginManageSink, PluginManageStep } from '../view/plugin-manage';
 import type {
   ProviderWizardOutcome,
   runOAuthLogin as RunOAuthLoginFn,
@@ -2467,8 +2463,7 @@ export function Chat({
     const allOut: string[] = [];
     let failures = 0;
     void (async () => {
-      const { parseImportSummary: parseImportSummary2 } =
-        await import('../view/migrate/picker');
+      const { parseImportSummary: parseImportSummary2 } = await import('../view/migrate/picker');
       for (let i = 0; i < rows.length; i++) {
         const row = rows[i];
         channel3.notify(
@@ -3202,10 +3197,7 @@ export function Chat({
           const [
             { resolveMigrateCommand: resolveMigrateCommand2 },
             { MIGRATION_ADAPTERS: MIGRATION_ADAPTERS2 },
-          ] = await Promise.all([
-            import('../view/migrate/picker'),
-            import('../view/migrate'),
-          ]);
+          ] = await Promise.all([import('../view/migrate/picker'), import('../view/migrate')]);
           const command = resolveMigrateCommand2(
             rawInput,
             MIGRATION_ADAPTERS2.map((adapter) => adapter.id),

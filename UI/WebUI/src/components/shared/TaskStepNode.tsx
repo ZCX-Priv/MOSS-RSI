@@ -340,7 +340,7 @@ export function TodoFoldRow({
           title={open ? t('task.step.collapse') : t('task.step.expand')}
           onClick={toggleOpen}
           className={cn(
-            'flex w-full min-w-0 cursor-pointer items-center gap-1.5 bg-background pt-1 pb-1.5 text-left',
+            'flex w-full min-h-5 min-w-0 cursor-pointer items-center gap-1.5 bg-background py-0 text-left',
             // 待办栏层级高于内部过程栏：即使过程栏高度测量滞后，也不会盖住待办标题
             sticky && 'sticky top-0 z-20',
           )}
@@ -364,7 +364,7 @@ export function TodoFoldRow({
       ) : (
         <div
           className={cn(
-            'flex w-full min-w-0 items-center gap-1.5 bg-background py-1',
+            'flex min-h-5 w-full min-w-0 items-center gap-1.5 bg-background py-0',
             sticky && 'sticky top-0 z-20',
           )}
         >
@@ -381,7 +381,7 @@ export function TodoFoldRow({
       )}
 
       {expanded && todo.blocks.length > 0 && (
-        <div className="ml-[7px] flex min-w-0 flex-col gap-1 border-l border-border/60 pl-3">
+        <div className="ml-[7px] mt-2 flex min-w-0 flex-col gap-2 border-l border-border/60 pl-3">
           {todo.blocks.map((block) => {
             if (block.kind === 'body') {
               return (
@@ -398,17 +398,18 @@ export function TodoFoldRow({
               );
             }
             return (
-              <ProcessFoldRow
-                key={block.key}
-                run={block.run}
-                sessionId={sessionId}
-                level={level}
-                foldable={foldable}
-                sticky={sticky}
-                // 待办节点内部不显示整步总计时（总时长由外层待办节点承担）
-                showTotalTimer={false}
-                renderChild={renderChild}
-              />
+              <div key={block.key} className="min-w-0">
+                <ProcessFoldRow
+                  run={block.run}
+                  sessionId={sessionId}
+                  level={level}
+                  foldable={foldable}
+                  sticky={sticky}
+                  // 待办节点内部不显示整步总计时（总时长由外层待办节点承担）
+                  showTotalTimer={false}
+                  renderChild={renderChild}
+                />
+              </div>
             );
           })}
         </div>
@@ -511,7 +512,7 @@ export function ProcessFoldRow({
     ));
 
   if (!foldable) {
-    return <div className={cn('flex min-w-0 flex-col gap-1', className)}>{renderParts()}</div>;
+    return <div className={cn('flex min-w-0 flex-col gap-2', className)}>{renderParts()}</div>;
   }
 
   return (
@@ -523,7 +524,7 @@ export function ProcessFoldRow({
         onClick={handleToggle}
         style={sticky ? { top: 'var(--todo-fold-header-h, 0px)' } : undefined}
         className={cn(
-          'flex w-full min-w-0 cursor-pointer items-center gap-1.5 bg-background py-0.5 text-left',
+          'flex min-h-5 w-full min-w-0 cursor-pointer items-center gap-1.5 bg-background py-0 text-left',
           sticky && 'sticky z-10',
         )}
       >
@@ -560,7 +561,7 @@ export function ProcessFoldRow({
           ) : null}
         </span>
       </button>
-      {open && <div className="ml-5 flex flex-col gap-1">{renderParts()}</div>}
+      {open && <div className="ml-5 mt-2 flex flex-col gap-2">{renderParts()}</div>}
     </div>
   );
 }
@@ -638,6 +639,8 @@ export function RoundFoldNode({
     if (next) expandStreamingThinking(sessionId, level, round.messages, round.running);
     else collapseInnerThinking(sessionId, level, round.messages);
   };
+  // 有可展示内容（展开态有块 / 收起态有最终正文）才渲染内容容器，避免空容器 mt-2 产生 8px 空距
+  const hasBody = open ? round.blocks.length > 0 : Boolean(finalBody);
 
   return (
     <div className={cn('flex min-w-0 flex-col', className)}>
@@ -648,7 +651,7 @@ export function RoundFoldNode({
           title={open ? t('task.step.collapse') : t('task.step.expand')}
           onClick={handleToggle}
           className={cn(
-            'flex w-full min-w-0 cursor-pointer items-center gap-1.5 bg-background pt-0.5 pb-2 text-left',
+            'flex min-h-5 w-full min-w-0 cursor-pointer items-center gap-1.5 bg-background py-0 text-left',
             sticky && 'sticky top-0 z-10',
           )}
         >
@@ -686,21 +689,23 @@ export function RoundFoldNode({
           </span>
         </button>
       )}
-      <div className="flex min-w-0 flex-col gap-2">
-        {open
-          ? round.blocks.map((block) =>
-              block.kind === 'message' ? (
-                <div key={block.key} className="min-w-0">
-                  {renderChild(block.message, 'all')}
-                </div>
-              ) : (
-                <div key={block.key} className="min-w-0">
-                  <TodoProgressCard todos={block.todos} variant="inline" />
-                </div>
-              ),
-            )
-          : finalBody && <div className="min-w-0">{renderChild(finalBody, 'body')}</div>}
-      </div>
+      {hasBody && (
+        <div className="mt-2 flex min-w-0 flex-col gap-2">
+          {open
+            ? round.blocks.map((block) =>
+                block.kind === 'message' ? (
+                  <div key={block.key} className="min-w-0">
+                    {renderChild(block.message, 'all')}
+                  </div>
+                ) : (
+                  <div key={block.key} className="min-w-0">
+                    <TodoProgressCard todos={block.todos} variant="inline" />
+                  </div>
+                ),
+              )
+            : finalBody && <div className="min-w-0">{renderChild(finalBody, 'body')}</div>}
+        </div>
+      )}
     </div>
   );
 }

@@ -9,9 +9,10 @@
 import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
 
 import { api } from '../api/http';
+import { loadBootstrap } from '../lib/bootstrap';
 import { withRetry } from '../lib/retry';
 import { useStore } from '../store';
-import type { TaskItem } from '../types/api';
+import type { TaskGroup, TaskItem } from '../types/api';
 
 /** 分组内每页条数（组内分页）：首屏更轻，滚动哨兵续载；不再一次拉 100 条 */
 const TASKS_PAGE_SIZE = 30;
@@ -128,18 +129,32 @@ export function useTasks() {
   }, [ensureGroupLoaded, loadMoreGroup]);
 
   const load = useCallback(
-    async (opts?: { preserveTasks?: boolean }): Promise<void> => {
+    async (opts?: { preserveTasks?: boolean; useBootstrap?: boolean }): Promise<void> => {
       // 并发调用（挂载 + WS 断开兜底 + 拖拽失败）只保留一个请求
       if (loadInFlightRef.current) return loadInFlightRef.current;
       const runner = (async (): Promise<void> => {
         // 首载：分组全量 + 展开中的分组任务按需预载。
-        // withRetry：后端内核启动窗口内 agent 引擎未就绪会返回 503，退避重试后无需刷新即可自愈。
+        // 首次加载优先消费 /api/bootstrap 的 taskGroups；失败/未就绪回退单端点并退避重试。
         try {
-          const requestedAt = Date.now();
-          const { groups } = await withRetry(() => api.listTaskGroups(), {
-            attempts: 3,
-            baseDelayMs: 200,
-          });
+          const useBootstrap = opts?.useBootstrap ?? !loadedOnceRef.current;
+          let groups: TaskGroup[] | null = null;
+          let requestedAt = Date.now();
+          if (useBootstrap) {
+            const snapshot = await loadBootstrap();
+            if (snapshot?.payload.taskGroups?.groups) {
+              groups = snapshot.payload.taskGroups.groups;
+              // bootstrap 请求发起时刻：保护请求期间到达的更新 running/error 事件
+              requestedAt = snapshot.requestedAt;
+            }
+          }
+          if (!groups) {
+            requestedAt = Date.now();
+            const resp = await withRetry(() => api.listTaskGroups(), {
+              attempts: 3,
+              baseDelayMs: 200,
+            });
+            groups = resp.groups;
+          }
           // 快照防倒灌：请求发出后若有更新的 running/error 事件，整份快照会被丢弃
           useStore.getState().applyGroupRuntimeSnapshot(groups, requestedAt);
           // 关键：只有真正的首次加载才清空已物化任务。

@@ -443,7 +443,7 @@ export async function installMarketSkill(
   // 幂等：已存在同名目录或已注册同名技能 → 视为已安装，不覆盖
   // （仍重扫一次：目录存在但未注册的历史技能可借此自愈）
   if (existsSync(skillDir) || registry.get(name)) {
-    registry.rescan();
+    await registry.rescanAsync();
     return { name, installed: false };
   }
 
@@ -526,7 +526,7 @@ export async function installMarketSkill(
   }
 
   // 显式重扫：接口返回时技能已注册，不依赖 fs.watch 的 300ms 防抖
-  registry.rescan();
+  await registry.rescanAsync();
 
   // 安装即启用（若此前存在同名禁用配置，显式打开）
   if (config) {

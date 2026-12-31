@@ -109,8 +109,8 @@ function logMain(message: string, error?: unknown): void {
 
 let windowManager: WindowManager | null = null;
 let serverUiWindow: ServerUiWindowManager | null = null;
-/** 当前唯一主 UI（单 UI 生命周期：同一时间只运行 GUI 或 ServerUI 之一）。 */
-let primaryUi: 'gui' | 'webui' | null = null;
+/** 当前唯一主 UI（单 UI 生命周期：同一时间只运行 GUI / ServerUI / TUI 之一）。 */
+let primaryUi: 'gui' | 'webui' | 'tui' | null = null;
 /** 懒创建窗口管理器的工厂（按需只创建当前主 UI 对应的管理器）。 */
 let createWindowManager: (() => WindowManager) | null = null;
 let createServerUiWindow: (() => ServerUiWindowManager) | null = null;
@@ -120,6 +120,11 @@ let guiConfig: GuiConfig | null = null;
 let devToolsManager: DevToolsManager | null = null;
 let guiTrace: GuiTrace | null = null;
 let guiPaths: GuiPaths | null = null;
+/** TUI 终端启动单飞/短防抖：避免托盘连续点击重复开终端标签 */
+let tuiLaunchInFlight: Promise<void> | null = null;
+let lastTuiLaunchAt = 0;
+/** applyGuiIntent('tui') 单飞：避免并发等待/重复销毁窗口 */
+let tuiIntentInFlight: Promise<void> | null = null;
 let quitting = false;
 let cleanedUp = false;
 let backendStarted = false;
@@ -481,7 +486,11 @@ function parseLaunchPayload(value: unknown): LaunchResolution | null {
 }
 
 function buildTuiTerminalEnv(paths: GuiPaths): NodeJS.ProcessEnv {
-  const hostEnv = { MOSS_GUI_PID: String(process.pid) };
+  const hostEnv = {
+    MOSS_GUI_PID: String(process.pid),
+    // 宿主已知后端地址：TUI 包装器直接用它启动 TUI，BootScreen 自己等待健康，避免终端静默黑窗
+    MOSS_BACKEND_URL: backendManager?.getOrigin() ?? '',
+  };
   if (paths.isPackaged) {
     return {
       ...hostEnv,
@@ -502,14 +511,23 @@ function buildTuiTerminalEnv(paths: GuiPaths): NodeJS.ProcessEnv {
 
 async function launchTuiTerminal(): Promise<void> {
   if (!guiPaths) return;
-  const result = await spawnTuiTerminal(
-    { bunPath: guiPaths.bunPath, mossJsPath: guiPaths.mossJsPath },
-    buildTuiTerminalEnv(guiPaths),
-  );
-  if (!result.ok) {
-    logMain('tui terminal launch failed', result.error ?? 'unknown');
-    dialog.showErrorBox('MOSS', result.error ?? '启动 TUI 失败');
-  }
+  if (tuiLaunchInFlight) return tuiLaunchInFlight;
+  if (Date.now() - lastTuiLaunchAt < 1500) return;
+  lastTuiLaunchAt = Date.now();
+  const paths = guiPaths;
+  tuiLaunchInFlight = (async () => {
+    const result = await spawnTuiTerminal(
+      { bunPath: paths.bunPath, mossJsPath: paths.mossJsPath },
+      buildTuiTerminalEnv(paths),
+    );
+    if (!result.ok) {
+      logMain('tui terminal launch failed', result.error ?? 'unknown');
+      dialog.showErrorBox('MOSS', result.error ?? '启动 TUI 失败');
+    }
+  })().finally(() => {
+    tuiLaunchInFlight = null;
+  });
+  return tuiLaunchInFlight;
 }
 
 function syncModes(): void {
@@ -542,6 +560,10 @@ function openWebUiInBrowser(): void {
 
 /** 显示当前主 UI（托盘「显示主界面」/ 控制通道 show / app activate 使用）。 */
 function showPrimaryUi(): void {
+  if (primaryUi === 'tui') {
+    void launchTuiTerminal();
+    return;
+  }
   if (primaryUi === 'webui') {
     ensureServerUiWindow()?.show();
     return;
@@ -594,18 +616,23 @@ async function applyGuiIntent(ui: UiKind, options: { openBrowser?: boolean } = {
   if (!backendManager) return;
   ensureBackendStarted();
   if (ui === 'tui') {
-    // 单实例切换主 UI：销毁旧的 GUI/ServerUI 窗口，保留托盘与托管后端
-    if (primaryUi === 'gui') windowManager?.destroy();
-    else if (primaryUi === 'webui') serverUiWindow?.destroy();
-    primaryUi = null;
-    activeModes.clear();
-    syncModes();
-    const ready = await backendManager.whenReady(30_000);
-    if (!ready) logMain('backend not ready before tui launch');
-    // 等内核 HTTP 真正可响应再放 TUI：避免 deferred 模块初始化占用事件循环期间 TUI 连接超时
-    if (ready) await backendManager.whenResponsive(10_000);
-    await launchTuiTerminal();
-    return;
+    if (tuiIntentInFlight) return tuiIntentInFlight;
+    tuiIntentInFlight = (async () => {
+      // 单实例切换主 UI：销毁旧的 GUI/ServerUI 窗口，保留托盘与托管后端
+      if (primaryUi === 'gui') windowManager?.destroy();
+      else if (primaryUi === 'webui') serverUiWindow?.destroy();
+      primaryUi = 'tui';
+      activeModes.clear();
+      syncModes();
+      // 不再等待 whenResponsive（最长 10s 无反馈）：TUI 自带 BootScreen 等待后端健康。
+      // 仅短暂等待后端进程就绪，随后立刻打开终端；后端未就绪时由 TUI 自行重试。
+      const ready = await backendManager.whenReady(3_000);
+      if (!ready) logMain('backend not ready before tui launch');
+      await launchTuiTerminal();
+    })().finally(() => {
+      tuiIntentInFlight = null;
+    });
+    return tuiIntentInFlight;
   }
   const nextUi: 'gui' | 'webui' = ui === 'gui' ? 'gui' : 'webui';
 
@@ -739,11 +766,8 @@ async function bootstrap(initialLaunch: LaunchResolution): Promise<void> {
   process.on('uncaughtException', (err) => logMain('uncaughtException', err));
   process.on('unhandledRejection', (err) => logMain('unhandledRejection', err));
 
-  await app.whenReady();
-
-  // 系统首选语言（独立于 MOSS 自身 --lang，供前端「自动检测」使用）
-  systemLanguages = readPreferredSystemLanguages();
-
+  // 路径/配置/后端管理器在 app ready 前即可解析：先拉起 Bun 后端，与 Electron 初始化并行，
+  // 窗口创建时后端通常已就绪，避免「先等 app ready → 再启动后端 → 再加载页面」的串行等待。
   const version = app.getVersion();
   const devMode = !app.isPackaged || process.env.MOSS_GUI_DEV === '1';
   const paths = resolveGuiPaths({
@@ -754,8 +778,6 @@ async function bootstrap(initialLaunch: LaunchResolution): Promise<void> {
   });
   guiPaths = paths;
   mainLogPath = paths.logFile;
-  // ServerUI 通过本地自定义协议加载 dist/server-ui（不依赖后端 HTTP，停止后仍可打开面板）
-  registerServerUiProtocol(join(paths.backendRoot, 'dist', 'server-ui'));
   try {
     mkdirSync(paths.logsDir, { recursive: true });
   } catch {
@@ -764,6 +786,81 @@ async function bootstrap(initialLaunch: LaunchResolution): Promise<void> {
 
   const trace = new GuiTrace(paths.logsDir, version, BOOT_AT);
   guiTrace = trace;
+
+  const config = new GuiConfig({ dataDir: paths.dataDir }, () => {
+    trace.mark('config_changed');
+    const nextLocale = config.getLocale();
+    if (devToolsManager && nextLocale !== devToolsManager.getLocale()) {
+      devToolsManager.onLocaleChanged(nextLocale);
+    }
+  });
+  guiConfig = config;
+
+  const backend = new BackendManager(paths, () => config.getPort());
+  backendManager = backend;
+
+  // 后端事件监听必须在 start() 之前挂载：避免后端在 app ready 前就绪导致 ready 事件丢失
+  backend.on('ready', (payload: unknown) => {
+    const data = isRecord(payload) ? payload : {};
+    const port = typeof data.port === 'number' ? data.port : backend.getPort();
+    trace.mark('backend_health', { port });
+    config.refresh();
+    config.watch();
+    controlServer?.updateBackendPort(port);
+    sendAll('moss:gui:backend-status', { ready: true, port, owned: backend.isOwned() });
+    if (pendingOpenBrowser && activeModes.has('webui')) {
+      pendingOpenBrowser = false;
+      void shell.openExternal(backend.getOrigin());
+    }
+  });
+
+  backend.on('down', (payload: unknown) => {
+    const data = isRecord(payload) ? payload : {};
+    logMain('backend exited', data.code);
+    sendAll('moss:gui:backend-status', {
+      ready: false,
+      port: backend.getPort(),
+      owned: backend.isOwned(),
+    });
+  });
+
+  backend.on('unavailable', (payload: unknown) => {
+    const data = isRecord(payload) ? payload : {};
+    logMain('backend unavailable', data.port);
+    sendAll('moss:gui:backend-status', {
+      ready: false,
+      port: backend.getPort(),
+      owned: backend.isOwned(),
+    });
+  });
+
+  backend.on('fatal', (payload: unknown) => {
+    const data = isRecord(payload) ? payload : {};
+    logMain('backend fatal', data.restarts);
+    sendAll('moss:gui:backend-status', {
+      ready: false,
+      port: backend.getPort(),
+      owned: backend.isOwned(),
+    });
+    dialog.showErrorBox(
+      'MOSS 内核启动失败',
+      'Bun 内核连续启动失败。请查看 ~/.moss/logs/gui.log，或从托盘菜单重启内核。',
+    );
+  });
+
+  backend.on('error', (err: unknown) => {
+    logMain('backend error', err);
+  });
+
+  if (initialLaunch.kind !== 'error') ensureBackendStarted();
+
+  await app.whenReady();
+
+  // 系统首选语言（独立于 MOSS 自身 --lang，供前端「自动检测」使用）
+  systemLanguages = readPreferredSystemLanguages();
+
+  // ServerUI 通过本地自定义协议加载 dist/server-ui（不依赖后端 HTTP，停止后仍可打开面板）
+  registerServerUiProtocol(join(paths.backendRoot, 'dist', 'server-ui'));
   trace.mark('app_ready');
 
   if (initialLaunch.kind === 'error') {
@@ -774,14 +871,6 @@ async function bootstrap(initialLaunch: LaunchResolution): Promise<void> {
     return;
   }
 
-  const config = new GuiConfig({ dataDir: paths.dataDir }, () => {
-    trace.mark('config_changed');
-    const nextLocale = config.getLocale();
-    if (devToolsManager && nextLocale !== devToolsManager.getLocale()) {
-      devToolsManager.onLocaleChanged(nextLocale);
-    }
-  });
-  guiConfig = config;
   config.watch();
 
   const devTools = new DevToolsManager({
@@ -792,9 +881,6 @@ async function bootstrap(initialLaunch: LaunchResolution): Promise<void> {
     initialTheme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
   });
   devToolsManager = devTools;
-
-  const backend = new BackendManager(paths, () => config.getPort());
-  backendManager = backend;
 
   const devUrl = process.env.MOSS_GUI_DEV_URL?.trim() || undefined;
   const windowOptions: {
@@ -853,58 +939,6 @@ async function bootstrap(initialLaunch: LaunchResolution): Promise<void> {
   configurePermissions(() => [backend.getOrigin(), ...(devUrl ? [devUrl] : [])]);
   Menu.setApplicationMenu(buildApplicationMenu());
 
-  backend.on('ready', (payload: unknown) => {
-    const data = isRecord(payload) ? payload : {};
-    const port = typeof data.port === 'number' ? data.port : backend.getPort();
-    trace.mark('backend_health', { port });
-    config.refresh();
-    config.watch();
-    controlServer?.updateBackendPort(port);
-    sendAll('moss:gui:backend-status', { ready: true, port, owned: backend.isOwned() });
-    if (pendingOpenBrowser && activeModes.has('webui')) {
-      pendingOpenBrowser = false;
-      void shell.openExternal(backend.getOrigin());
-    }
-  });
-
-  backend.on('down', (payload: unknown) => {
-    const data = isRecord(payload) ? payload : {};
-    logMain('backend exited', data.code);
-    sendAll('moss:gui:backend-status', {
-      ready: false,
-      port: backend.getPort(),
-      owned: backend.isOwned(),
-    });
-  });
-
-  backend.on('unavailable', (payload: unknown) => {
-    const data = isRecord(payload) ? payload : {};
-    logMain('backend unavailable', data.port);
-    sendAll('moss:gui:backend-status', {
-      ready: false,
-      port: backend.getPort(),
-      owned: backend.isOwned(),
-    });
-  });
-
-  backend.on('fatal', (payload: unknown) => {
-    const data = isRecord(payload) ? payload : {};
-    logMain('backend fatal', data.restarts);
-    sendAll('moss:gui:backend-status', {
-      ready: false,
-      port: backend.getPort(),
-      owned: backend.isOwned(),
-    });
-    dialog.showErrorBox(
-      'MOSS 内核启动失败',
-      'Bun 内核连续启动失败。请查看 ~/.moss/logs/gui.log，或从托盘菜单重启内核。',
-    );
-  });
-
-  backend.on('error', (err: unknown) => {
-    logMain('backend error', err);
-  });
-
   // 先创建托盘：TUI 模式需要等待后端就绪，期间托盘图标应立即可见
   createGuiTray(paths, {
     show: () => {
@@ -940,7 +974,6 @@ async function bootstrap(initialLaunch: LaunchResolution): Promise<void> {
   });
 
   pendingOpenBrowser = false;
-  ensureBackendStarted();
   registerPowerLifecycle();
   await applyGuiIntent(initialLaunch.ui, { openBrowser: initialLaunch.ui === 'webui' });
   guiReady = true;

@@ -849,7 +849,7 @@ export const ToolCallDetails = memo(function ToolCallDetails({
         aria-expanded={isOpen}
         onClick={toggle}
         className={cn(
-          'flex w-full cursor-pointer items-center gap-1.5 py-0.5 text-left text-xs text-muted-foreground',
+          'flex min-h-5 w-full cursor-pointer items-center gap-1.5 py-0 text-left text-xs text-muted-foreground',
           headerClassName ?? 'px-2',
         )}
       >
@@ -906,7 +906,7 @@ export const ToolCallDetails = memo(function ToolCallDetails({
       </button>
 
       {isOpen && (
-        <div className="ml-5 flex flex-col gap-1">
+        <div className="ml-5 mt-2 flex flex-col gap-2">
           {/* 预览/源码胶囊 + 停止/复制：卡片外的工具栏 */}
           <div className="flex items-center gap-2 px-0.5">
             <ToolModeToggle mode={mode} onChange={setMode} />

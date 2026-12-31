@@ -364,7 +364,6 @@ const darkTheme: Theme = {
   subagentStatusFailed: rgb('#DA8A93'),
 };
 
-
 /**
  * Gentle Mist Blue 浅色主题——严格的原始卡片。蓝色只承担品牌、焦点、
  * 交互和高亮；正文文本保持墨灰，置于暖米白系之上
@@ -453,9 +452,6 @@ const lightTheme: Theme = {
   subagentStatusCompleted: rgb('#4E9675'),
   subagentStatusFailed: rgb('#C65D6B'),
 };
-
-
-
 
 /**
  * 仅使用 16 种标准 ANSI 颜色的深色 ANSI 主题，用于
@@ -1032,12 +1028,7 @@ export function isLightThemeActive(themeName: ThemeName): boolean {
   // 内置主题按调色板身份判断，绝不按亮度。ANSI 调色板
   // 完全没有可解析的墨色，且未来的 truecolor 调整不得静默
   // 翻转整个色系的对比方向。
-  if (
-    theme === mossDayTheme ||
-    theme === lightTheme ||
-    theme === pinkDayTheme
-  )
-    return true;
+  if (theme === mossDayTheme || theme === lightTheme || theme === pinkDayTheme) return true;
   if (
     theme === mossNightTheme ||
     theme === darkTheme ||

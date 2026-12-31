@@ -10,25 +10,23 @@
 //
 // 目录选择已改为前端选择器（读 drives + list，跨平台、默认磁盘页），不再调用系统原生文件夹对话框。
 
+import { type Dirent } from 'node:fs';
 import {
-  closeSync,
-  type Dirent,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  readdirSync,
-  readFileSync,
-  readSync,
-  statfsSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+  lstat as lstatAsync,
+  mkdir as mkdirAsync,
+  open as openAsync,
+  readdir as readdirAsync,
+  readFile as readFileAsync,
+  stat as statAsync,
+  statfs as statfsAsync,
+  writeFile as writeFileAsync,
+} from 'node:fs/promises';
 import { dirname, extname, isAbsolute, join, normalize, relative, sep } from 'node:path';
 
 import { ErrorCode } from '../../../core/error-codes';
 import type { ConfigService, Environment, ServiceRegistry } from '../../../core/types';
 import { ServiceNames } from '../../../core/types';
+import { DEFAULT_IO_CONCURRENCY, mapWithConcurrency } from '../../../utils/concurrency';
 import { decodeTerminalOutput } from '../../../utils/encoding';
 import { hashBuffer } from '../../filesys/hash';
 import { SYSTEM_SCOPE } from '../../filesys/roots';
@@ -60,9 +58,9 @@ const SKIP_NAMES = new Set([
   'library', // macOS 系统目录
 ]);
 
-function isDirectorySafe(p: string): boolean {
+async function isDirectorySafeAsync(p: string): Promise<boolean> {
   try {
-    return existsSync(p) && statSync(p).isDirectory();
+    return (await statAsync(p)).isDirectory();
   } catch {
     return false;
   }
@@ -88,7 +86,7 @@ export function createWatchFilesHandler(services: ServiceRegistry): RouteHandler
     if (/^[A-Za-z]:[\\/]?$/.test(cwd) || cwd === '/' || cwd === '\\') {
       return { status: 400, body: { error: 'refusing to watch filesystem root' } };
     }
-    if (!isDirectorySafe(cwd)) {
+    if (!(await isDirectorySafeAsync(cwd))) {
       return { status: 400, body: { error: `not a directory: ${cwd}` } };
     }
     const filesys = services.tryResolve<FilesysService>(ServiceNames.FILESYS);
@@ -102,21 +100,29 @@ export function createWatchFilesHandler(services: ServiceRegistry): RouteHandler
 
 export function createSuggestPathsHandler(env: Environment): RouteHandler {
   return async (): Promise<HttpResponse> => {
-    const paths: Array<{ path: string; label: string; kind: SuggestPathKind }> = [];
-    const tryAdd = (p: string, label: string, kind: SuggestPathKind) => {
-      if (isDirectorySafe(p)) paths.push({ path: p, label, kind });
+    const candidates: Array<{ path: string; label: string; kind: SuggestPathKind }> = [
+      { path: env.homeDir, label: '主目录', kind: 'home' },
+      { path: join(env.homeDir, 'Desktop'), label: '桌面', kind: 'desktop' },
+      { path: join(env.homeDir, 'Documents'), label: '文档', kind: 'documents' },
+      { path: join(env.homeDir, 'Downloads'), label: '下载', kind: 'downloads' },
+      { path: join(env.homeDir, 'Pictures'), label: '图片', kind: 'pictures' },
+      { path: join(env.homeDir, 'Music'), label: '音乐', kind: 'music' },
+      { path: join(env.homeDir, 'Videos'), label: '视频', kind: 'videos' },
+    ];
+    if (env.isAndroid) {
+      candidates.push({ path: '/storage/emulated/0', label: '内部存储', kind: 'home' });
+    }
+    candidates.push({ path: process.cwd(), label: '当前目录', kind: 'cwd' });
+    const checks = await Promise.all(
+      candidates.map(async (candidate) => ({
+        candidate,
+        ok: await isDirectorySafeAsync(candidate.path),
+      })),
+    );
+    return {
+      status: 200,
+      body: { paths: checks.filter((c) => c.ok).map((c) => c.candidate) },
     };
-    tryAdd(env.homeDir, '主目录', 'home');
-    tryAdd(join(env.homeDir, 'Desktop'), '桌面', 'desktop');
-    tryAdd(join(env.homeDir, 'Documents'), '文档', 'documents');
-    tryAdd(join(env.homeDir, 'Downloads'), '下载', 'downloads');
-    tryAdd(join(env.homeDir, 'Pictures'), '图片', 'pictures');
-    tryAdd(join(env.homeDir, 'Music'), '音乐', 'music');
-    tryAdd(join(env.homeDir, 'Videos'), '视频', 'videos');
-    // Android：内置共享存储（Termux 需先 termux-setup-storage 才有权限）
-    if (env.isAndroid) tryAdd('/storage/emulated/0', '内部存储', 'home');
-    tryAdd(process.cwd(), '当前目录', 'cwd');
-    return { status: 200, body: { paths } };
   };
 }
 
@@ -166,14 +172,14 @@ function sfCacheSet(key: string, files: SearchedFile[]): void {
 }
 
 /** q 为空：浅层列 dir 第一层文件（按名称排序取前 50） */
-function searchShallow(dir: string): SearchedFile[] {
+async function searchShallow(dir: string): Promise<SearchedFile[]> {
   let entries: Dirent[];
   try {
-    entries = readdirSync(dir, { withFileTypes: true });
+    entries = await readdirAsync(dir, { withFileTypes: true });
   } catch {
     return [];
   }
-  const files: SearchedFile[] = entries
+  return entries
     .filter((e) => e.isFile() && !SKIP_NAMES.has(e.name.toLowerCase()))
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
     .slice(0, SF_MAX_RESULTS)
@@ -183,11 +189,10 @@ function searchShallow(dir: string): SearchedFile[] {
       dir,
       ext: extOfFile(e.name),
     }));
-  return files;
 }
 
-/** q 非空：递归 BFS 模糊搜索 */
-function searchRecursive(dir: string, q: string, isWin: boolean): SearchedFile[] {
+/** q 非空：递归 BFS 模糊搜索（异步 readdir，避免阻塞事件循环） */
+async function searchRecursive(dir: string, q: string, isWin: boolean): Promise<SearchedFile[]> {
   const files: SearchedFile[] = [];
   const queue: Array<{ dir: string; depth: number }> = [{ dir, depth: 0 }];
   const seen = new Set<string>([isWin ? dir.toLowerCase() : dir]);
@@ -205,7 +210,7 @@ function searchRecursive(dir: string, q: string, isWin: boolean): SearchedFile[]
     visited++;
     let entries: Dirent[];
     try {
-      entries = readdirSync(cur, { withFileTypes: true });
+      entries = await readdirAsync(cur, { withFileTypes: true });
     } catch {
       continue;
     }
@@ -232,6 +237,8 @@ function searchRecursive(dir: string, q: string, isWin: boolean): SearchedFile[]
         }
       }
     }
+    // 每处理 16 个目录让出一次事件循环（readdir 异步已让出，这里防止同步循环片段过长）
+    if (visited % 16 === 0) await new Promise<void>((resolve) => setImmediate(resolve));
   }
   return files;
 }
@@ -240,7 +247,7 @@ export function createSearchFilesHandler(_env: Environment): RouteHandler {
   return async (req: HttpRequest): Promise<HttpResponse> => {
     const dir = (req.query.dir ?? '').trim();
     const q = (req.query.q ?? '').trim().toLowerCase();
-    if (!dir || !isDirectorySafe(dir)) {
+    if (!dir || !(await isDirectorySafeAsync(dir))) {
       return { status: 200, body: { files: [] } };
     }
 
@@ -251,7 +258,7 @@ export function createSearchFilesHandler(_env: Environment): RouteHandler {
       return { status: 200, body: { files: cached } };
     }
 
-    const files = q ? searchRecursive(dir, q, _env.isWindows) : searchShallow(dir);
+    const files = q ? await searchRecursive(dir, q, _env.isWindows) : await searchShallow(dir);
     sfCacheSet(key, files);
     return { status: 200, body: { files } };
   };
@@ -333,49 +340,48 @@ export function createListDirectoryHandler(services: ServiceRegistry): RouteHand
       return { status: 403, body: { error: 'Path outside root' } };
     }
 
-    let isDir = false;
-    try {
-      isDir = existsSync(targetAbs) && statSync(targetAbs).isDirectory();
-    } catch {
-      isDir = false;
-    }
-    if (!isDir) {
+    if (!(await isDirectorySafeAsync(targetAbs))) {
       return { status: 404, body: { error: `Not a directory: ${targetAbs}` } };
     }
 
     let dirents: Dirent[];
     try {
-      dirents = readdirSync(targetAbs, { withFileTypes: true });
+      dirents = await readdirAsync(targetAbs, { withFileTypes: true });
     } catch (err) {
       return { status: 500, body: { error: err instanceof Error ? err.message : String(err) } };
     }
 
+    const limited = dirents.slice(0, MAX_LIST_ENTRIES);
+    // 文件 stat 并发上限 32：既避免 2000 个文件串行等待，也防止句柄/IO 峰值
     const entries: DirectoryEntry[] = [];
-    for (const ent of dirents) {
-      if (entries.length >= MAX_LIST_ENTRIES) break;
-      const childPath = join(targetAbs, ent.name);
-      const isDirectory = ent.isDirectory();
-      // 目录 size 恒为 0（不做无谓 stat）；文件取 size/mtime，失败降级为 0
-      let size = 0;
-      let mtimeMs = 0;
-      if (!isDirectory) {
-        try {
-          const st = statSync(childPath);
-          size = st.size;
-          mtimeMs = st.mtimeMs;
-        } catch {
-          // 权限/竞态：保持 0，不阻断列表
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(32, limited.length) }, async () => {
+      while (cursor < limited.length) {
+        const ent = limited[cursor++];
+        const childPath = join(targetAbs, ent.name);
+        const isDirectory = ent.isDirectory();
+        let size = 0;
+        let mtimeMs = 0;
+        if (!isDirectory) {
+          try {
+            const st = await statAsync(childPath);
+            size = st.size;
+            mtimeMs = st.mtimeMs;
+          } catch {
+            // 权限/竞态：保持 0，不阻断列表
+          }
         }
+        entries.push({
+          name: ent.name,
+          path: childPath,
+          kind: isDirectory ? 'directory' : 'file',
+          ext: extOfFile(ent.name),
+          size,
+          mtimeMs,
+        });
       }
-      entries.push({
-        name: ent.name,
-        path: childPath,
-        kind: isDirectory ? 'directory' : 'file',
-        ext: extOfFile(ent.name),
-        size,
-        mtimeMs,
-      });
-    }
+    });
+    await Promise.all(workers);
 
     // 排序：目录在前、文件在后，各自按名称（大小写不敏感）
     entries.sort((a, b) => {
@@ -417,7 +423,7 @@ export function createListDirectoryHandler(services: ServiceRegistry): RouteHand
 // - macOS：根 '/'（kind='root'）+ /Volumes 下真实挂载卷（kind='volume'，排除指向 / 的链接）
 // - Linux/其它 POSIX：根 '/'（kind='root'）+ /proc/mounts 真实挂载点（kind='volume'）
 // - Android：/storage/emulated/0 + /storage 其它卷（kind='storage'）+ 主目录（kind='home'）
-// 容量经 statfsSync 计算；运行期不可用/异常时容量置 0（前端隐藏用量条），绝不让接口失败。
+// 容量经异步 statfs 计算；运行期不可用/异常时容量置 0（前端隐藏用量条），绝不让接口失败。
 // ============================================================================
 
 /** 驱动器/卷条目类型（前端据此选择文案） */
@@ -437,11 +443,11 @@ interface DriveInfo {
   freeBytes: number;
 }
 
-/** 读取驱动器容量（statfsSync；不可用/失败返回 0） */
-function driveCapacity(p: string): { totalBytes: number; freeBytes: number } {
+/** 读取驱动器容量（异步 statfs；不可用/失败返回 0） */
+async function driveCapacity(p: string): Promise<{ totalBytes: number; freeBytes: number }> {
   try {
-    if (typeof statfsSync !== 'function') return { totalBytes: 0, freeBytes: 0 };
-    const s = statfsSync(p);
+    if (typeof statfsAsync !== 'function') return { totalBytes: 0, freeBytes: 0 };
+    const s = await statfsAsync(p);
     return { totalBytes: s.bsize * s.blocks, freeBytes: s.bsize * s.bavail };
   } catch {
     return { totalBytes: 0, freeBytes: 0 };
@@ -516,21 +522,24 @@ export function selectDarwinVolumes(
     .map((e) => e.name);
 }
 
-/** 读取 macOS /Volumes 下真实卷名（IO 失败返回空） */
-function listDarwinVolumes(): string[] {
+/** 读取 macOS /Volumes 下真实卷名（异步 IO 失败返回空） */
+async function listDarwinVolumes(): Promise<string[]> {
   try {
-    if (!isDirectorySafe('/Volumes')) return [];
-    const dirents = readdirSync('/Volumes', { withFileTypes: true });
-    const entries = dirents.map((d) => {
-      const full = join('/Volumes', d.name);
-      let isSymlink = false;
-      try {
-        isSymlink = lstatSync(full).isSymbolicLink();
-      } catch {
-        isSymlink = false;
-      }
-      return { name: d.name, isSymlink, isDirectory: isDirectorySafe(full) };
-    });
+    if (!(await isDirectorySafeAsync('/Volumes'))) return [];
+    const dirents = await readdirAsync('/Volumes', { withFileTypes: true });
+    const entries = await Promise.all(
+      dirents.map(async (d) => {
+        const full = join('/Volumes', d.name);
+        const [isSymlink, isDirectory] = await Promise.all([
+          lstatAsync(full).then(
+            (st) => st.isSymbolicLink(),
+            () => false,
+          ),
+          isDirectorySafeAsync(full),
+        ]);
+        return { name: d.name, isSymlink, isDirectory };
+      }),
+    );
     return selectDarwinVolumes(entries);
   } catch {
     return [];
@@ -538,11 +547,13 @@ function listDarwinVolumes(): string[] {
 }
 
 /** 读取 Linux 真实挂载点（/proc/mounts → /etc/mtab；均失败返回空） */
-function listLinuxMounts(): string[] {
+async function listLinuxMounts(): Promise<string[]> {
   for (const file of ['/proc/mounts', '/etc/mtab']) {
     try {
-      const text = readFileSync(file, 'utf8');
-      const mounts = parseLinuxMounts(text).filter((p) => isDirectorySafe(p));
+      const text = await readFileAsync(file, 'utf8');
+      const candidates = parseLinuxMounts(text);
+      const checks = await Promise.all(candidates.map((p) => isDirectorySafeAsync(p)));
+      const mounts = candidates.filter((_p, i) => checks[i]);
       if (mounts.length > 0) return mounts;
     } catch {
       // 读取失败：尝试下一个来源
@@ -552,15 +563,16 @@ function listLinuxMounts(): string[] {
 }
 
 /** 读取 Android /storage 下除 emulated 外的存储卷名（外置 SD/USB；符号链接由 isDirectory 自动排除） */
-function listAndroidVolumes(): string[] {
+async function listAndroidVolumes(): Promise<string[]> {
   const base = '/storage';
-  if (!isDirectorySafe(base)) return [];
+  if (!(await isDirectorySafeAsync(base))) return [];
   try {
-    const dirents = readdirSync(base, { withFileTypes: true });
-    return dirents
+    const dirents = await readdirAsync(base, { withFileTypes: true });
+    const names = dirents
       .filter((d) => d.isDirectory() && d.name !== 'emulated' && d.name !== 'self')
-      .map((d) => d.name)
-      .filter((name) => isDirectorySafe(join(base, name)));
+      .map((d) => d.name);
+    const checks = await Promise.all(names.map((name) => isDirectorySafeAsync(join(base, name))));
+    return names.filter((_name, i) => checks[i]);
   } catch {
     return [];
   }
@@ -570,49 +582,87 @@ export function createListDrivesHandler(env: Environment): RouteHandler {
   return async (): Promise<HttpResponse> => {
     const drives: DriveInfo[] = [];
     if (env.isWindows) {
-      for (let code = 65; code <= 90; code++) {
-        const letter = String.fromCharCode(code);
-        const root = `${letter}:\\`;
-        if (!existsSync(root)) continue;
-        drives.push({ letter, kind: 'drive', path: root, ...driveCapacity(root) });
-      }
+      // 26 个盘符并行探测 + 仅对存在的盘符并行取容量（避免串行同步 stat/statfs 阻塞事件循环）
+      const letters = Array.from({ length: 26 }, (_v, i) => String.fromCharCode(65 + i));
+      const probed = await Promise.all(
+        letters.map(async (letter) => {
+          const root = `${letter}:\\`;
+          try {
+            await statAsync(root);
+            return { letter, root };
+          } catch {
+            return null;
+          }
+        }),
+      );
+      const existing = probed.filter(
+        (item): item is { letter: string; root: string } => item !== null,
+      );
+      const capacities = await Promise.all(existing.map((item) => driveCapacity(item.root)));
+      existing.forEach((item, i) => {
+        drives.push({
+          letter: item.letter,
+          kind: 'drive',
+          path: item.root,
+          ...capacities[i],
+        });
+      });
     } else if (env.isMac) {
-      if (isDirectorySafe('/')) {
-        drives.push({ letter: '/', kind: 'root', path: '/', ...driveCapacity('/') });
+      const [rootOk, volumes] = await Promise.all([isDirectorySafeAsync('/'), listDarwinVolumes()]);
+      if (rootOk) {
+        drives.push({ letter: '/', kind: 'root', path: '/', ...(await driveCapacity('/')) });
       }
-      for (const name of listDarwinVolumes()) {
-        const p = join('/Volumes', name);
-        drives.push({ letter: name, kind: 'volume', path: p, ...driveCapacity(p) });
-      }
+      const volumeDrives = await Promise.all(
+        volumes.map(async (name) => {
+          const p = join('/Volumes', name);
+          return { letter: name, kind: 'volume' as const, path: p, ...(await driveCapacity(p)) };
+        }),
+      );
+      drives.push(...volumeDrives);
     } else if (env.isAndroid) {
       const internal = '/storage/emulated/0';
-      if (isDirectorySafe(internal)) {
-        drives.push({
+      const [internalOk, volumes, homeOk] = await Promise.all([
+        isDirectorySafeAsync(internal),
+        listAndroidVolumes(),
+        isDirectorySafeAsync(env.homeDir),
+      ]);
+      const candidates: DriveInfo[] = [];
+      if (internalOk) {
+        candidates.push({
           letter: internal,
           kind: 'storage',
           path: internal,
-          ...driveCapacity(internal),
+          totalBytes: 0,
+          freeBytes: 0,
         });
       }
-      for (const name of listAndroidVolumes()) {
+      for (const name of volumes) {
         const p = join('/storage', name);
-        drives.push({ letter: p, kind: 'storage', path: p, ...driveCapacity(p) });
+        candidates.push({ letter: p, kind: 'storage', path: p, totalBytes: 0, freeBytes: 0 });
       }
-      if (isDirectorySafe(env.homeDir)) {
-        drives.push({
+      if (homeOk) {
+        candidates.push({
           letter: env.homeDir,
           kind: 'home',
           path: env.homeDir,
-          ...driveCapacity(env.homeDir),
+          totalBytes: 0,
+          freeBytes: 0,
         });
       }
+      const capacities = await Promise.all(candidates.map((item) => driveCapacity(item.path)));
+      candidates.forEach((item, i) => drives.push({ ...item, ...capacities[i] }));
     } else {
-      if (isDirectorySafe('/')) {
-        drives.push({ letter: '/', kind: 'root', path: '/', ...driveCapacity('/') });
-      }
-      for (const mp of listLinuxMounts()) {
-        drives.push({ letter: mp, kind: 'volume', path: mp, ...driveCapacity(mp) });
-      }
+      const [rootOk, mounts] = await Promise.all([isDirectorySafeAsync('/'), listLinuxMounts()]);
+      const paths = [...(rootOk ? ['/'] : []), ...mounts];
+      const capacities = await Promise.all(paths.map((p) => driveCapacity(p)));
+      paths.forEach((p, i) => {
+        drives.push({
+          letter: p,
+          kind: p === '/' ? 'root' : 'volume',
+          path: p,
+          ...capacities[i],
+        });
+      });
     }
     return { status: 200, body: { drives } };
   };
@@ -649,19 +699,24 @@ async function resolvePickedPaths(
 ): Promise<{ files: PickedFile[]; grantedRoots: string[] }> {
   if (paths.length === 0) return { files: [], grantedRoots: [] };
 
-  // stat 元数据 + 父目录收集
-  const files: PickedFile[] = [];
-  const parents = new Set<string>();
-  for (const p of paths) {
-    try {
-      const st = statSync(p);
-      if (!st.isFile()) continue;
-      files.push({ path: p, name: basenameOf(p), size: st.size });
-      parents.add(dirnameOf(p));
-    } catch {
-      // 文件消失/不可访问：跳过
-    }
-  }
+  // stat 元数据（有界并发，保持输入顺序）
+  const resolved = await mapWithConcurrency(
+    paths,
+    DEFAULT_IO_CONCURRENCY,
+    async (p): Promise<PickedFile | null> => {
+      try {
+        const st = await statAsync(p);
+        if (!st.isFile()) return null;
+        return { path: p, name: basenameOf(p), size: st.size };
+      } catch {
+        // 文件消失/不可访问：跳过
+        return null;
+      }
+    },
+  );
+  const files = resolved.filter((file): file is PickedFile => file !== null);
+  // 按输入顺序收集父目录（并发完成顺序不影响授权列表顺序）
+  const parents = new Set(files.map((file) => dirnameOf(file.path)));
 
   // 自动授权：父目录合并进 filesys roots（去重；已存在的跳过）
   const grantedRoots: string[] = [];
@@ -671,14 +726,16 @@ async function resolvePickedPaths(
       const existing: string[] = Array.isArray(cfg.filesys?.roots) ? cfg.filesys.roots : [];
       const known = new Set(existing.map((r) => (env.isWindows ? r.toLowerCase() : r)));
       const merged = [...existing];
-      for (const parent of parents) {
-        if (!isDirectorySafe(parent)) continue;
+      const parentList = [...parents];
+      const dirChecks = await Promise.all(parentList.map((p) => isDirectorySafeAsync(p)));
+      parentList.forEach((parent, i) => {
+        if (!dirChecks[i]) return;
         const key = env.isWindows ? parent.toLowerCase() : parent;
-        if (known.has(key)) continue;
+        if (known.has(key)) return;
         known.add(key);
         merged.push(normalize(parent));
         grantedRoots.push(parent);
-      }
+      });
       if (grantedRoots.length > 0) {
         await config.updateAppConfig({ filesys: { roots: merged } } as never);
       }
@@ -768,7 +825,7 @@ export function createSaveAttachmentHandler(env: Environment, config: ConfigServ
 
     const dir = join(env.dataDir, 'agent', 'attachments');
     try {
-      mkdirSync(dir, { recursive: true });
+      await mkdirAsync(dir, { recursive: true });
     } catch {
       return { status: 500, body: { error: ErrorCode.FS_ATTACHMENT_SAVE_FAILED } };
     }
@@ -786,7 +843,7 @@ export function createSaveAttachmentHandler(env: Environment, config: ConfigServ
       if (buf.length > PASTE_MAX_BYTES) {
         return { status: 400, body: { error: ErrorCode.FS_ATTACHMENT_TOO_LARGE } };
       }
-      writeFileSync(absPath, buf);
+      await writeFileAsync(absPath, buf);
       size = buf.length;
     } catch {
       return { status: 500, body: { error: ErrorCode.FS_ATTACHMENT_SAVE_FAILED } };
@@ -863,7 +920,7 @@ export function createUploadFileHandler(services: ServiceRegistry): RouteHandler
         body: { error: 'Access denied: target directory outside allowed roots or blocked' },
       };
     }
-    if (!isDirectorySafe(dirAbs)) {
+    if (!(await isDirectorySafeAsync(dirAbs))) {
       return { status: 404, body: { error: `Not a directory: ${dirAbs}` } };
     }
 
@@ -880,8 +937,11 @@ export function createUploadFileHandler(services: ServiceRegistry): RouteHandler
     const absPath = join(dirAbs, fileName);
 
     // 重名不覆盖：交由前端提示用户改名或另选目录
-    if (existsSync(absPath)) {
+    try {
+      await statAsync(absPath);
       return { status: 409, body: { error: 'File already exists', path: absPath } };
+    } catch {
+      // 不存在：继续写入
     }
 
     let buf: Buffer;
@@ -891,7 +951,7 @@ export function createUploadFileHandler(services: ServiceRegistry): RouteHandler
       if (buf.length > UPLOAD_MAX_BYTES) {
         return { status: 413, body: { error: ErrorCode.FS_ATTACHMENT_TOO_LARGE } };
       }
-      writeFileSync(absPath, buf);
+      await writeFileAsync(absPath, buf);
       size = buf.length;
     } catch {
       return { status: 500, body: { error: 'Failed to write uploaded file' } };
@@ -992,21 +1052,57 @@ const MEDIA_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 /** 文本预览单次最多读取的字节数（防止超大文本文件整读进内存） */
 const TEXT_READ_MAX_BYTES = 8 * 1024 * 1024;
 
-/**
- * 读取文件头部至多 maxBytes 字节（用于文本预览的 bounded 读取）。
- */
-function readHead(absPath: string, maxBytes: number): Buffer {
-  const st = statSync(absPath);
-  const len = Math.min(st.size, maxBytes);
-  const buf = Buffer.alloc(len);
-  if (len === 0) return buf;
-  const fd = openSync(absPath, 'r');
+/** 异步版 stat 文件（不存在 / 非常规文件返回 null） */
+async function statFileSafeAsync(absPath: string): Promise<{ size: number } | null> {
   try {
-    readSync(fd, buf, 0, len, 0);
-  } finally {
-    closeSync(fd);
+    const st = await statAsync(absPath);
+    return st.isFile() ? { size: st.size } : null;
+  } catch {
+    return null;
   }
-  return buf;
+}
+
+/** 异步按区间读取文件（端点含），返回字节；内存占用 = 区间长度 */
+async function readByteRangeAsync(
+  absPath: string,
+  start: number,
+  end: number,
+): Promise<Uint8Array> {
+  const length = end - start + 1;
+  if (length <= 0) return new Uint8Array(0);
+  const handle = await openAsync(absPath, 'r');
+  try {
+    const buf = Buffer.alloc(length);
+    let offset = 0;
+    while (offset < length) {
+      const { bytesRead } = await handle.read(buf, offset, length - offset, start + offset);
+      if (bytesRead <= 0) break;
+      offset += bytesRead;
+    }
+    return new Uint8Array(buf.subarray(0, offset));
+  } finally {
+    await handle.close();
+  }
+}
+
+/** 异步读取文件头部至多 maxBytes 字节 */
+async function readHeadAsync(absPath: string, maxBytes: number): Promise<Buffer> {
+  const st = await statAsync(absPath);
+  const len = Math.min(st.size, maxBytes);
+  if (len === 0) return Buffer.alloc(0);
+  const handle = await openAsync(absPath, 'r');
+  try {
+    const buf = Buffer.alloc(len);
+    let offset = 0;
+    while (offset < len) {
+      const { bytesRead } = await handle.read(buf, offset, len - offset, offset);
+      if (bytesRead <= 0) break;
+      offset += bytesRead;
+    }
+    return offset === len ? buf : buf.subarray(0, offset);
+  } finally {
+    await handle.close();
+  }
 }
 
 /** 校验媒体路由的 query token（与 security.authToken 比对；未配置 token 时放行） */
@@ -1014,38 +1110,6 @@ function checkMediaToken(config: ConfigService, req: HttpRequest): boolean {
   const cfg = config.getAppConfig();
   if (!cfg.security.authToken) return true;
   return req.query.token === cfg.security.authToken;
-}
-
-/** stat 文件（不存在 / 非常规文件返回 null，避免 statSync 抛错变成 500） */
-function statFileSafe(absPath: string): { size: number } | null {
-  try {
-    const st = statSync(absPath);
-    return st.isFile() ? { size: st.size } : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * 按区间读取文件（端点含），返回字节。
- * 有界：内存占用 = 区间长度（调用方先用 clampChunk 夹紧区间）。
- */
-function readByteRange(absPath: string, start: number, end: number): Uint8Array {
-  const length = end - start + 1;
-  if (length <= 0) return new Uint8Array(0);
-  const buf = Buffer.alloc(length);
-  const fd = openSync(absPath, 'r');
-  try {
-    let offset = 0;
-    while (offset < length) {
-      const read = readSync(fd, buf, offset, length - offset, start + offset);
-      if (read <= 0) break;
-      offset += read;
-    }
-    return new Uint8Array(buf.subarray(0, offset));
-  } finally {
-    closeSync(fd);
-  }
 }
 
 export function createReadFileHandler(services: ServiceRegistry): RouteHandler {
@@ -1075,7 +1139,7 @@ export function createReadFileHandler(services: ServiceRegistry): RouteHandler {
       return { status: 415, body: { error: `Unsupported preview type: .${ext || '(none)'}` } };
     }
 
-    const st = statFileSafe(absPath);
+    const st = await statFileSafeAsync(absPath);
     if (!st) {
       return { status: 404, body: { error: 'File not found (or not a regular file)' } };
     }
@@ -1100,24 +1164,26 @@ export function createReadFileHandler(services: ServiceRegistry): RouteHandler {
           'Accept-Ranges': 'bytes',
           'Cache-Control': 'no-store',
         },
-        body: readByteRange(absPath, chunk.start, chunk.end),
+        body: await readByteRangeAsync(absPath, chunk.start, chunk.end),
       };
     }
 
-    // 无 Range：整块返回（≤ RAW_MAX_BYTES，走 filesys 读取缓存）
-    const result = filesys.readFile(absPath);
-    if (!result) {
+    // 无 Range：异步整块返回（≤ RAW_MAX_BYTES，不阻塞事件循环）
+    let buf: Buffer;
+    try {
+      buf = await readFileAsync(absPath);
+    } catch {
       return { status: 404, body: { error: 'File not found (or not a regular file)' } };
     }
     return {
       status: 200,
       headers: {
         'Content-Type': mime,
-        'Content-Length': String(result.size),
+        'Content-Length': String(buf.length),
         'Accept-Ranges': 'bytes',
         'Cache-Control': 'no-store',
       },
-      body: new Uint8Array(result.rawBuffer),
+      body: new Uint8Array(buf),
     };
   };
 }
@@ -1161,7 +1227,7 @@ export function createMediaHandler(services: ServiceRegistry, config: ConfigServ
       return { status: 415, body: { error: `Unsupported media type: .${ext || '(none)'}` } };
     }
 
-    const st = statFileSafe(absPath);
+    const st = await statFileSafeAsync(absPath);
     if (!st) {
       return { status: 404, body: { error: 'File not found (or not a regular file)' } };
     }
@@ -1181,7 +1247,7 @@ export function createMediaHandler(services: ServiceRegistry, config: ConfigServ
           'Accept-Ranges': 'bytes',
           'Cache-Control': 'no-store',
         },
-        body: readByteRange(absPath, chunk.start, chunk.end),
+        body: await readByteRangeAsync(absPath, chunk.start, chunk.end),
       };
     }
 
@@ -1196,7 +1262,7 @@ export function createMediaHandler(services: ServiceRegistry, config: ConfigServ
           'Accept-Ranges': 'bytes',
           'Cache-Control': 'no-store',
         },
-        body: readByteRange(absPath, 0, Math.max(0, st.size - 1)),
+        body: await readByteRangeAsync(absPath, 0, Math.max(0, st.size - 1)),
       };
     }
     const firstChunk = clampChunk({ start: 0, end: st.size - 1 }, RAW_CHUNK_BYTES);
@@ -1209,7 +1275,7 @@ export function createMediaHandler(services: ServiceRegistry, config: ConfigServ
         'Accept-Ranges': 'bytes',
         'Cache-Control': 'no-store',
       },
-      body: readByteRange(absPath, firstChunk.start, firstChunk.end),
+      body: await readByteRangeAsync(absPath, firstChunk.start, firstChunk.end),
     };
   };
 }
@@ -1254,11 +1320,11 @@ export function createTextExtractHandler(services: ServiceRegistry): RouteHandle
 
     // 纯文本类：bounded 头部读取 + 编码检测（UTF-8 / GBK）
     if (isTextualExt(ext)) {
-      const st = statFileSafe(absPath);
+      const st = await statFileSafeAsync(absPath);
       if (!st) {
         return { status: 404, body: { error: 'File not found (or not a regular file)' } };
       }
-      const headBuf = readHead(absPath, TEXT_READ_MAX_BYTES);
+      const headBuf = await readHeadAsync(absPath, TEXT_READ_MAX_BYTES);
       // 含 NUL 字节 → 实为二进制，拒绝（避免展示乱码）
       if (headBuf.includes(0)) {
         return { status: 415, body: { error: `Not a text file: .${ext}` } };

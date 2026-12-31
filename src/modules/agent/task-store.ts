@@ -39,6 +39,7 @@ import { join } from 'node:path';
 
 import { t } from '../../core/i18n';
 import type { Environment, Logger } from '../../core/types';
+import { DEFAULT_IO_CONCURRENCY, mapWithConcurrency } from '../../utils/concurrency';
 import {
   readJsonStore,
   readJsonStoreAsync,
@@ -182,6 +183,8 @@ export class TaskStore {
   private reloadPromise: Promise<void> | null = null;
   /** 按文件路径串行的异步写队列（内存立即更新，落盘不阻塞事件循环） */
   private readonly writeQueues = new Map<string, Promise<void>>();
+  /** 本进程近期新建但可能尚未落盘的任务（id → { 创建时刻, 任务对象引用 }）：热重载合并时保留，避免被旧磁盘快照覆盖 */
+  private readonly recentInserts = new Map<string, { at: number; task: TaskItem }>();
   /** 后台异步清理任务（目录回收/删除等），flushWrites 时一并等待 */
   private readonly pendingOps = new Set<Promise<void>>();
   /** 分组目录存在标记（内存缓存，避免 listGroups 同步 existsSync） */
@@ -1008,7 +1011,7 @@ export class TaskStore {
 
   /**
    * 后台加载各分组 task.json + 以文件为真相源自愈索引。
-   * 每个一级分组扫描后让出事件循环，避免阻塞首条消息。
+   * 读取阶段并行（有界 8，互不共享可变状态），合并阶段主线程按目录名排序后确定性应用。
    */
   private async loadGroupsAsync(): Promise<void> {
     try {
@@ -1018,33 +1021,57 @@ export class TaskStore {
       } catch {
         topEntries = [];
       }
-      for (const entry of topEntries) {
-        if (!entry.isDirectory()) continue;
-        const d1 = safeGroupId(entry.name);
-        if (!d1) continue;
-        if (this.isOwnerGroupedGroup(d1)) {
-          // sidechat/subagent：tasks/<category>/<父或根会话ID>/task.json，
-          // 子目录是聚合目录（历史无血缘子代理为独立目录），不是分组
-          await this.loadOwnerGroupedGroupAsync(d1);
-        } else {
-          this.groupDirExists.add(d1);
-          await this.loadGroupDirAsync(d1);
+      const topNames = [
+        ...new Set(
+          topEntries
+            .filter((entry) => entry.isDirectory())
+            .map((entry) => safeGroupId(entry.name))
+            .filter((name): name is string => Boolean(name)),
+        ),
+      ].sort();
+
+      type LoadedGroup = { relDir: string; tasks: TaskItem[] };
+      type LoadedOwner = { category: string; tasks: TaskItem[] };
+      type LoadResult =
+        { kind: 'owner'; owner: LoadedOwner } | { kind: 'dirs'; top: string; dirs: LoadedGroup[] };
+
+      const results = await mapWithConcurrency(
+        topNames,
+        DEFAULT_IO_CONCURRENCY,
+        async (d1): Promise<LoadResult> => {
+          if (this.isOwnerGroupedGroup(d1)) {
+            return { kind: 'owner', owner: await this.readOwnerGroupedData(d1) };
+          }
+          const dirs: LoadedGroup[] = [];
+          const first = await this.loadGroupDirData(d1);
+          if (first) dirs.push(first);
           let subEntries: Dirent[] = [];
           try {
-            subEntries = await readdir(join(this.tasksDir, entry.name), {
-              withFileTypes: true,
-            });
+            subEntries = await readdir(join(this.tasksDir, d1), { withFileTypes: true });
           } catch {
             subEntries = [];
           }
-          for (const sub of subEntries) {
-            if (!sub.isDirectory()) continue;
-            const d2 = safeGroupId(sub.name);
-            if (!d2) continue;
-            await this.loadGroupDirAsync(`${d1}/${d2}`);
+          const subNames = subEntries
+            .filter((sub) => sub.isDirectory())
+            .map((sub) => safeGroupId(sub.name))
+            .filter((name): name is string => Boolean(name))
+            .sort();
+          for (const d2 of subNames) {
+            const data = await this.loadGroupDirData(`${d1}/${d2}`);
+            if (data) dirs.push(data);
           }
+          return { kind: 'dirs', top: d1, dirs };
+        },
+      );
+
+      // 主线程确定性合并（保持原有 groupByDir 创建/覆盖顺序）
+      for (const result of results) {
+        if (result.kind === 'owner') {
+          this.applyOwnerGroupedData(result.owner);
+          continue;
         }
-        await yieldToEventLoop();
+        this.groupDirExists.add(result.top);
+        for (const item of result.dirs) this.applyGroupDirData(item);
       }
       // 确保每个分组都有任务列表
       for (const g of this.groups) {
@@ -1058,8 +1085,118 @@ export class TaskStore {
     }
   }
 
-  /** 加载聚合隐藏分组（异步）：扫描 tasks/<category>/<ownerDir>/task.json（兼容残留旧组文件） */
-  private async loadOwnerGroupedGroupAsync(category: string): Promise<void> {
+  /** 读取单个分组目录 task.json（无共享状态，供并行加载） */
+  private async loadGroupDirData(
+    relDir: string,
+  ): Promise<{ relDir: string; tasks: TaskItem[] } | null> {
+    const file = join(this.tasksDir, relDir, GROUP_TASKS_FILE);
+    if (!(await fileExists(file))) return null;
+    const tasks = (
+      await readJsonStoreAsync<TaskItem[]>(file, [] as TaskItem[], this.logger)
+    ).filter((tk) => typeof tk?.id === 'string');
+    return { relDir, tasks };
+  }
+
+  /** 应用单个分组目录数据（主线程串行） */
+  private applyGroupDirData(data: { relDir: string; tasks: TaskItem[] }): void {
+    const group = this.groupByDir(data.relDir);
+    // 目录即归属：修正任务 groupId 与目录不一致的脏数据
+    for (const tk of data.tasks) tk.groupId = group.id;
+    this.groupDirExists.add(group.id);
+    // 合并保留内存中刚创建、尚未落盘/尚未进磁盘快照的任务（避免并发 createTask 被覆盖丢失）
+    this.tasksByGroup.set(group.id, this.mergeRecentInserts(group.id, data.tasks));
+  }
+
+  /**
+   * 用磁盘快照替换分组任务时，保留本进程 60s 内新建但快照里还没有的任务。
+   * 背景：createTask 先同步改内存再异步落盘；启动加载（whenReady）或文件热重载
+   * （reloadFromDisk）读取磁盘快照时，并发新建的任务可能尚未落盘/被旧快照覆盖。
+   * 任务对象按引用保存（updateTask 原地修改），因此保留的是最新标题/状态。
+   */
+  private mergeRecentInserts(groupId: string, diskTasks: TaskItem[]): TaskItem[] {
+    const now = Date.now();
+    const diskIds = new Set(diskTasks.map((t) => t.id));
+    for (const [id, entry] of [...this.recentInserts]) {
+      if (now - entry.at > 60_000) this.recentInserts.delete(id);
+    }
+    const merged = [...diskTasks];
+    for (const entry of this.recentInserts.values()) {
+      const tk = entry.task;
+      if (diskIds.has(tk.id)) continue;
+      if (tk.groupId !== groupId) continue;
+      merged.push(tk);
+      diskIds.add(tk.id);
+    }
+    return merged;
+  }
+
+  /** 读取聚合隐藏分组数据（并行读各 owner 文件，不修改共享 groups/tasksByGroup） */
+  private async readOwnerGroupedData(
+    category: string,
+  ): Promise<{ category: string; tasks: TaskItem[] }> {
+    const catAbs = join(this.tasksDir, category);
+    const tasks = new Map<string, TaskItem>();
+    const legacyFile = join(catAbs, GROUP_TASKS_FILE);
+    const [hasLegacy, subEntries] = await Promise.all([
+      fileExists(legacyFile),
+      readdir(catAbs, { withFileTypes: true }).catch((): Dirent[] => []),
+    ]);
+    if (hasLegacy) {
+      try {
+        const raw = await readJsonStoreAsync<unknown>(legacyFile, [], this.logger);
+        if (Array.isArray(raw)) {
+          for (const item of raw) {
+            const tk = this.normalizeTaskRecord(item, category);
+            if (tk) tasks.set(tk.id, tk);
+          }
+        }
+      } catch (err) {
+        this.logger.warn('agent: task store load owner-grouped group failed', {
+          category,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    const ownerDirs = subEntries
+      .filter((sub) => sub.isDirectory())
+      .map((sub) => sub.name)
+      .sort();
+    const loaded = await mapWithConcurrency(
+      ownerDirs,
+      DEFAULT_IO_CONCURRENCY,
+      async (ownerDir): Promise<{ ownerDir: string; raw: unknown[] } | null> => {
+        const file = join(catAbs, ownerDir, GROUP_TASKS_FILE);
+        if (!(await fileExists(file))) return null;
+        try {
+          const raw = await readJsonStoreAsync<unknown>(file, [], this.logger);
+          return Array.isArray(raw) ? { ownerDir, raw } : null;
+        } catch {
+          return null;
+        }
+      },
+    );
+    for (const entry of loaded) {
+      if (!entry) continue;
+      for (const item of entry.raw) {
+        const tk = this.normalizeTaskRecord(item, category);
+        if (!tk) continue;
+        // 聚合目录内缺少根字段的子代理：用目录名（根会话 ID）补齐，保证路径可复现
+        if (
+          category === SUBAGENT_GROUP_ID &&
+          !tk.subagentRootSessionId &&
+          entry.ownerDir !== safeSessionId(tk.id)
+        ) {
+          tk.subagentRootSessionId = entry.ownerDir;
+        }
+        tasks.set(tk.id, tk);
+      }
+    }
+    return { category, tasks: [...tasks.values()] };
+  }
+
+  /** 应用聚合隐藏分组数据（主线程串行） */
+  private applyOwnerGroupedData(data: { category: string; tasks: TaskItem[] }): void {
+    const { category } = data;
     let group = this.groups.find((g) => g.id === category);
     if (!group) {
       group = {
@@ -1072,52 +1209,8 @@ export class TaskStore {
       };
       this.groups.push(group);
     }
-    const catAbs = join(this.tasksDir, category);
-    const tasks = new Map<string, TaskItem>();
-    // 迁移失败/外部残留时的旧组级 task.json 兜底
-    const legacyFile = join(catAbs, GROUP_TASKS_FILE);
-    if (await fileExists(legacyFile)) {
-      const raw = await readJsonStoreAsync<unknown>(legacyFile, [], this.logger);
-      if (Array.isArray(raw)) {
-        for (const item of raw) {
-          const tk = this.normalizeTaskRecord(item, category);
-          if (tk) tasks.set(tk.id, tk);
-        }
-      }
-    }
-    try {
-      const subEntries = await readdir(catAbs, { withFileTypes: true });
-      this.groupDirExists.add(category);
-      let processed = 0;
-      for (const sub of subEntries) {
-        if (!sub.isDirectory()) continue;
-        processed++;
-        if (processed % 16 === 0) await yieldToEventLoop();
-        const file = join(catAbs, sub.name, GROUP_TASKS_FILE);
-        if (!(await fileExists(file))) continue;
-        const raw = await readJsonStoreAsync<unknown>(file, [], this.logger);
-        if (!Array.isArray(raw)) continue;
-        for (const item of raw) {
-          const tk = this.normalizeTaskRecord(item, category);
-          if (!tk) continue;
-          // 聚合目录内缺少根字段的子代理：用目录名（根会话 ID）补齐，保证路径可复现
-          if (
-            category === SUBAGENT_GROUP_ID &&
-            !tk.subagentRootSessionId &&
-            sub.name !== safeSessionId(tk.id)
-          ) {
-            tk.subagentRootSessionId = sub.name;
-          }
-          tasks.set(tk.id, tk);
-        }
-      }
-    } catch (err) {
-      this.logger.warn('agent: task store load owner-grouped group failed', {
-        category,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-    this.tasksByGroup.set(group.id, [...tasks.values()]);
+    this.groupDirExists.add(category);
+    this.tasksByGroup.set(group.id, this.mergeRecentInserts(group.id, data.tasks));
   }
 
   /** 以磁盘任务为准自愈索引（有变化回写总管），并清理空文件夹分组 */
@@ -1298,6 +1391,7 @@ export class TaskStore {
     };
     groupTasks.push(task);
     this.tasksByGroup.set(groupId, groupTasks);
+    this.recentInserts.set(taskId, { at: Date.now(), task });
     const ownerId = this.isOwnerGroupedGroup(groupId)
       ? this.ownerIdOfTask(groupId, task)
       : undefined;
@@ -2040,23 +2134,6 @@ export class TaskStore {
   // ==========================================================================
   // 持久化
   // ==========================================================================
-
-  /**
-   * 读取某相对目录（tasks/<relDir>）下的组任务文件。
-   * 无 task.json 视为非分组目录（如嵌套分组父目录）：跳过且不补占位分组。
-   */
-  private async loadGroupDirAsync(relDir: string): Promise<void> {
-    const file = join(this.tasksDir, relDir, GROUP_TASKS_FILE);
-    if (!(await fileExists(file))) return;
-    const tasks = (
-      await readJsonStoreAsync<TaskItem[]>(file, [] as TaskItem[], this.logger)
-    ).filter((tk) => typeof tk?.id === 'string');
-    const group = this.groupByDir(relDir);
-    // 目录即归属：修正任务 groupId 与目录不一致的脏数据
-    for (const tk of tasks) tk.groupId = group.id;
-    this.groupDirExists.add(group.id);
-    this.tasksByGroup.set(group.id, tasks);
-  }
 
   /**
    * 按相对目录定位分组定义；缺失则补占位分组（保留 dir，保证路径可复现）。

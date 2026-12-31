@@ -19,7 +19,9 @@ const failureKey = (agent: Failure): string =>
     agent.stopReason,
   ]);
 
-export function subagentFailureScope(channel: Pick<TuiRuntime, 'sessionRef' | 'sessionId'>): string {
+export function subagentFailureScope(
+  channel: Pick<TuiRuntime, 'sessionRef' | 'sessionId'>,
+): string {
   return JSON.stringify([
     channel.sessionRef?.backendId ?? 'moss',
     channel.sessionRef?.sessionId ?? channel.sessionId,

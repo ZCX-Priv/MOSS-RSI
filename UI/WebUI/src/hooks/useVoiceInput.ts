@@ -217,8 +217,9 @@ interface UseVoiceStatusResult {
 }
 
 /** 语音能力状态（总开关/运行时/默认模型）：TaskInput 据此决定是否显示麦克风按钮 */
-export function useVoiceStatus(): UseVoiceStatusResult {
+export function useVoiceStatus(options: { auto?: boolean } = {}): UseVoiceStatusResult {
   const [status, setStatus] = useState<VoiceStatus | null>(null);
+  const auto = options.auto !== false;
 
   const refresh = useCallback(async () => {
     try {
@@ -228,10 +229,11 @@ export function useVoiceStatus(): UseVoiceStatusResult {
     }
   }, []);
 
-  // 首屏非关键请求：空闲时再拉（避免与消息/任务列表争抢主线程与后端）
+  // 首屏非关键请求：空闲时再拉；auto=false 时（如配置中语音关闭）完全不触发请求/模块激活
   useEffect(() => {
+    if (!auto) return;
     runWhenIdle(() => void refresh());
-  }, [refresh]);
+  }, [auto, refresh]);
 
   return { status, refresh };
 }

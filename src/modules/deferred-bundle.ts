@@ -1,22 +1,12 @@
 // src/modules/deferred-bundle.ts
-// deferred 模块聚合入口（仅被 kernel 动态 import 一次）。
+// deferred 模块按需加载器：每个模块独立动态 import，未使用的模块代码不进入启动
+// 静态闭包，也不会在 critical 就绪后被一次性全部求值/初始化。
 //
-// 为什么聚合：11 个 deferred 模块若各自 dynamic import，会产生 11 次 chunk 打开/
-// 模块解析开销（Windows 低配机 + 杀毒软件下每次可达数十毫秒）。
-// 聚合为单个动态 chunk 后，启动期只需一次文件打开与一次模块图求值。
+// 历史实现把 11 个模块聚合成一个 599KB chunk 并全部预加载，导致 critical ready 后
+// 事件循环仍被模块求值与初始化阻塞数秒（尤其冷盘/低配机）。这里改为按模块加载，
+// 由 kernel.ensureModule(name) 在 idle 或首次路由/工具使用时触发。
 
 import type { Module } from '../core/types';
-import automation from './automation';
-import browser from './browser';
-import computer from './computer';
-import daemon from './daemon';
-import fileHistory from './file-history';
-import im from './im';
-import migration from './migration';
-import remote from './remote';
-import subagent from './subagent';
-import update from './update';
-import voice from './voice';
 
 export type DeferredModuleName =
   | 'remote'
@@ -31,17 +21,30 @@ export type DeferredModuleName =
   | 'automation'
   | 'migration';
 
-/** 模块名 → 工厂（与 MODULE_FACTORIES 的 name 一一对应） */
-export const deferredFactories: Record<DeferredModuleName, () => Module> = {
-  remote,
-  computer,
-  browser,
-  update,
-  voice,
-  subagent,
-  im,
-  'file-history': fileHistory,
-  daemon,
-  automation,
-  migration,
-};
+/** 按模块名动态 import 对应入口（每个 case 会被打包器拆成独立 chunk） */
+export function loadDeferredModule(name: DeferredModuleName): Promise<{ default: () => Module }> {
+  switch (name) {
+    case 'remote':
+      return import('./remote');
+    case 'computer':
+      return import('./computer');
+    case 'browser':
+      return import('./browser');
+    case 'update':
+      return import('./update');
+    case 'voice':
+      return import('./voice');
+    case 'subagent':
+      return import('./subagent');
+    case 'im':
+      return import('./im');
+    case 'file-history':
+      return import('./file-history');
+    case 'daemon':
+      return import('./daemon');
+    case 'automation':
+      return import('./automation');
+    case 'migration':
+      return import('./migration');
+  }
+}

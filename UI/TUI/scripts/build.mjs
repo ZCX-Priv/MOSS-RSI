@@ -29,7 +29,9 @@ export function createBuildOptions() {
     format: 'esm',
     target: 'node22',
     sourcemap: false,
-    minify: false,
+    // 单文件产物 7.9MB 未压缩时 Node 首帧解析开销明显；压缩后产物更小、启动更快
+    minify: true,
+    legalComments: 'none',
     // 图片解码（sharp）在 MOSS 首版不捆绑：运行时探测失败即降级。
     external: ['sharp'],
     banner: {

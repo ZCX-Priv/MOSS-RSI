@@ -16,18 +16,26 @@ import { MemoryRetriever, type RecallFilter, type RecallWeights } from './retrie
 import {
   buildMemoryRecord,
   buildPalaceTree,
+  buildPalaceTreeAsync,
   clearMemoryRoot,
+  clearMemoryRootAsync,
   findMemoryAnywhere,
+  findMemoryAnywhereAsync,
   globalMemoryRoot,
   isSystemScope,
   listAllMemories,
+  listAllMemoriesAsync,
   memoryRoots,
   moveMemoryToRoom,
+  moveMemoryToRoomAsync,
   projectMemoryRoot,
   projectWing,
   removeMemoryFile,
+  removeMemoryFileAsync,
   rewriteMemory,
+  rewriteMemoryAsync,
   writeMemory,
+  writeMemoryAsync,
 } from './storage';
 import { tokenize } from './tokenizer';
 import type {
@@ -75,6 +83,14 @@ export class MemoryEngineServiceImpl {
     const app = this.config.getAppConfig();
     const ctx = (app as { context?: { memory?: Partial<typeof DEFAULT_MEMORY_CONFIG> } }).context;
     return { ...DEFAULT_MEMORY_CONFIG, ...(ctx?.memory ?? {}) };
+  }
+
+  /**
+   * 预热检索索引（启动后台 & 每次请求准备前调用）：
+   * 异步扫描记忆文件并构建索引；索引 TTL 内快速返回，不重复读盘。
+   */
+  async warmupForRecall(cwd: string): Promise<void> {
+    await this.retriever.warmupAsync(cwd);
   }
 
   // ========================================================================
@@ -288,6 +304,94 @@ export class MemoryEngineServiceImpl {
     });
   }
 
+  /** 异步检索（HTTP/工具热路径：先异步刷新索引再走同步评分） */
+  async searchAsync(
+    cwd: string,
+    query: string,
+    filter?: RecallFilter,
+    topK?: number,
+  ): Promise<ScopedMemoryRecord[]> {
+    await this.retriever.warmupAsync(cwd);
+    return this.search(cwd, query, filter, topK);
+  }
+
+  async searchScoredAsync(
+    cwd: string,
+    query: string,
+    filter?: RecallFilter,
+    topK?: number,
+  ): Promise<ScoredMemoryRecord[]> {
+    await this.retriever.warmupAsync(cwd);
+    return this.searchScored(cwd, query, filter, topK);
+  }
+
+  /** 异步列表枚举（fs/promises 并发读文件） */
+  async listMemoriesAsync(
+    cwd: string,
+    filter?: {
+      wing?: string;
+      room?: string;
+      hall?: MemoryHall;
+      pinned?: boolean;
+      origin?: MemoryOrigin;
+      scope?: MemoryScope;
+    },
+    limit = 200,
+  ): Promise<ScopedMemoryRecord[]> {
+    const { global: globalRoot, project } = memoryRoots(this.env, cwd);
+    const [globalList, projectList] = await Promise.all([
+      listAllMemoriesAsync(globalRoot, 'global'),
+      project ? listAllMemoriesAsync(project, 'project') : Promise.resolve([]),
+    ]);
+    return [...globalList, ...projectList]
+      .filter(
+        (m) =>
+          (!filter?.wing || m.wing === filter.wing) &&
+          (!filter?.room || m.room === filter.room) &&
+          (!filter?.hall || m.hall === filter.hall) &&
+          (filter?.pinned === undefined || m.pinned === filter.pinned) &&
+          (!filter?.origin || m.origin === filter.origin) &&
+          (!filter?.scope || m.scope === filter.scope),
+      )
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .slice(0, Math.max(1, limit));
+  }
+
+  /** 异步关键词包含搜索（BM25 无结果时回退） */
+  async searchContainsAsync(
+    cwd: string,
+    q: string,
+    filter?: {
+      wing?: string;
+      room?: string;
+      hall?: MemoryHall;
+      origin?: MemoryOrigin;
+      scope?: MemoryScope;
+    },
+  ): Promise<ScopedMemoryRecord[]> {
+    const needle = q.toLowerCase();
+    const { global: globalRoot, project } = memoryRoots(this.env, cwd);
+    const [globalList, projectList] = await Promise.all([
+      listAllMemoriesAsync(globalRoot, 'global'),
+      project ? listAllMemoriesAsync(project, 'project') : Promise.resolve([]),
+    ]);
+    return [...globalList, ...projectList].filter(
+      (m) =>
+        (!filter?.wing || m.wing === filter.wing) &&
+        (!filter?.room || m.room === filter.room) &&
+        (!filter?.hall || m.hall === filter.hall) &&
+        (!filter?.origin || m.origin === filter.origin) &&
+        (!filter?.scope || m.scope === filter.scope) &&
+        (m.insight.toLowerCase().includes(needle) ||
+          m.verbatim.toLowerCase().includes(needle) ||
+          m.tags.some((t) => t.toLowerCase().includes(needle))),
+    );
+  }
+
+  async palaceTreeAsync(cwd: string): Promise<MemoryPalaceTree> {
+    return buildPalaceTreeAsync(this.env, cwd);
+  }
+
   /** 带相关度分数的检索（REST 搜索 / 记忆工具可观测输出） */
   searchScored(
     cwd: string,
@@ -442,6 +546,77 @@ export class MemoryEngineServiceImpl {
     return removed;
   }
 
+  /** 异步创建记忆（REST/工具热路径） */
+  async saveAsync(cwd: string, input: MemoryUpsertInput): Promise<ScopedMemoryRecord> {
+    const record = buildMemoryRecord(input);
+    const toGlobal = record.wing === 'user' || isSystemScope(cwd);
+    const root = toGlobal ? globalMemoryRoot(this.env) : projectMemoryRoot(cwd);
+    const scope: MemoryScope = toGlobal ? 'global' : 'project';
+    await writeMemoryAsync(root, record);
+    this.retriever.invalidate();
+    return { ...record, scope };
+  }
+
+  /** 异步按 id 读取 */
+  async getAsync(cwd: string, id: string): Promise<ScopedMemoryRecord | null> {
+    return (await findMemoryAnywhereAsync(this.env, cwd, id))?.record ?? null;
+  }
+
+  /** 异步更新（REST PATCH） */
+  async updateAsync(
+    cwd: string,
+    id: string,
+    patch: Partial<MemoryUpsertInput>,
+  ): Promise<ScopedMemoryRecord | null> {
+    const found = await findMemoryAnywhereAsync(this.env, cwd, id);
+    if (!found) return null;
+    const updated = {
+      ...found.record,
+      ...(patch.room !== undefined ? { room: patch.room } : {}),
+      ...(patch.hall !== undefined ? { hall: patch.hall } : {}),
+      ...(patch.verbatim !== undefined ? { verbatim: patch.verbatim } : {}),
+      ...(patch.insight !== undefined ? { insight: patch.insight } : {}),
+      ...(patch.tags !== undefined ? { tags: patch.tags } : {}),
+      ...(patch.importance !== undefined
+        ? { importance: Math.min(1, Math.max(0, patch.importance)) }
+        : {}),
+      ...(patch.pinned !== undefined ? { pinned: patch.pinned } : {}),
+      updatedAt: new Date().toISOString(),
+    };
+    let result: ScopedMemoryRecord;
+    if (patch.room !== undefined && patch.room !== found.record.room) {
+      await moveMemoryToRoomAsync(found.root, found.file, updated);
+      result = { ...updated, scope: found.record.scope };
+    } else {
+      result = await rewriteMemoryAsync(found.file, updated, found.record.scope);
+    }
+    this.retriever.invalidate();
+    return result;
+  }
+
+  /** 异步删除 */
+  async deleteAsync(cwd: string, id: string): Promise<boolean> {
+    const found = await findMemoryAnywhereAsync(this.env, cwd, id);
+    if (!found) return false;
+    const ok = await removeMemoryFileAsync(found.file);
+    if (ok) this.retriever.invalidate();
+    return ok;
+  }
+
+  /** 异步批量清空 */
+  async clearAsync(cwd: string, scope: 'all' | 'global' | 'project'): Promise<number> {
+    const { global: globalRoot, project } = memoryRoots(this.env, cwd);
+    const tasks: Array<Promise<number>> = [];
+    if (scope === 'all' || scope === 'global') tasks.push(clearMemoryRootAsync(globalRoot));
+    if ((scope === 'all' || scope === 'project') && project) {
+      tasks.push(clearMemoryRootAsync(project));
+    }
+    const counts = await Promise.all(tasks);
+    const removed = counts.reduce((sum, n) => sum + n, 0);
+    if (removed > 0) this.retriever.invalidate();
+    return removed;
+  }
+
   /** 当前项目 wing 名（工具展示用） */
   currentWing(cwd: string): string {
     return projectWing(cwd);
@@ -459,23 +634,25 @@ export class MemoryEngineServiceImpl {
    */
   private async touchMemories(cwd: string, ids: readonly string[]): Promise<void> {
     const now = new Date().toISOString();
-    for (const id of ids) {
-      try {
-        const found = findMemoryAnywhere(this.env, cwd, id);
-        if (!found) continue;
-        rewriteMemory(
-          found.file,
-          {
-            ...found.record,
-            accessCount: found.record.accessCount + 1,
-            lastAccessedAt: now,
-          },
-          found.record.scope,
-        );
-      } catch {
-        // 单条失败静默（touch 是尽力而为的统计）
-      }
-    }
+    await Promise.all(
+      ids.map(async (id) => {
+        try {
+          const found = await findMemoryAnywhereAsync(this.env, cwd, id);
+          if (!found) return;
+          await rewriteMemoryAsync(
+            found.file,
+            {
+              ...found.record,
+              accessCount: found.record.accessCount + 1,
+              lastAccessedAt: now,
+            },
+            found.record.scope,
+          );
+        } catch {
+          // 单条失败静默（touch 是尽力而为的统计）
+        }
+      }),
+    );
   }
 
   /** 解析主模型请求名（agent.defaultModel） */

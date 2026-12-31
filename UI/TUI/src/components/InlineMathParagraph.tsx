@@ -241,7 +241,7 @@ function withPlaceholders<T extends Token>(token: T, slot: ReadonlyMap<MathToken
 /**
  * 所有请求都落定后每个请求的结果；首次渲染时使用缓存集
  * （滚回视野的段落会立即切换）。
-   */
+ */
 function useSettledRasters(
   requests: readonly MathRenderRequest[] | undefined,
 ): readonly MathRenderResult[] | undefined {

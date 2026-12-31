@@ -20,10 +20,14 @@
 //   ./shared/detector         — detectFileType
 //   ./handlers/*              — readText/readImage/readPdf/readOffice/readNotebook/readEbook
 
-import { existsSync, type Stats, statSync } from 'node:fs';
+import type { Stats } from 'node:fs';
+import { stat as statAsync } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 
 import { t } from '../../../core/i18n';
 import { ServiceNames } from '../../../core/types';
+import { DEFAULT_IO_CONCURRENCY, mapWithConcurrency } from '../../../utils/concurrency';
+import { resolveWorkerEntry, WorkerPool } from '../../../utils/worker-pool';
 import type { FileHistoryService, FilesysService } from '../../contracts';
 import type { ToolContext, ToolResult, ToolResultContent } from '../types';
 import { readEbook } from './handlers/ebook';
@@ -95,12 +99,14 @@ export default {
     const fileHistory = ctx.services.tryResolve<FileHistoryService>(ServiceNames.FILE_HISTORY);
     const limits = resolveLimits(ctx.toolConfig);
 
-    // 2. 逐文件处理（批量时聚合结果）
+    // 2. 逐文件处理（批量时有界并行，结果按输入顺序聚合）
     const contents: ToolResultContent[] = [];
     const metadatas: Record<string, unknown>[] = [];
 
-    for (const rawPath of targets) {
-      const result = await processSingleFile(rawPath, p, ctx, filesys, fileHistory, limits);
+    const results = await mapWithConcurrency(targets, DEFAULT_IO_CONCURRENCY, (rawPath) =>
+      processSingleFile(rawPath, p, ctx, filesys, fileHistory, limits),
+    );
+    for (const result of results) {
       contents.push(...result.content);
       metadatas.push(result.metadata ?? {});
     }
@@ -139,12 +145,13 @@ async function processSingleFile(
     );
   }
 
-  // 存在性检测
-  if (!existsSync(path)) {
+  // 存在性检测（异步 stat，不阻塞事件循环）
+  let stat: Stats;
+  try {
+    stat = await statAsync(path);
+  } catch {
     return errorResult(t('tools.readFileNotFound', { path }));
   }
-
-  const stat = statSync(path);
 
   // 目录拒绝
   if (stat.isDirectory()) {
@@ -156,7 +163,7 @@ async function processSingleFile(
 
   // 视频：返回基础信息 + 容器元数据（有界 IO；不做 dedup/sha/read ledger）
   if (fileType === 'video') {
-    const result = readVideo(path);
+    const result = await readVideo(path);
     return {
       ...result,
       metadata: {
@@ -226,6 +233,67 @@ function safeArtifactDir(cwd: string, sha256: string): ArtifactDir | undefined {
   }
 }
 
+/** 重文档解析 worker 池（懒创建；失败/超时由调用方回退主线程） */
+const READ_WORKER_MIN_BYTES = 256 * 1024;
+const READ_WORKER_MAX_BYTES = 16 * 1024 * 1024;
+let readWorkerPool: WorkerPool | null = null;
+let readWorkerUnavailable = false;
+
+function getReadWorkerPool(): WorkerPool | null {
+  if (readWorkerUnavailable) return null;
+  if (readWorkerPool) return readWorkerPool;
+  try {
+    const entry = resolveWorkerEntry(
+      'read-parse-worker.js',
+      fileURLToPath(new URL('./parse-worker.ts', import.meta.url)),
+    );
+    readWorkerPool = new WorkerPool(entry, { taskTimeoutMs: 120_000 });
+    return readWorkerPool;
+  } catch {
+    readWorkerUnavailable = true;
+    return null;
+  }
+}
+
+interface ReadParseWorkerRequest {
+  kind: 'pdf' | 'office' | 'ebook';
+  path: string;
+  pages?: string;
+  artifact?: ArtifactDir;
+  buffer: Uint8Array;
+}
+
+async function tryWorkerParse(
+  absPath: string,
+  fileType: 'pdf' | 'office' | 'ebook',
+  params: ReadParams,
+  cached: CachedFileEntity,
+  artifact?: ArtifactDir,
+): Promise<ToolResult | null> {
+  const size = cached.rawBuffer.byteLength;
+  if (size < READ_WORKER_MIN_BYTES || size > READ_WORKER_MAX_BYTES) return null;
+  const pool = getReadWorkerPool();
+  if (!pool) return null;
+  try {
+    const buffer = new Uint8Array(
+      cached.rawBuffer.buffer,
+      cached.rawBuffer.byteOffset,
+      cached.rawBuffer.byteLength,
+    );
+    return await pool.run<ReadParseWorkerRequest, ToolResult>({
+      kind: fileType,
+      path: absPath,
+      ...(params.pages !== undefined ? { pages: params.pages } : {}),
+      ...(artifact ? { artifact } : {}),
+      // structured clone 会复制一份字节给 worker，避免共享可变 Buffer
+      buffer,
+    });
+  } catch {
+    // worker 启动失败/超时/崩溃：回退主线程路径（功能不受影响）
+    return null;
+  }
+}
+
 /** 根据文件类型分派到对应 handler */
 async function dispatchByType(
   absPath: string,
@@ -238,18 +306,24 @@ async function dispatchByType(
 ): Promise<ToolResult> {
   switch (fileType) {
     case 'image':
-      return readImage(absPath);
+      return readImage(absPath, cached.rawBuffer);
     case 'video':
       // 正常流程已在 processSingleFile 提前返回；这里作兜底保证分派自洽
-      return readVideo(absPath);
-    case 'pdf':
-      return readPdf(absPath, params.pages);
-    case 'office':
-      return readOffice(absPath, artifact);
+      return await readVideo(absPath);
+    case 'pdf': {
+      const viaWorker = await tryWorkerParse(absPath, 'pdf', params, cached);
+      return viaWorker ?? readPdf(absPath, params.pages, cached.rawBuffer);
+    }
+    case 'office': {
+      const viaWorker = await tryWorkerParse(absPath, 'office', params, cached, artifact);
+      return viaWorker ?? readOffice(absPath, artifact, cached.rawBuffer);
+    }
     case 'notebook':
-      return readNotebook(absPath);
-    case 'ebook':
-      return readEbook(absPath);
+      return readNotebook(absPath, cached.rawBuffer);
+    case 'ebook': {
+      const viaWorker = await tryWorkerParse(absPath, 'ebook', params, cached);
+      return viaWorker ?? readEbook(absPath, cached.rawBuffer);
+    }
     case 'text':
     default:
       return readText(

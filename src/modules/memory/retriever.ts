@@ -8,8 +8,17 @@
 // - invalidate() 保留文件缓存（CRUD 后只重读真正变化的文件）。
 
 import type { Environment } from '../../core/types';
-import { memoryRoots, projectWing, readMemoryFile, scanMemoryFileInfos } from './storage';
-import { tokenize, tokenOverlap } from './tokenizer';
+import { DEFAULT_IO_CONCURRENCY, mapWithConcurrency } from '../../utils/concurrency';
+import {
+  type MemoryFileInfo,
+  memoryRoots,
+  projectWing,
+  readMemoryFile,
+  readMemoryFileAsync,
+  scanMemoryFileInfos,
+  scanMemoryFileInfosAsync,
+} from './storage';
+import { tokenize } from './tokenizer';
 import type {
   MemoryHall,
   MemoryOrigin,
@@ -90,8 +99,14 @@ interface IndexEntry {
   size: number;
   record: ScopedMemoryRecord;
   fields: Record<FieldKey, string[]>;
+  /** 预计算词频（避免每次召回对每个字段重建 Map） */
+  tf: Record<FieldKey, Map<string, number>>;
+  /** 预计算短语归一化文本（避免每次召回重复 lowercase/空白压缩） */
+  phraseText: { insight: string; tagRoom: string; verbatim: string };
   /** 全字段 token 并集（document frequency / 去重统计） */
   allTokens: string[];
+  /** 全字段 token Set（近重复去重 O(min(size))，避免每次重建 Set） */
+  allTokenSet: Set<string>;
   /** 更新时间毫秒（recency 加权用） */
   updatedMs: number;
 }
@@ -113,7 +128,10 @@ interface CachedMemoryFile {
   size: number;
   record: ScopedMemoryRecord;
   fields: Record<FieldKey, string[]>;
+  tf: Record<FieldKey, Map<string, number>>;
+  phraseText: { insight: string; tagRoom: string; verbatim: string };
   allTokens: string[];
+  allTokenSet: Set<string>;
   updatedMs: number;
 }
 
@@ -128,18 +146,17 @@ function normalizePhrase(text: string): string {
   return text.toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
-/** 单字段 BM25 */
+/** 单字段 BM25（使用预计算词频，召回时不再重建 Map） */
 function bm25For(
-  fieldTokens: readonly string[],
+  tf: ReadonlyMap<string, number>,
+  fieldLen: number,
   queryTokens: readonly string[],
   df: Map<string, number>,
   total: number,
   avgLen: number,
 ): number {
-  if (fieldTokens.length === 0 || queryTokens.length === 0) return 0;
-  const tf = new Map<string, number>();
-  for (const tk of fieldTokens) tf.set(tk, (tf.get(tk) ?? 0) + 1);
-  const normBase = 1 - B + B * (fieldTokens.length / (avgLen || 1));
+  if (fieldLen === 0 || queryTokens.length === 0) return 0;
+  const normBase = 1 - B + B * (fieldLen / (avgLen || 1));
   let score = 0;
   for (const qt of queryTokens) {
     const f = tf.get(qt);
@@ -149,6 +166,22 @@ function bm25For(
     score += idf * ((f * (K1 + 1)) / (f + K1 * normBase));
   }
   return score;
+}
+
+function termFreqOf(tokens: readonly string[]): Map<string, number> {
+  const tf = new Map<string, number>();
+  for (const tk of tokens) tf.set(tk, (tf.get(tk) ?? 0) + 1);
+  return tf;
+}
+
+function overlapSets(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
+  if (a.size === 0 || b.size === 0) return 0;
+  let inter = 0;
+  for (const token of a) {
+    if (b.has(token)) inter += 1;
+  }
+  const union = a.size + b.size - inter;
+  return union > 0 ? inter / union : 0;
 }
 
 export class MemoryRetriever {
@@ -167,19 +200,63 @@ export class MemoryRetriever {
     if (this.index && this.index.cwd === cwd && now - this.index.lastScanAt < INDEX_TTL_MS) {
       return this.index;
     }
-
     const { global: globalRoot, project: projectRoot } = memoryRoots(this.env, cwd);
     const infos = [
       ...scanMemoryFileInfos(globalRoot, 'global'),
       ...(projectRoot ? scanMemoryFileInfos(projectRoot, 'project') : []),
     ];
+    const records = new Map<string, ScopedMemoryRecord | null>();
+    for (const info of infos) {
+      const cached = this.fileCache.get(info.file);
+      if (!cached || cached.mtimeMs !== info.mtimeMs || cached.size !== info.size) {
+        records.set(info.file, readMemoryFile(info.file, info.scope));
+      }
+    }
+    return this.buildIndex(cwd, infos, records);
+  }
 
+  /** 异步刷新索引：扫描与文件读取均不阻塞事件循环；供 HTTP/工具热路径调用 */
+  async warmupAsync(cwd: string): Promise<void> {
+    await this.ensureIndexAsync(cwd);
+  }
+
+  private async ensureIndexAsync(cwd: string): Promise<MemoryIndex> {
+    const now = Date.now();
+    if (this.index && this.index.cwd === cwd && now - this.index.lastScanAt < INDEX_TTL_MS) {
+      return this.index;
+    }
+    const { global: globalRoot, project: projectRoot } = memoryRoots(this.env, cwd);
+    const [globalInfos, projectInfos] = await Promise.all([
+      scanMemoryFileInfosAsync(globalRoot, 'global'),
+      projectRoot ? scanMemoryFileInfosAsync(projectRoot, 'project') : Promise.resolve([]),
+    ]);
+    const infos: MemoryFileInfo[] = [...globalInfos, ...projectInfos];
+    const changed = infos.filter((info) => {
+      const cached = this.fileCache.get(info.file);
+      return !cached || cached.mtimeMs !== info.mtimeMs || cached.size !== info.size;
+    });
+    const loaded = await mapWithConcurrency(changed, DEFAULT_IO_CONCURRENCY, async (info) => ({
+      file: info.file,
+      record: await readMemoryFileAsync(info.file, info.scope),
+    }));
+    const records = new Map<string, ScopedMemoryRecord | null>();
+    for (const item of loaded) records.set(item.file, item.record);
+    return this.buildIndex(cwd, infos, records);
+  }
+
+  /** 由文件元信息 + 新读记录构建索引（同步/异步共用；未变化文件复用 fileCache） */
+  private buildIndex(
+    cwd: string,
+    infos: MemoryFileInfo[],
+    records: ReadonlyMap<string, ScopedMemoryRecord | null>,
+  ): MemoryIndex {
+    const now = Date.now();
     const nextCache = new Map<string, CachedMemoryFile>();
     const entries: IndexEntry[] = [];
     for (const info of infos) {
       let cached = this.fileCache.get(info.file);
       if (!cached || cached.mtimeMs !== info.mtimeMs || cached.size !== info.size) {
-        const record = readMemoryFile(info.file, info.scope);
+        const record = records.get(info.file) ?? null;
         if (!record) continue;
         const fields: Record<FieldKey, string[]> = {
           insight: tokenize(record.insight),
@@ -188,21 +265,33 @@ export class MemoryRetriever {
           room: tokenize(record.room),
           wing: tokenize(record.wing),
         };
-        const allTokens = [
-          ...new Set([
-            ...fields.insight,
-            ...fields.tags,
-            ...fields.verbatim,
-            ...fields.room,
-            ...fields.wing,
-          ]),
-        ];
+        const tf: Record<FieldKey, Map<string, number>> = {
+          insight: termFreqOf(fields.insight),
+          tags: termFreqOf(fields.tags),
+          verbatim: termFreqOf(fields.verbatim),
+          room: termFreqOf(fields.room),
+          wing: termFreqOf(fields.wing),
+        };
+        const allTokenSet = new Set([
+          ...fields.insight,
+          ...fields.tags,
+          ...fields.verbatim,
+          ...fields.room,
+          ...fields.wing,
+        ]);
         cached = {
           mtimeMs: info.mtimeMs,
           size: info.size,
           record,
           fields,
-          allTokens,
+          tf,
+          phraseText: {
+            insight: normalizePhrase(record.insight),
+            tagRoom: normalizePhrase(`${record.tags.join(' ')} ${record.room}`),
+            verbatim: normalizePhrase(record.verbatim),
+          },
+          allTokens: [...allTokenSet],
+          allTokenSet,
           updatedMs: Date.parse(record.updatedAt) || 0,
         };
       }
@@ -213,7 +302,10 @@ export class MemoryRetriever {
         size: info.size,
         record: cached.record,
         fields: cached.fields,
+        tf: cached.tf,
+        phraseText: cached.phraseText,
         allTokens: cached.allTokens,
+        allTokenSet: cached.allTokenSet,
         updatedMs: cached.updatedMs,
       });
     }
@@ -289,23 +381,58 @@ export class MemoryRetriever {
 
       const bm25 =
         weights.insight *
-          bm25For(entry.fields.insight, queryTokens, idx.df, total, idx.avgLen.insight) +
-        weights.tag * bm25For(entry.fields.tags, queryTokens, idx.df, total, idx.avgLen.tags) +
+          bm25For(
+            entry.tf.insight,
+            entry.fields.insight.length,
+            queryTokens,
+            idx.df,
+            total,
+            idx.avgLen.insight,
+          ) +
+        weights.tag *
+          bm25For(
+            entry.tf.tags,
+            entry.fields.tags.length,
+            queryTokens,
+            idx.df,
+            total,
+            idx.avgLen.tags,
+          ) +
         weights.verbatim *
-          bm25For(entry.fields.verbatim, queryTokens, idx.df, total, idx.avgLen.verbatim) +
-        weights.room * bm25For(entry.fields.room, queryTokens, idx.df, total, idx.avgLen.room) +
-        weights.wing * bm25For(entry.fields.wing, queryTokens, idx.df, total, idx.avgLen.wing);
+          bm25For(
+            entry.tf.verbatim,
+            entry.fields.verbatim.length,
+            queryTokens,
+            idx.df,
+            total,
+            idx.avgLen.verbatim,
+          ) +
+        weights.room *
+          bm25For(
+            entry.tf.room,
+            entry.fields.room.length,
+            queryTokens,
+            idx.df,
+            total,
+            idx.avgLen.room,
+          ) +
+        weights.wing *
+          bm25For(
+            entry.tf.wing,
+            entry.fields.wing.length,
+            queryTokens,
+            idx.df,
+            total,
+            idx.avgLen.wing,
+          );
       if (bm25 <= 0) continue;
 
-      // 短语精确命中（CJK 与英文均适用；长度 <2 不启用）
+      // 短语精确命中（CJK 与英文均适用；长度 <2 不启用；文本已预归一化）
       let phraseBoost = 1;
       if (phrase.length >= 2) {
-        const insightText = normalizePhrase(r.insight);
-        const tagText = normalizePhrase(`${r.tags.join(' ')} ${r.room}`);
-        const verbatimText = normalizePhrase(r.verbatim);
-        if (insightText.includes(phrase)) phraseBoost = 1.5;
-        else if (tagText.includes(phrase)) phraseBoost = 1.2;
-        else if (verbatimText.includes(phrase)) phraseBoost = 1.1;
+        if (entry.phraseText.insight.includes(phrase)) phraseBoost = 1.5;
+        else if (entry.phraseText.tagRoom.includes(phrase)) phraseBoost = 1.2;
+        else if (entry.phraseText.verbatim.includes(phrase)) phraseBoost = 1.1;
       }
 
       const importanceBoost = 1 + weights.importance * r.importance;
@@ -329,16 +456,16 @@ export class MemoryRetriever {
     const topScore = scored[0].score;
     const minScore = topScore * Math.max(0, weights.minScoreRatio);
     const selected: typeof scored = [];
-    const selectedTokens: string[][] = [];
+    const selectedTokens: Set<string>[] = [];
     const roomCounts = new Map<string, number>();
 
     for (const hit of scored) {
       if (hit.score < minScore) break; // 已降序：后续全部低于阈值
-      // 近重复去重：与已选记忆 token 重合度过高则跳过
+      // 近重复去重：与已选记忆 token 重合度过高则跳过（预计算 Set，避免每次重建）
       if (
         weights.dedupThreshold > 0 &&
         selectedTokens.some(
-          (tokens) => tokenOverlap(tokens, hit.entry.allTokens) >= weights.dedupThreshold,
+          (tokens) => overlapSets(tokens, hit.entry.allTokenSet) >= weights.dedupThreshold,
         )
       ) {
         continue;
@@ -349,7 +476,7 @@ export class MemoryRetriever {
         roomCounts.set(hit.entry.record.room, count + 1);
       }
       selected.push(hit);
-      selectedTokens.push(hit.entry.allTokens);
+      selectedTokens.push(hit.entry.allTokenSet);
       if (selected.length >= topK) break;
     }
 

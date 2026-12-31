@@ -118,8 +118,9 @@ function hkeyOf(root: RegistryRoot): number {
   return root === 'HKCU' ? HKEY_CURRENT_USER : HKEY_LOCAL_MACHINE;
 }
 
-/** 懒加载原生 DLL；仅 Windows + Bun 可用 */
-export async function initRegistryFfi(): Promise<boolean> {
+let initPromise: Promise<boolean> | null = null;
+
+async function loadRegistryFfi(): Promise<boolean> {
   if (process.platform !== 'win32') return false;
   if (advapi && shell32) return true;
   try {
@@ -219,6 +220,17 @@ export async function initRegistryFfi(): Promise<boolean> {
     kernel32 = null;
     return false;
   }
+}
+
+/** 懒加载原生 DLL；仅 Windows + Bun 可用；并发调用共享同一次加载，避免重复 dlopen */
+export async function initRegistryFfi(): Promise<boolean> {
+  if (process.platform !== 'win32') return false;
+  if (advapi && shell32 && kernel32) return true;
+  if (initPromise !== null) return initPromise;
+  initPromise = loadRegistryFfi().finally(() => {
+    initPromise = null;
+  });
+  return initPromise;
 }
 
 export function isRegistryFfiReady(): boolean {

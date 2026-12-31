@@ -11,6 +11,7 @@ import { Glob } from 'bun';
 
 import { t } from '../../../core/i18n';
 import { ServiceNames } from '../../../core/types';
+import { mapWithConcurrency } from '../../../utils/concurrency';
 import type { FilesysService } from '../../contracts';
 import { SYSTEM_SCOPE, systemRoot } from '../../filesys/roots';
 import { ScanCache } from '../shared/scan-cache';
@@ -214,16 +215,14 @@ export default {
 
     if (sortBy === 'mtime') {
       const mtimeCache = new Map<string, number>();
-      await Promise.all(
-        unique.map(async (e) => {
-          try {
-            const s = await stat(e.abs);
-            mtimeCache.set(e.rel, s.mtimeMs);
-          } catch {
-            mtimeCache.set(e.rel, 0);
-          }
-        }),
-      );
+      await mapWithConcurrency(unique, 32, async (e) => {
+        try {
+          const s = await stat(e.abs);
+          mtimeCache.set(e.rel, s.mtimeMs);
+        } catch {
+          mtimeCache.set(e.rel, 0);
+        }
+      });
       unique.sort((a, b) => (mtimeCache.get(b.rel) ?? 0) - (mtimeCache.get(a.rel) ?? 0));
     } else {
       unique.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));

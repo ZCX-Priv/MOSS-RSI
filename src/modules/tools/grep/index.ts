@@ -5,14 +5,16 @@
 // 引擎：shared/search-core 异步 walker（gitignore 剪枝 / 8KB 头二进制检测 / AbortSignal）。
 // 元数据见同目录 tool.json。
 
-import { statSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 
 import { Glob } from 'bun';
 
 import { t } from '../../../core/i18n';
 import { ServiceNames } from '../../../core/types';
+import { mapWithConcurrency } from '../../../utils/concurrency';
 import { stripBom } from '../../../utils/encoding';
+import { resolveWorkerEntry, WorkerPool } from '../../../utils/worker-pool';
 import type { FilesysService } from '../../contracts';
 import { SYSTEM_SCOPE, systemRoot } from '../../filesys/roots';
 import { ScanCache } from '../shared/scan-cache';
@@ -37,6 +39,27 @@ const MAX_LINE_DISPLAY = 500;
 const MAX_PATTERN_LENGTH = 500;
 /** files_with_matches 模式超出分页窗口后的额外缓冲（用于 mtime 排序近似） */
 const FILES_BUFFER = 500;
+/** grep worker 触发阈值：候选文件数 ≥64 时启用受控 worker 池（小搜索不付启动成本） */
+const GREP_WORKER_MIN_FILES = 64;
+const GREP_WORKER_BATCH = 16;
+let grepWorkerPool: WorkerPool | null = null;
+let grepWorkerUnavailable = false;
+
+function getGrepWorkerPool(): WorkerPool | null {
+  if (grepWorkerUnavailable) return null;
+  if (grepWorkerPool) return grepWorkerPool;
+  try {
+    const entry = resolveWorkerEntry(
+      'grep-worker.js',
+      fileURLToPath(new URL('./worker.ts', import.meta.url)),
+    );
+    grepWorkerPool = new WorkerPool(entry, { taskTimeoutMs: 120_000 });
+    return grepWorkerPool;
+  } catch {
+    grepWorkerUnavailable = true;
+    return null;
+  }
+}
 
 /** 预检正则是否可能灾难性回溯（嵌套量词如 (a+)+ / (a*)* 等），是则拒绝 */
 function isRiskyRegex(pattern: string): boolean {
@@ -62,6 +85,150 @@ function countNewlinesBefore(content: string, end: number): number {
 function truncateLine(line: string): string {
   if (line.length <= MAX_LINE_DISPLAY) return line;
   return line.slice(0, MAX_LINE_DISPLAY) + '...(truncated)';
+}
+
+export interface FileScanOptions {
+  pattern: string;
+  ignoreCase: boolean;
+  multiline: boolean;
+  outputMode: 'content' | 'files_with_matches' | 'count';
+  contextBefore: number;
+  contextAfter: number;
+  collectLimit: number;
+  displayBase: string;
+}
+
+export interface FileScanResult {
+  skippedLarge: boolean;
+  matched: { rel: string; abs: string } | null;
+  filesWithMatches: boolean;
+  matchCount: number;
+  lines: string[];
+}
+
+/** 单文件扫描（无共享可变状态，主线程并行 / worker 共用） */
+export async function scanFileForGrep(
+  rel: string,
+  abs: string,
+  opts: FileScanOptions,
+): Promise<FileScanResult> {
+  const empty: FileScanResult = {
+    skippedLarge: false,
+    matched: null,
+    filesWithMatches: false,
+    matchCount: 0,
+    lines: [],
+  };
+  let size: number;
+  try {
+    size = (await stat(abs)).size;
+  } catch {
+    return empty;
+  }
+  const sizeLimit = opts.multiline ? MAX_MULTILINE_FILE_SIZE : MAX_FILE_SIZE;
+  if (size > sizeLimit) {
+    return { ...empty, skippedLarge: opts.multiline };
+  }
+  try {
+    const head = await readFileHead(abs, 8192);
+    if (isBinaryBufferHead(head)) return empty;
+  } catch {
+    return empty;
+  }
+  let content: string;
+  try {
+    content = stripBom(await readFile(abs, 'utf8'));
+  } catch {
+    return empty;
+  }
+  const filePath = toDisplayPath(abs, opts.displayBase);
+
+  if (opts.multiline) {
+    const regex = new RegExp(opts.pattern, (opts.ignoreCase ? 'gi' : 'g') + 's');
+    const lines: string[] = [];
+    let matchCount = 0;
+    let mm: RegExpExecArray | null;
+    while ((mm = regex.exec(content)) !== null) {
+      matchCount++;
+      const lineNum = countNewlinesBefore(content, mm.index) + 1;
+      const firstLine = mm[0].split('\n')[0] ?? '';
+      lines.push(`${filePath}:${lineNum}:${truncateLine(firstLine)}`);
+      if (regex.lastIndex === mm.index) regex.lastIndex++;
+      if (lines.length >= opts.collectLimit) break;
+    }
+    return {
+      skippedLarge: false,
+      matched: null,
+      filesWithMatches: matchCount > 0,
+      matchCount,
+      lines,
+    };
+  }
+
+  const fileLines = content.split('\n');
+  const lineRegex = new RegExp(opts.pattern, opts.ignoreCase ? 'i' : '');
+
+  if (opts.outputMode === 'files_with_matches') {
+    for (let i = 0; i < fileLines.length; i++) {
+      if (lineRegex.test(fileLines[i])) {
+        return {
+          skippedLarge: false,
+          matched: { rel, abs },
+          filesWithMatches: true,
+          matchCount: 1,
+          lines: [],
+        };
+      }
+    }
+    return empty;
+  }
+
+  if (opts.outputMode === 'count') {
+    let count = 0;
+    for (let i = 0; i < fileLines.length; i++) {
+      if (lineRegex.test(fileLines[i])) count++;
+    }
+    if (count === 0) return empty;
+    return {
+      skippedLarge: false,
+      matched: null,
+      filesWithMatches: true,
+      matchCount: count,
+      lines: [`${filePath}:${count}`],
+    };
+  }
+
+  // content 模式
+  const useContext = opts.contextBefore > 0 || opts.contextAfter > 0;
+  const lines: string[] = [];
+  let lastEmitted = -1;
+  let emittedAny = false;
+  let matchCount = 0;
+  for (let i = 0; i < fileLines.length; i++) {
+    if (!lineRegex.test(fileLines[i])) continue;
+    if (!emittedAny) {
+      emittedAny = true;
+      lastEmitted = -1;
+    }
+    const from = Math.max(0, i - opts.contextBefore);
+    const to = Math.min(fileLines.length - 1, i + opts.contextAfter);
+    const start = Math.max(from, lastEmitted + 1);
+    if (useContext && lastEmitted >= 0 && start > lastEmitted + 1) lines.push('--');
+    for (let j = start; j <= to; j++) {
+      const sep = j === i ? ':' : '-';
+      lines.push(`${filePath}${sep}${j + 1}${sep}${truncateLine(fileLines[j])}`);
+    }
+    lastEmitted = to;
+    matchCount++;
+    if (lines.length >= opts.collectLimit) break;
+  }
+  return {
+    skippedLarge: false,
+    matched: null,
+    filesWithMatches: emittedAny,
+    matchCount,
+    lines,
+  };
 }
 
 interface GrepParams {
@@ -125,13 +292,12 @@ export default {
     const outputMode: 'content' | 'files_with_matches' | 'count' =
       p.outputMode === 'files_with_matches' || p.outputMode === 'count' ? p.outputMode : 'content';
 
-    let lineRegex: RegExp | null = null;
-    let multilineRegex: RegExp | null = null;
     try {
+      // 仅校验正则合法性（实际扫描由 scanFileForGrep 按文件创建独立正则，避免并发 lastIndex 竞争）
       if (multiline) {
-        multilineRegex = new RegExp(effectivePattern, (ignoreCase ? 'gi' : 'g') + 's');
+        new RegExp(effectivePattern, (ignoreCase ? 'gi' : 'g') + 's');
       } else {
-        lineRegex = new RegExp(effectivePattern, ignoreCase ? 'i' : '');
+        new RegExp(effectivePattern, ignoreCase ? 'i' : '');
       }
     } catch (err) {
       return {
@@ -213,7 +379,7 @@ export default {
 
     let pathIsFile = false;
     try {
-      pathIsFile = statSync(searchPath).isFile();
+      pathIsFile = (await stat(searchPath)).isFile();
     } catch {
       return {
         content: [
@@ -252,111 +418,63 @@ export default {
     const displayBase = !ctx.cwd || ctx.cwd === SYSTEM_SCOPE ? systemRoot() : ctx.cwd;
     const collectLimit = offset + maxResults;
 
-    const processFile = async (rel: string, abs: string): Promise<void> => {
-      filesScanned++;
+    const scanOpts: FileScanOptions = {
+      pattern: effectivePattern,
+      ignoreCase,
+      multiline,
+      outputMode,
+      contextBefore,
+      contextAfter,
+      collectLimit,
+      displayBase,
+    };
+    const useContext = contextBefore > 0 || contextAfter > 0;
 
-      let size: number;
-      try {
-        size = (await stat(abs)).size;
-      } catch {
-        return;
-      }
-      const sizeLimit = multiline ? MAX_MULTILINE_FILE_SIZE : MAX_FILE_SIZE;
-      if (size > sizeLimit) {
-        if (multiline) skippedLarge++;
-        return;
-      }
-
-      // 二进制检测：只读前 8KB（避免全量读入）
-      try {
-        const head = await readFileHead(abs, 8192);
-        if (isBinaryBufferHead(head)) return;
-      } catch {
-        return;
-      }
-
-      let content: string;
-      try {
-        content = stripBom(await readFile(abs, 'utf8'));
-      } catch {
-        return;
-      }
-
-      const filePath = toDisplayPath(abs, displayBase);
-
-      if (multilineRegex) {
-        // ---- multiline：整文件 exec，行号取匹配起始行 ----
-        let mm: RegExpExecArray | null;
-        let fileHadMatch = false;
-        multilineRegex.lastIndex = 0;
-        while ((mm = multilineRegex.exec(content)) !== null) {
-          if (!fileHadMatch) {
-            fileHadMatch = true;
-            filesWithMatches++;
-          }
-          const lineNum = countNewlinesBefore(content, mm.index) + 1;
-          const firstLine = mm[0].split('\n')[0] ?? '';
-          totalMatches++;
-          lines.push(`${filePath}:${lineNum}:${truncateLine(firstLine)}`);
-          if (multilineRegex.lastIndex === mm.index) multilineRegex.lastIndex++; // 零宽匹配防死循环
-          if (lines.length >= collectLimit) break;
-        }
-        return;
-      }
-
-      const fileLines = content.split('\n');
-
-      if (outputMode === 'files_with_matches') {
-        // ---- 只定位文件：首命中即停 ----
-        for (let i = 0; i < fileLines.length; i++) {
-          if (lineRegex!.test(fileLines[i])) {
+    /** 合并一批扫描结果（保持顺序）；返回 false 表示达到收集窗口应停止 */
+    const applyResults = (results: FileScanResult[]): boolean => {
+      for (const result of results) {
+        filesScanned++;
+        if (result.skippedLarge) skippedLarge++;
+        if (outputMode === 'files_with_matches') {
+          if (result.matched) {
             filesWithMatches++;
             totalMatches++;
-            matchedFiles.push({ rel, abs });
-            return;
+            matchedFiles.push(result.matched);
+          }
+        } else if (outputMode === 'count') {
+          if (result.filesWithMatches) filesWithMatches++;
+          totalMatches += result.matchCount;
+          if (result.lines.length > 0) lines.push(...result.lines);
+        } else {
+          if (result.filesWithMatches) filesWithMatches++;
+          totalMatches += result.matchCount;
+          if (result.lines.length > 0) {
+            if (useContext && lines.length > 0) lines.push('--'); // 文件间分隔
+            lines.push(...result.lines);
           }
         }
-        return;
+        if (lines.length >= collectLimit) {
+          lines.length = collectLimit;
+          stoppedEarly = true;
+          return false;
+        }
+        if (
+          outputMode === 'files_with_matches' &&
+          matchedFiles.length >= collectLimit + FILES_BUFFER
+        ) {
+          stoppedEarly = true;
+          return false;
+        }
       }
+      return true;
+    };
 
-      if (outputMode === 'count') {
-        // ---- 每文件匹配行计数（数完整个文件） ----
-        let count = 0;
-        for (let i = 0; i < fileLines.length; i++) {
-          if (lineRegex!.test(fileLines[i])) count++;
-        }
-        if (count > 0) {
-          filesWithMatches++;
-          totalMatches += count;
-          lines.push(`${filePath}:${count}`);
-        }
-        return;
-      }
-
-      // ---- content 模式（含上下文行；启用上下文时块间/文件间 `--` 分隔、重叠合并；无上下文保持纯行格式） ----
-      const useContext = contextBefore > 0 || contextAfter > 0;
-      let lastEmitted = -1; // 0-based 最后已输出行号
-      let emittedAny = false;
-      for (let i = 0; i < fileLines.length; i++) {
-        if (!lineRegex!.test(fileLines[i])) continue;
-        if (!emittedAny) {
-          emittedAny = true;
-          filesWithMatches++;
-          if (useContext && lines.length > 0) lines.push('--'); // 文件间分隔
-          lastEmitted = -1; // 新文件行号空间
-        }
-        const from = Math.max(0, i - contextBefore);
-        const to = Math.min(fileLines.length - 1, i + contextAfter);
-        const start = Math.max(from, lastEmitted + 1);
-        if (useContext && lastEmitted >= 0 && start > lastEmitted + 1) lines.push('--'); // 同文件内跳行分隔
-        for (let j = start; j <= to; j++) {
-          const sep = j === i ? ':' : '-';
-          lines.push(`${filePath}${sep}${j + 1}${sep}${truncateLine(fileLines[j])}`);
-        }
-        lastEmitted = to;
-        totalMatches++;
-        if (lines.length >= collectLimit) break;
-      }
+    /** 主线程并行扫描一批文件并按输入顺序合并 */
+    const runBatch = async (batch: Array<{ rel: string; abs: string }>): Promise<boolean> => {
+      const results = await mapWithConcurrency(batch, 8, (entry) =>
+        scanFileForGrep(entry.rel, entry.abs, scanOpts),
+      );
+      return applyResults(results);
     };
 
     /** glob 文件过滤（ripgrep -g 语义：无 '/' 的模式额外匹配 basename） */
@@ -372,7 +490,7 @@ export default {
     };
 
     if (pathIsFile) {
-      await processFile('', searchPath);
+      await runBatch([{ rel: '', abs: searchPath }]);
     } else {
       // ---- 缓存枚举（grep 专属文件列表缓存；跳过重复目录遍历）----
       let cachedFiles: Array<{ rel: string; abs: string }> | null = null;
@@ -391,24 +509,37 @@ export default {
 
       try {
         if (cachedFiles) {
-          // 缓存枚举路径：内存列表过滤 + 处理
-          for (const entry of cachedFiles) {
-            if (ctx.signal?.aborted) break;
-            if (!filePassesFilters(entry.rel)) continue;
-            await processFile(entry.rel, entry.abs);
-            if (lines.length >= collectLimit) {
-              stoppedEarly = true;
-              break;
+          // 缓存枚举路径：过滤后按批扫描；大搜索走受控 worker 池，小搜索/失败回退主线程并行
+          const filtered = cachedFiles.filter((entry) => filePassesFilters(entry.rel));
+          let index = 0;
+          let workerFailed = false;
+          const pool = filtered.length >= GREP_WORKER_MIN_FILES ? getGrepWorkerPool() : null;
+          if (pool) {
+            for (; index < filtered.length; index += GREP_WORKER_BATCH) {
+              if (ctx.signal?.aborted) break;
+              const chunk = filtered.slice(index, index + GREP_WORKER_BATCH);
+              try {
+                const results = await pool.run<
+                  { files: Array<{ rel: string; abs: string }>; opts: FileScanOptions },
+                  FileScanResult[]
+                >({ files: chunk, opts: scanOpts });
+                if (!applyResults(results)) break;
+              } catch {
+                workerFailed = true;
+                break;
+              }
             }
-            if (
-              outputMode === 'files_with_matches' &&
-              matchedFiles.length >= collectLimit + FILES_BUFFER
-            ) {
-              stoppedEarly = true;
-              break;
+          }
+          if (!stoppedEarly && !ctx.signal?.aborted && (workerFailed || !pool)) {
+            for (; index < filtered.length; index += 8) {
+              if (ctx.signal?.aborted) break;
+              const keepGoing = await runBatch(filtered.slice(index, index + 8));
+              if (!keepGoing) break;
             }
           }
         } else {
+          // 流式遍历：攒满 8 个候选并行扫描，保持结果顺序
+          let batch: Array<{ rel: string; abs: string }> = [];
           for await (const entry of walkFiles(searchPath, {
             signal: ctx.signal,
             noIgnore,
@@ -416,19 +547,15 @@ export default {
           })) {
             if (ctx.signal?.aborted) break;
             if (!filePassesFilters(entry.rel)) continue;
-            await processFile(entry.rel, entry.abs);
-            // 提前终止：输出行数/命中文件数达收集窗口（count 模式 totalMatches 为部分和，见 metadata）
-            if (lines.length >= collectLimit) {
-              stoppedEarly = true;
-              break;
+            batch.push({ rel: entry.rel, abs: entry.abs });
+            if (batch.length >= 8) {
+              const keepGoing = await runBatch(batch);
+              batch = [];
+              if (!keepGoing) break;
             }
-            if (
-              outputMode === 'files_with_matches' &&
-              matchedFiles.length >= collectLimit + FILES_BUFFER
-            ) {
-              stoppedEarly = true;
-              break;
-            }
+          }
+          if (batch.length > 0 && !stoppedEarly && !ctx.signal?.aborted) {
+            await runBatch(batch);
           }
         }
       } catch (err) {
@@ -445,15 +572,13 @@ export default {
     // ---- files_with_matches：mtime 降序排序（最近修改优先） ----
     if (outputMode === 'files_with_matches') {
       const mtimeCache = new Map<string, number>();
-      await Promise.all(
-        matchedFiles.map(async (f) => {
-          try {
-            mtimeCache.set(f.abs, (await stat(f.abs)).mtimeMs);
-          } catch {
-            mtimeCache.set(f.abs, 0);
-          }
-        }),
-      );
+      await mapWithConcurrency(matchedFiles, 32, async (f) => {
+        try {
+          mtimeCache.set(f.abs, (await stat(f.abs)).mtimeMs);
+        } catch {
+          mtimeCache.set(f.abs, 0);
+        }
+      });
       matchedFiles.sort((a, b) => (mtimeCache.get(b.abs) ?? 0) - (mtimeCache.get(a.abs) ?? 0));
     }
 

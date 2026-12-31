@@ -63,15 +63,25 @@ function collectTopFence(
   return { body, closed: false, nextIndex: lines.length - 1 };
 }
 
+export interface SplitBlocksMeta {
+  blocks: RenderBlock[];
+  /** 最后一个「安全分块边界」的字符偏移（此位置之前全部是已闭合块，可跨流式增量复用） */
+  safeOffset: number;
+  /** safeOffset 之前的块数量 */
+  safeBlockCount: number;
+  /** 本次扫描的输入文本 */
+  text: string;
+}
+
 /**
- * 把 markdown 文本切成块序列。
+ * 把 markdown 文本切成块序列（带安全边界元数据，供流式增量复用）。
  *
  * closed 语义：块结束由空行分隔 → true；块到达文本末尾 → false（活跃块，可能继续增长）。
  * 顶层围栏块：raw 为围栏内部代码体，fenceLang 为 info 首词；流式未闭合时 closed=false。
  */
-export function splitBlocks(text: string): RenderBlock[] {
+export function splitBlocksWithMeta(text: string): SplitBlocksMeta {
   const blocks: RenderBlock[] = [];
-  if (!text) return blocks;
+  if (!text) return { blocks, safeOffset: 0, safeBlockCount: 0, text };
 
   const lines = text.split('\n');
   let current: string[] = [];
@@ -79,6 +89,9 @@ export function splitBlocks(text: string): RenderBlock[] {
   let fenceChar = '`';
   let mathOpen = false; // 块内 $$ 计数为奇（跨行数学未闭合）
   let inBlock = false;
+  let safeOffset = 0;
+  let safeBlockCount = 0;
+  let lineOffset = 0;
 
   const flush = (closed: boolean) => {
     if (current.length === 0) return;
@@ -89,10 +102,16 @@ export function splitBlocks(text: string): RenderBlock[] {
   };
 
   for (let i = 0; i < lines.length; i++) {
-    const line = stripCr(lines[i]);
+    const rawLine = lines[i];
+    const line = stripCr(rawLine);
+    const lineStart = lineOffset;
+    lineOffset += rawLine.length + 1; // 下一行起点（split('\n') 消费掉换行符）
 
     if (isBlank(line) && !inFence && !mathOpen) {
       flush(true);
+      // 空行之后是干净的块边界：此位置之前的内容在 append-only 流中永不再变化
+      safeOffset = Math.min(text.length, lineOffset);
+      safeBlockCount = blocks.length;
       continue;
     }
 
@@ -112,7 +131,16 @@ export function splitBlocks(text: string): RenderBlock[] {
             closed: fence.closed,
             fenceLang: info.split(/\s+/)[0] ?? '',
           });
+          // 跳过围栏体行时同步推进偏移
+          for (let j = i + 1; j <= fence.nextIndex && j < lines.length; j++) {
+            lineOffset += lines[j].length + 1;
+          }
           i = fence.nextIndex;
+          // 围栏闭合且后面有换行时，围栏本身也构成安全边界（后续追加不会改它）
+          if (fence.closed) {
+            safeOffset = Math.min(text.length, lineOffset);
+            safeBlockCount = blocks.length;
+          }
           continue;
         }
       }
@@ -146,9 +174,53 @@ export function splitBlocks(text: string): RenderBlock[] {
     if (countDollarDollar(line) % 2 === 1) {
       mathOpen = !mathOpen;
     }
+    // lineStart 仅用于说明偏移推进；避免未使用变量告警
+    void lineStart;
   }
 
   // 文本末尾的块 = 活跃块
   flush(false);
-  return blocks;
+  return { blocks, safeOffset, safeBlockCount, text };
+}
+
+/** 兼容旧调用：只返回块序列 */
+export function splitBlocks(text: string): RenderBlock[] {
+  return splitBlocksWithMeta(text).blocks;
+}
+
+/**
+ * 流式增量分块：append-only 文本只扫描最后一个安全边界之后的尾部，
+ * 复用之前已闭合的块对象（React.memo 引用稳定，不会重渲染历史块）。
+ * 非 append 变化（撤回/重载/编辑）自动回退全量分块。
+ */
+export function splitBlocksIncremental(
+  text: string,
+  prev: SplitBlocksMeta | null,
+): SplitBlocksMeta {
+  if (
+    prev &&
+    prev.safeOffset > 0 &&
+    text.length >= prev.text.length &&
+    text.startsWith(prev.text)
+  ) {
+    const prefixBlocks = prev.blocks.slice(0, prev.safeBlockCount);
+    const suffix = text.slice(prev.safeOffset);
+    if (suffix === '') {
+      // 文本未变（或仅空追加）：直接复用，不扫描
+      return prev;
+    }
+    const tail = splitBlocksWithMeta(suffix);
+    const blocks: RenderBlock[] = prefixBlocks.slice();
+    const base = blocks.length;
+    for (const block of tail.blocks) {
+      blocks.push({ ...block, index: base + block.index });
+    }
+    return {
+      blocks,
+      safeOffset: prev.safeOffset + tail.safeOffset,
+      safeBlockCount: base + tail.safeBlockCount,
+      text,
+    };
+  }
+  return splitBlocksWithMeta(text);
 }

@@ -1,3 +1,4 @@
+// UI/WebUI/src/store/side-chat-ui.test.ts
 // 侧边对话 UI 状态单测：首次关闭询问 / 已保留后静默关闭 / 左侧高亮覆盖与右栏联动
 // 运行：bun test UI/WebUI/src/store/side-chat-ui.test.ts
 

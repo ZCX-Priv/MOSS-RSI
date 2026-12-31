@@ -3,7 +3,7 @@
 // v2 API：new PDFParse({ data }) → getText(params) → destroy()
 // 注意：destroy() 必须在 finally 中调用，释放 pdfjs worker 句柄避免内存泄漏。
 
-import { readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 
 import type { ToolResult } from '../../types';
 
@@ -41,12 +41,12 @@ interface PdfParseModule {
  * @param path PDF 文件绝对路径
  * @param pages 可选页码范围，如 "1-5" 或 "3"
  */
-export async function readPdf(path: string, pages?: string): Promise<ToolResult> {
+export async function readPdf(path: string, pages?: string, buffer?: Buffer): Promise<ToolResult> {
   // 动态 import v2 模块（命名导出 PDFParse 类）
   const mod = (await import('pdf-parse')) as PdfParseModule;
-  const buf = readFileSync(path);
-  // Buffer → Uint8Array（v2 的 data 参数类型要求 TypedArray）
-  const data = new Uint8Array(buf);
+  const buf = buffer ?? (await readFile(path));
+  // Buffer → Uint8Array 视图（复用已读 buffer，避免整份复制；v2 的 data 参数类型要求 TypedArray）
+  const data = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
   const parser = new mod.PDFParse({ data });
 
   try {

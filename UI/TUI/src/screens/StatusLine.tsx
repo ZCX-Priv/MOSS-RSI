@@ -27,11 +27,7 @@ import {
 import { GoalStatusChip } from '../components/GoalTodoPanel';
 import { formatClock } from '../trajectory/format';
 import { type BackgroundJobState, formatJobDuration } from '../view/jobs';
-import type {
-  TuiStatusFieldEntry,
-  TuiStatusFieldSlot,
-  TuiStatusFieldTone,
-} from '../view/status';
+import type { TuiStatusFieldEntry, TuiStatusFieldSlot, TuiStatusFieldTone } from '../view/status';
 
 /** 为打桩通道提供的稳定回退：验证/复现装置用早于 jobs 字段的
  *  部分通道字面量渲染真实 Chat。 */

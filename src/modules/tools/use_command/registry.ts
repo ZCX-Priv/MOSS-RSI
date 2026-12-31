@@ -9,10 +9,12 @@
 
 import * as nodeFs from 'node:fs';
 import { type FSWatcher, watch } from 'node:fs';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { t } from '../../../core/i18n';
 import type { ConfigService, Environment, EventBus, Logger } from '../../../core/types';
+import { DEFAULT_IO_CONCURRENCY, mapWithConcurrency } from '../../../utils/concurrency';
 import { splitFrontMatter } from '../shared/frontmatter';
 
 /** 命令名合法性（与 skill 命名规则一致） */
@@ -45,6 +47,10 @@ export interface CommandRegistry {
   unregister(name: string): void;
   get(name: string): Command | null;
   list(): Command[];
+  /** 初始加载完成信号（未完成时 list() 可能为空） */
+  whenReady(): Promise<void>;
+  /** 初始加载是否已完成 */
+  isReady(): boolean;
   /** 启用状态（实时读 config.commands[name].enabled，缺省 true） */
   isEnabled(name: string): boolean;
   /** 热重载：文件存在则替换，不存在则移除 */
@@ -97,6 +103,30 @@ class CommandRegistryImpl implements CommandRegistry {
 
   list(): Command[] {
     return Array.from(this.commands.values());
+  }
+
+  private readyPromise: Promise<void> = Promise.resolve();
+  private ready = true;
+
+  setReadyPromise(promise: Promise<void>): void {
+    this.ready = false;
+    this.readyPromise = promise;
+    void promise.then(
+      () => {
+        this.ready = true;
+      },
+      () => {
+        this.ready = true;
+      },
+    );
+  }
+
+  whenReady(): Promise<void> {
+    return this.readyPromise;
+  }
+
+  isReady(): boolean {
+    return this.ready;
   }
 
   isEnabled(name: string): boolean {
@@ -159,9 +189,8 @@ function fileExists(path: string): boolean {
   }
 }
 
-/** 解析 command 文件：<name>.md（文件名即命令名） */
-export function parseCommandFile(filePath: string): Command | null {
-  const raw = readFileSync(filePath, 'utf8');
+/** 解析 command 文本（纯函数，同步/异步读取共用） */
+function parseCommandText(raw: string, filePath: string): Command | null {
   const { frontMatter, body } = splitFrontMatter(raw);
   // 文件名（去扩展名）即命令名
   const seg = filePath.replace(/\\/g, '/').split('/').pop() ?? '';
@@ -185,6 +214,11 @@ export function parseCommandFile(filePath: string): Command | null {
     prompt: body.trim(),
     sourceFile: filePath,
   };
+}
+
+/** 解析 command 文件：<name>.md（文件名即命令名） */
+export function parseCommandFile(filePath: string): Command | null {
+  return parseCommandText(readFileSync(filePath, 'utf8'), filePath);
 }
 
 /**
@@ -222,17 +256,53 @@ export function createCommandRegistry(
     return reg;
   }
 
-  // 加载与热重载监听延迟到空闲（启动路径只返回空注册表；斜杠命令不影响首条对话）
-  setTimeout(() => {
-    loadCommandsFromDirSync(reg, dir, logger);
-    startWatch(reg, dir, logger, eventBus).catch((err) => {
+  // 异步加载（首个 await 即让出事件循环，不阻塞启动路径）；暴露 ready 供列表/引导接口等待
+  const ready = (async (): Promise<void> => {
+    await loadCommandsFromDirAsync(reg, dir, logger);
+    await startWatch(reg, dir, logger, eventBus).catch((err) => {
       logger.debug(t('tools.commandDirWatchUnavailable'), {
         error: err instanceof Error ? err.message : String(err),
       });
     });
-  }, 500);
+  })();
+  reg.setReadyPromise(ready);
 
   return reg;
+}
+
+async function loadCommandsFromDirAsync(
+  reg: CommandRegistry,
+  dir: string,
+  logger: Logger,
+): Promise<void> {
+  let entries: string[];
+  try {
+    entries = await readdir(dir);
+  } catch {
+    return;
+  }
+  const mdEntries = entries.filter((entry) => entry.endsWith('.md'));
+  const parsed = await mapWithConcurrency(
+    mdEntries,
+    DEFAULT_IO_CONCURRENCY,
+    async (entry): Promise<{ full: string; cmd: Command } | null> => {
+      const full = join(dir, entry);
+      try {
+        if (!(await stat(full)).isFile()) return null;
+        const raw = await readFile(full, 'utf8');
+        const cmd = parseCommandText(raw, full);
+        return cmd ? { full, cmd } : null;
+      } catch (err) {
+        logger.warn(t('tools.loadCommandFailed', { file: full }), {
+          error: err instanceof Error ? err.message : String(err),
+        });
+        return null;
+      }
+    },
+  );
+  for (const item of parsed) {
+    if (item) reg.reloadBySourceFile(item.full, item.cmd);
+  }
 }
 
 function loadCommandsFromDirSync(reg: CommandRegistry, dir: string, logger: Logger): void {

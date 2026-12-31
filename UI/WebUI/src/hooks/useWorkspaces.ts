@@ -6,6 +6,7 @@ import { useCallback, useEffect } from 'react';
 
 import { api } from '../api/http';
 import { wsClient } from '../api/ws';
+import { loadBootstrap } from '../lib/bootstrap';
 import { runWhenIdle } from '../lib/idle';
 import { withRetry } from '../lib/retry';
 import { useStore } from '../store';
@@ -14,7 +15,7 @@ export function useWorkspaces() {
   const setWorkspaces = useStore((s) => s.setWorkspaces);
   const setCurrentWorkspace = useStore((s) => s.setCurrentWorkspace);
 
-  const load = useCallback(async () => {
+  const loadFromApi = useCallback(async () => {
     try {
       const { workspaces } = await withRetry(() => api.listWorkspaces());
       setWorkspaces(workspaces);
@@ -23,6 +24,16 @@ export function useWorkspaces() {
     }
   }, [setWorkspaces]);
 
+  const load = useCallback(async () => {
+    const snapshot = await loadBootstrap();
+    const bootstrapWorkspaces = snapshot?.payload.workspaces;
+    if (bootstrapWorkspaces) {
+      setWorkspaces(bootstrapWorkspaces.workspaces);
+      return;
+    }
+    await loadFromApi();
+  }, [loadFromApi, setWorkspaces]);
+
   useEffect(() => {
     // 首屏非关键：空闲时再拉，避免与消息/任务列表争抢
     runWhenIdle(() => void load());
@@ -30,11 +41,11 @@ export function useWorkspaces() {
       if (msg.type !== 'resources.changed') return;
       const payload = msg.payload as { kind?: string } | undefined;
       if (payload?.kind === 'workspace' || payload?.kind === 'skill') {
-        void load();
+        void loadFromApi();
       }
     });
     return unsub;
-  }, [load]);
+  }, [load, loadFromApi]);
 
   return {
     workspaces: useStore((s) => s.workspaces),

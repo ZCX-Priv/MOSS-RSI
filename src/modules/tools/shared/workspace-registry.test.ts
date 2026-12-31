@@ -213,4 +213,20 @@ describe('workspace-registry', () => {
     expect(registry.prompt('../../etc/passwd')).toBeNull();
     expect(registry.docsRoot('../../etc')).toBeNull();
   });
+
+  it('rescanAsync 感知外部新增工作台与图标版本变化', async () => {
+    const dirA = writeWorkspace('ws-a', false);
+    const registry = createWorkspaceRegistry(makeEnv(root), logger);
+    await registry.rescanAsync();
+    expect(registry.list().map((entry) => entry.id)).toEqual(['ws-a']);
+    expect(registry.get('ws-a')?.iconVersion).toBe(0);
+
+    writeFileSync(join(dirA, 'icon.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    writeWorkspace('ws-b', true);
+    await registry.rescanAsync();
+    const ids = registry.list().map((entry) => entry.id);
+    expect(ids.sort()).toEqual(['ws-a', 'ws-b']);
+    expect(registry.get('ws-a')?.iconVersion).toBeGreaterThan(0);
+    expect(registry.get('ws-b')?.installed).toBe(true);
+  });
 });

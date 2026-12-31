@@ -58,7 +58,7 @@ export function createMemoryTreeHandler(services: ServicesLike): RouteHandler {
   return async (req: HttpRequest): Promise<HttpResponse> => {
     const engine = resolveEngine(services);
     if (!engine) return { status: 503, body: { error: 'memory engine unavailable' } };
-    return { status: 200, body: engine.palaceTree(cwdFromQuery(req)) };
+    return { status: 200, body: await engine.palaceTreeAsync(cwdFromQuery(req)) };
   };
 }
 
@@ -86,14 +86,14 @@ export function createListMemoryHandler(services: ServicesLike): RouteHandler {
     let items;
     if (q !== '') {
       // BM25 检索优先（带相关度分数供 UI 展示）；无结果回退关键词包含
-      const searched = engine.searchScored(cwd, q, metaFilter, limit);
+      const searched = await engine.searchScoredAsync(cwd, q, metaFilter, limit);
       items =
         searched.length > 0
           ? searched.map((hit) => ({ ...hit, score: Math.round(hit.score * 1000) / 1000 }))
-          : engine.searchContains(cwd, q, metaFilter).slice(0, limit);
+          : (await engine.searchContainsAsync(cwd, q, metaFilter)).slice(0, limit);
     } else {
       // 无查询：枚举全量记忆（全局 ∪ 项目），按元数据过滤后 updatedAt 降序
-      items = engine.listMemories(cwd, metaFilter, limit);
+      items = await engine.listMemoriesAsync(cwd, metaFilter, limit);
     }
     return { status: 200, body: { items, count: items.length } };
   };
@@ -115,7 +115,7 @@ export function createCreateMemoryHandler(services: ServicesLike): RouteHandler 
     }
     try {
       const cwd = cwdFromQuery(req);
-      const record = engine.save(cwd, {
+      const record = await engine.saveAsync(cwd, {
         wing:
           typeof body.wing === 'string' && body.wing !== '' ? body.wing : engine.currentWing(cwd),
         room,
@@ -146,7 +146,7 @@ export function createGetMemoryHandler(services: ServicesLike): RouteHandler {
     if (!id) return { status: 400, body: { error: 'id required' } };
     const engine = resolveEngine(services);
     if (!engine) return { status: 503, body: { error: 'memory engine unavailable' } };
-    const record = engine.get(cwdFromQuery(req), id);
+    const record = await engine.getAsync(cwdFromQuery(req), id);
     if (!record) return { status: 404, body: { error: 'memory not found' } };
     return { status: 200, body: record };
   };
@@ -162,7 +162,7 @@ export function createUpdateMemoryHandler(services: ServicesLike): RouteHandler 
     const hall = parseHall(body.hall);
     try {
       const cwd = cwdFromQuery(req);
-      const record = engine.update(cwd, id, {
+      const record = await engine.updateAsync(cwd, id, {
         ...(typeof body.room === 'string' ? { room: body.room } : {}),
         ...(hall ? { hall } : {}),
         ...(typeof body.verbatim === 'string' ? { verbatim: body.verbatim } : {}),
@@ -190,7 +190,7 @@ export function createDeleteMemoryHandler(services: ServicesLike): RouteHandler 
     if (!id) return { status: 400, body: { error: 'id required' } };
     const engine = resolveEngine(services);
     if (!engine) return { status: 503, body: { error: 'memory engine unavailable' } };
-    const ok = engine.delete(cwdFromQuery(req), id);
+    const ok = await engine.deleteAsync(cwdFromQuery(req), id);
     if (!ok) return { status: 404, body: { error: 'memory not found' } };
     return { status: 200, body: { ok: true } };
   };
@@ -204,7 +204,7 @@ export function createClearMemoryHandler(services: ServicesLike): RouteHandler {
     const cwd = url.searchParams.get('cwd') || process.cwd();
     const raw = url.searchParams.get('scope');
     const scope: 'all' | 'global' | 'project' = raw === 'global' || raw === 'project' ? raw : 'all';
-    const removed = engine.clear(cwd, scope);
+    const removed = await engine.clearAsync(cwd, scope);
     return { status: 200, body: { ok: true, removed } };
   };
 }

@@ -34,11 +34,23 @@ import {
 import { dirname, join, relative, sep } from 'node:path';
 
 import type { Environment } from '../../../core/types';
+import { DEFAULT_STAT_CONCURRENCY, mapWithConcurrency } from '../../../utils/concurrency';
 
 /** 是否已执行过本次进程内的播种检查（幂等加速；stat 代价低，但避免重复日志/IO） */
 let seeded = false;
 /** 异步播种进行中：同步调用方据此直接视为已播种，避免并发重复劳动 */
 let seedingInProgress = false;
+/**
+ * 首次全量复制（dest 不存在时的 cp）进行中。
+ * 此时用户目录只包含部分文件，读取方（工作台注册表等）应回退到只读的包内目录，
+ * 避免扫描到半成品数据或为重复 IO 付费；复制完成后该标记立即复位。
+ */
+let initialCopyInProgress = false;
+
+/** 首次全量复制是否进行中（供只读注册表在播种窗口内回退包内不可变数据） */
+export function isAgentInitialCopyInProgress(): boolean {
+  return initialCopyInProgress;
+}
 
 /** 已知旧版种子内容指纹（relpath → sha256 列表）。 */
 const LEGACY_MAIN_SYSTEM_HASHES: ReadonlyArray<string> = [
@@ -129,6 +141,11 @@ interface SeedManifest {
   files: Record<string, string>;
   /** v2：每个文件的源/目标 stat 快照（缺失则退化为全量哈希比对） */
   stats?: Record<string, SeedFileStat>;
+  /**
+   * 源目录轻量签名（relpath + size + mtimeMs 的 sha256）。
+   * 命中且用户目录存在时跳过全量 stat/哈希比对，避免首条消息/启动被 4MB 级提示词播种阻塞。
+   */
+  sourceSignature?: string;
 }
 
 function isSeedFileStat(value: unknown): value is SeedFileStat {
@@ -419,6 +436,9 @@ function parseManifest(rawText: string): SeedManifest {
         version: raw.version === 2 ? 2 : 1,
         files: raw.files as Record<string, string>,
         ...(Object.keys(stats).length > 0 ? { stats } : {}),
+        ...(typeof raw.sourceSignature === 'string'
+          ? { sourceSignature: raw.sourceSignature }
+          : {}),
       };
     }
   } catch {
@@ -489,6 +509,39 @@ function writeManifest(manifestPath: string, manifest: SeedManifest): void {
   }
 }
 
+/** 源目录轻量签名：只 stat，不读内容 */
+function computeSourceSignature(src: string): string {
+  const files = listFilesRecursive(src).sort();
+  const parts: string[] = [];
+  for (const file of files) {
+    try {
+      const st = statSync(file);
+      parts.push(`${relative(src, file).split(sep).join('/')}:${st.size}:${st.mtimeMs}`);
+    } catch {
+      // 单项失败忽略
+    }
+  }
+  return sha256(Buffer.from(parts.join('|'), 'utf8'));
+}
+
+async function computeSourceSignatureAsync(src: string): Promise<string> {
+  const files = (await listFilesRecursiveAsync(src)).sort();
+  const entries = await mapWithConcurrency(
+    files,
+    DEFAULT_STAT_CONCURRENCY,
+    async (file): Promise<string | null> => {
+      try {
+        const st = await stat(file);
+        return `${relative(src, file).split(sep).join('/')}:${st.size}:${st.mtimeMs}`;
+      } catch {
+        // 单项失败忽略
+        return null;
+      }
+    },
+  );
+  return sha256(Buffer.from(entries.filter((e): e is string => e !== null).join('|'), 'utf8'));
+}
+
 /** 清理用户目录中已废弃的种子路径（幂等；单项失败不阻断，下次启动重试） */
 function cleanupDeprecatedSeedPaths(dest: string): void {
   for (const rel of DEPRECATED_SEED_PATHS) {
@@ -515,6 +568,15 @@ export function seedBuiltinAgentPrompts(env: Environment): boolean {
       seeded = true;
       return false;
     }
+    const sourceSignature = computeSourceSignature(src);
+    const manifestPath = join(dest, MANIFEST_FILE);
+    if (existsSync(dest)) {
+      const existing = readManifest(manifestPath);
+      if (existing.sourceSignature === sourceSignature && Object.keys(existing.files).length > 0) {
+        seeded = true;
+        return true;
+      }
+    }
     // 旧布局迁移在清理废弃路径之后执行，避免把历史误放入 main 子目录的内容搬进新布局
     if (!existsSync(dest)) {
       // 首次初始化：全量复制 + 记录 manifest
@@ -530,7 +592,9 @@ export function seedBuiltinAgentPrompts(env: Environment): boolean {
         try {
           const srcStat = statSync(file);
           const dstStat = statSync(join(dest, ...rel.split('/')));
-          files[rel] = sha256(readFileSync(file));
+          // 首次播种只复制 + stat，不读内容算哈希：4MB/245 文件全量 sha256 会阻塞启动/首条消息；
+          // 后续源签名变化时才按需计算哈希比对。
+          files[rel] = '';
           stats[rel] = {
             srcSize: srcStat.size,
             srcMtimeMs: srcStat.mtimeMs,
@@ -541,7 +605,12 @@ export function seedBuiltinAgentPrompts(env: Environment): boolean {
           // 单项失败忽略
         }
       }
-      writeManifest(join(dest, MANIFEST_FILE), { version: 2, files, stats });
+      writeManifest(join(dest, MANIFEST_FILE), {
+        version: 2,
+        files,
+        stats,
+        sourceSignature,
+      });
       seeded = true;
       return true;
     }
@@ -550,7 +619,6 @@ export function seedBuiltinAgentPrompts(env: Environment): boolean {
     cleanupDeprecatedSeedPaths(dest);
     migrateLegacyPromptLayout(dest);
     migrateLegacyPtcPrompt(dest);
-    const manifestPath = join(dest, MANIFEST_FILE);
     const oldManifest = readManifest(manifestPath);
     const previousFiles = remapLegacyManifest(oldManifest.files);
     const previousStats = oldManifest.stats ?? {};
@@ -598,7 +666,18 @@ export function seedBuiltinAgentPrompts(env: Environment): boolean {
       } else {
         const seededHash = previousFiles[rel];
         const legacyHashes = LEGACY_SEED_HASHES[rel];
-        if (targetHash === seededHash || (legacyHashes && legacyHashes.includes(targetHash))) {
+        // 首次播种为省哈希写入空前缀（''）：此时若目标 stat 仍与播种时一致，
+        // 可判定用户未修改 → 允许随内置源升级；目标 stat 变了则保守保留用户内容。
+        const targetUnchangedSinceSeed =
+          prevStat !== undefined &&
+          dstStat !== null &&
+          dstStat.size === prevStat.dstSize &&
+          dstStat.mtimeMs === prevStat.dstMtimeMs;
+        if (
+          targetHash === seededHash ||
+          (seededHash === '' && targetUnchangedSinceSeed) ||
+          (legacyHashes && legacyHashes.includes(targetHash))
+        ) {
           // 目标 == 上次播种内容 / 已知旧版种子 → 用户未修改 → 升级为新版
           copyFileSync(file, target);
           finalHash = srcHash;
@@ -620,7 +699,12 @@ export function seedBuiltinAgentPrompts(env: Environment): boolean {
         }
       }
     }
-    writeManifest(manifestPath, { version: 2, files: newFiles, stats: newStats });
+    writeManifest(manifestPath, {
+      version: 2,
+      files: newFiles,
+      stats: newStats,
+      sourceSignature,
+    });
     seeded = true;
     return true;
   } catch {
@@ -652,35 +736,61 @@ export async function seedBuiltinAgentPromptsAsync(env: Environment): Promise<bo
       seeded = true;
       return false;
     }
+    const sourceSignature = await computeSourceSignatureAsync(src);
+    if (await pathExistsAsync(dest)) {
+      const existing = await readManifestAsync(join(dest, MANIFEST_FILE));
+      if (existing.sourceSignature === sourceSignature && Object.keys(existing.files).length > 0) {
+        seeded = true;
+        return true;
+      }
+    }
     if (!(await pathExistsAsync(dest))) {
-      await cp(src, dest, { recursive: true });
+      initialCopyInProgress = true;
+      try {
+        await cp(src, dest, { recursive: true });
+      } finally {
+        initialCopyInProgress = false;
+      }
       await cleanupDeprecatedSeedPathsAsync(dest);
       await migrateLegacyPromptLayoutAsync(dest);
       await migrateLegacyPtcPromptAsync(dest);
       const files: Record<string, string> = {};
       const stats: Record<string, SeedFileStat> = {};
-      let processed = 0;
-      for (const file of await listFilesRecursiveAsync(src)) {
-        const rel = relative(src, file).split(sep).join('/');
-        processed++;
-        if (processed % 16 === 0) await yieldToEventLoop();
-        try {
-          const srcStat = await stat(file);
-          const dstStat = await stat(join(dest, ...rel.split('/')));
-          files[rel] = sha256(await readFile(file));
-          stats[rel] = {
-            srcSize: srcStat.size,
-            srcMtimeMs: srcStat.mtimeMs,
-            dstSize: dstStat.size,
-            dstMtimeMs: dstStat.mtimeMs,
-          };
-        } catch {
-          // 单项失败忽略
-        }
+      const srcFiles = await listFilesRecursiveAsync(src);
+      const manifestEntries = await mapWithConcurrency(
+        srcFiles,
+        DEFAULT_STAT_CONCURRENCY,
+        async (file): Promise<{ rel: string; info: SeedFileStat } | null> => {
+          const rel = relative(src, file).split(sep).join('/');
+          try {
+            const [srcStat, dstStat] = await Promise.all([
+              stat(file),
+              stat(join(dest, ...rel.split('/'))),
+            ]);
+            // 首次播种不读内容算哈希（见同步版说明）；后续变更时再按需哈希比对
+            return {
+              rel,
+              info: {
+                srcSize: srcStat.size,
+                srcMtimeMs: srcStat.mtimeMs,
+                dstSize: dstStat.size,
+                dstMtimeMs: dstStat.mtimeMs,
+              },
+            };
+          } catch {
+            // 单项失败忽略
+            return null;
+          }
+        },
+      );
+      for (const entry of manifestEntries) {
+        if (!entry) continue;
+        files[entry.rel] = '';
+        stats[entry.rel] = entry.info;
       }
       await writeFile(
         join(dest, MANIFEST_FILE),
-        JSON.stringify({ version: 2, files, stats }, null, 2),
+        JSON.stringify({ version: 2, files, stats, sourceSignature }, null, 2),
         'utf8',
       );
       seeded = true;
@@ -738,7 +848,17 @@ export async function seedBuiltinAgentPromptsAsync(env: Environment): Promise<bo
       } else {
         const seededHash = previousFiles[rel];
         const legacyHashes = LEGACY_SEED_HASHES[rel];
-        if (targetHash === seededHash || (legacyHashes && legacyHashes.includes(targetHash))) {
+        // 与同步版一致：首次播种的空哈希基线用「目标 stat 未变」推断用户未修改
+        const targetUnchangedSinceSeed =
+          prevStat !== undefined &&
+          dstStat !== null &&
+          dstStat.size === prevStat.dstSize &&
+          dstStat.mtimeMs === prevStat.dstMtimeMs;
+        if (
+          targetHash === seededHash ||
+          (seededHash === '' && targetUnchangedSinceSeed) ||
+          (legacyHashes && legacyHashes.includes(targetHash))
+        ) {
           await copyFile(file, target);
           finalHash = srcHash;
         }
@@ -760,7 +880,7 @@ export async function seedBuiltinAgentPromptsAsync(env: Environment): Promise<bo
     }
     await writeFile(
       manifestPath,
-      JSON.stringify({ version: 2, files: newFiles, stats: newStats }, null, 2),
+      JSON.stringify({ version: 2, files: newFiles, stats: newStats, sourceSignature }, null, 2),
       'utf8',
     );
     seeded = true;

@@ -3,11 +3,10 @@
 
 import { join } from 'node:path';
 
+import { markBoot } from '../core/boot-clock';
 import { detectEnvironment } from '../core/env';
 import { t } from '../core/i18n';
-import { Microkernel } from '../core/kernel';
 import { type LogLevel, ServiceNames } from '../core/types';
-import { startMcpStdio } from '../modules/mcp/stdio';
 import type { ServerInstance } from '../modules/server/types';
 import {
   acquireInstanceLock,
@@ -171,6 +170,9 @@ async function startForeground(parsed: ParsedArgs): Promise<number> {
     return 1;
   }
 
+  markBoot('kernel.import.start');
+  const { Microkernel } = await import('../core/kernel');
+  markBoot('kernel.import.end');
   const kernel = new Microkernel();
   try {
     const ctx = await kernel.start({
@@ -426,6 +428,12 @@ async function cmdMcp(parsed: ParsedArgs): Promise<number> {
   redirectConsoleToStderr();
   // 标记 stdio 模式：automation 模块据此跳过调度器（避免与常驻 MOSS 重复触发定时任务）
   process.env.MOSS_STDIO_MCP = '1';
+  markBoot('kernel.import.start');
+  const [{ Microkernel }, { startMcpStdio }] = await Promise.all([
+    import('../core/kernel'),
+    import('../modules/mcp/stdio'),
+  ]);
+  markBoot('kernel.import.end');
   const kernel = new Microkernel();
   try {
     const ctx = await kernel.start({

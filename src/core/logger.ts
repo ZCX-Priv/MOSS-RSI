@@ -19,12 +19,14 @@ import {
 import {
   appendFile,
   mkdir as mkdirAsync,
+  open as openAsync,
   readdir as readdirAsync,
   stat as statAsync,
   unlink as unlinkAsync,
 } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { DEFAULT_STAT_CONCURRENCY, mapWithConcurrency } from '../utils/concurrency';
 import type {
   Environment,
   LogFileInfo,
@@ -332,6 +334,117 @@ class FileLogWriter {
     }
   }
 
+  /** 异步列出全部日志文件（并发 stat；与同步版排序一致） */
+  async getLogFilesAsync(): Promise<LogFileInfo[]> {
+    try {
+      const names = (await readdirAsync(this.logsDir)).filter((n) => LOG_FILE_RE.test(n));
+      const files = await mapWithConcurrency(
+        names,
+        DEFAULT_STAT_CONCURRENCY,
+        async (name): Promise<LogFileInfo | null> => {
+          try {
+            const st = await statAsync(join(this.logsDir, name));
+            return { name, size: st.size, mtime: st.mtimeMs };
+          } catch {
+            return null;
+          }
+        },
+      );
+      return files.filter((f): f is LogFileInfo => f !== null).sort((a, b) => b.mtime - a.mtime);
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * 异步读取并过滤日志行（最新优先）：
+   * - 64KB 分块顺序读 + TextDecoder 流式解码，正确处理 UTF-8 跨块字符；
+   * - 只保留最后 offset+limit 条匹配行（环形缓冲），total 仍完整计数；
+   * - 每 8 块让出事件循环，避免大日志阻塞请求。
+   */
+  async readLogsAsync(opts: LogQueryOptions): Promise<LogQueryResult> {
+    let file = opts.file;
+    if (!file) {
+      const files = await this.getLogFilesAsync();
+      file = files.length > 0 ? files[0].name : undefined;
+    }
+    if (!file || !LOG_FILE_RE.test(file)) return { lines: [], total: 0 };
+    const full = join(this.logsDir, file);
+
+    const limit = Math.min(Math.max(opts.limit ?? 200, 1), 1000);
+    const offset = Math.max(opts.offset ?? 0, 0);
+    const keep = offset + limit;
+    const minOrder = opts.minLevel ? (LEVEL_ORDER[opts.minLevel] ?? 0) : 0;
+    const query = opts.search ? opts.search.toLowerCase() : '';
+    const matches = (line: string): boolean => {
+      if (opts.minLevel) {
+        const m = LOG_LINE_RE.exec(line);
+        if (!m) return false;
+        const level = m[2].toLowerCase() as LogLevel;
+        if ((LEVEL_ORDER[level] ?? 0) < minOrder) return false;
+      }
+      if (query && !line.toLowerCase().includes(query)) return false;
+      return true;
+    };
+
+    let total = 0;
+    const recent: string[] = [];
+    let writePos = 0;
+    let filled = false;
+    const addLine = (line: string): void => {
+      if (!matches(line)) return;
+      total += 1;
+      if (keep <= 0) return;
+      if (!filled) {
+        recent.push(line);
+        if (recent.length === keep) filled = true;
+      } else {
+        recent[writePos] = line;
+        writePos = (writePos + 1) % keep;
+      }
+    };
+
+    let handle: Awaited<ReturnType<typeof openAsync>>;
+    try {
+      handle = await openAsync(full, 'r');
+    } catch {
+      return { lines: [], total: 0 };
+    }
+    try {
+      const CHUNK = 64 * 1024;
+      const decoder = new TextDecoder('utf-8');
+      const buf = Buffer.alloc(CHUNK);
+      let remainder = '';
+      let chunkIndex = 0;
+      for (;;) {
+        const { bytesRead } = await handle.read(buf, 0, CHUNK, null);
+        if (bytesRead <= 0) break;
+        const text = remainder + decoder.decode(buf.subarray(0, bytesRead), { stream: true });
+        const parts = text.split('\n');
+        remainder = parts.pop() ?? '';
+        for (const line of parts) addLine(line);
+        chunkIndex += 1;
+        if (chunkIndex % 8 === 0) {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        }
+      }
+      const tail = remainder + decoder.decode();
+      if (tail !== '') addLine(tail);
+    } catch {
+      return { lines: [], total: 0 };
+    } finally {
+      await handle.close().catch(() => {});
+    }
+
+    if (total === 0 || keep <= 0) return { lines: [], total };
+    // 环形缓冲 → 时间正序（旧→新）→ 反转最新优先 → 按 offset/limit 切片
+    const chronological = filled
+      ? recent.slice(writePos).concat(recent.slice(0, writePos))
+      : recent;
+    const newestFirst = chronological.reverse();
+    return { lines: newestFirst.slice(offset, offset + limit), total };
+  }
+
   /** 读取并过滤日志行（最新优先）。文件名经白名单校验防路径穿越。 */
   readLogs(opts: LogQueryOptions): LogQueryResult {
     const file = opts.file ?? this.pickDefaultFile();
@@ -534,6 +647,10 @@ class LoggerImpl implements Logger {
     return LEVEL_ORDER[level] >= LEVEL_ORDER[this.level];
   }
 
+  isLevelEnabled(level: LogLevel): boolean {
+    return this.shouldLog(level);
+  }
+
   private write(level: LogLevel, message: string, context?: Record<string, unknown>): void {
     if (!this.shouldLog(level)) return;
     const entry: LogEntry = {
@@ -604,8 +721,20 @@ class LogServiceImpl implements LogService {
     return this.writer.readLogs(opts);
   }
 
+  getLogFilesAsync(): Promise<LogFileInfo[]> {
+    return this.writer.getLogFilesAsync();
+  }
+
+  readLogsAsync(opts: LogQueryOptions): Promise<LogQueryResult> {
+    return this.writer.readLogsAsync(opts);
+  }
+
   cleanupNow(): number {
     return this.writer.cleanupNow();
+  }
+
+  cleanupNowAsync(): Promise<number> {
+    return this.writer.cleanupNowAsync();
   }
 
   setLevel(level: LogLevel): void {

@@ -6,6 +6,7 @@ import { useCallback, useEffect } from 'react';
 import { toast } from 'sonner';
 
 import { api } from '../api/http';
+import { loadBootstrap } from '../lib/bootstrap';
 import { runWhenIdle } from '../lib/idle';
 import { withRetry } from '../lib/retry';
 import { useStore } from '../store';
@@ -14,7 +15,7 @@ import type { AgentDetail } from '../types/api';
 export function useAgents() {
   const setAgents = useStore((s) => s.setAgents);
 
-  const load = useCallback(async () => {
+  const loadFromApi = useCallback(async () => {
     try {
       // 首屏不等待后端就绪：启动窗口 503 退避重试
       const { agents } = await withRetry(() => api.listAgents());
@@ -23,6 +24,16 @@ export function useAgents() {
       console.warn('useAgents load failed:', err);
     }
   }, [setAgents]);
+
+  const load = useCallback(async () => {
+    const snapshot = await loadBootstrap();
+    const bootstrapAgents = snapshot?.payload.agents;
+    if (bootstrapAgents) {
+      setAgents(bootstrapAgents.agents);
+      return;
+    }
+    await loadFromApi();
+  }, [loadFromApi, setAgents]);
 
   useEffect(() => {
     // 首屏非关键：/@ 菜单数据空闲时再拉

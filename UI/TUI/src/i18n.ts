@@ -405,7 +405,8 @@ const dict = {
   'effort-tier-medium': { zh: '中', en: 'Medium' },
   'effort-tier-high': { zh: '高', en: 'High' },
   'effort-tier-xhigh': { zh: '超高', en: 'Extra high' },
-  'effort-tier-max': { zh: '最高', en: 'Max' },  'provider-oauth-unmounted': {
+  'effort-tier-max': { zh: '最高', en: 'Max' },
+  'provider-oauth-unmounted': {
     zh: 'moss-auth 未挂载 {{provider}} 登录（在 moss-auth 配置的 providers 中加入它）',
     en: 'moss-auth does not mount the {{provider}} sign-in (add it to the moss-auth providers config)',
   },
@@ -1434,7 +1435,8 @@ const dict = {
   'cost-idle-name': { zh: '梁文谷', en: 'idle' },
   // 状态栏字段上的当前时段短标记（峰/谷）
   'cost-now-peak': { zh: '峰', en: 'peak' },
-  'cost-now-idle': { zh: '谷', en: 'idle' },  'doctor-example-config': { zh: '示例配置  {{path}}', en: 'Example config  {{path}}' },
+  'cost-now-idle': { zh: '谷', en: 'idle' },
+  'doctor-example-config': { zh: '示例配置  {{path}}', en: 'Example config  {{path}}' },
   'doctor-user-config': { zh: '用户配置  {{path}}', en: 'User config  {{path}}' },
   'doctor-launch-hint': { zh: '启动方式  moss tui', en: 'Launch      moss tui' },
   'doctor-route-hint': {
@@ -1456,7 +1458,8 @@ const dict = {
     zh: 'AGENTS.md 已存在，未覆盖',
     en: 'AGENTS.md already exists, not overwritten',
   },
-  'agentsmd-created': { zh: '已创建 {{result}}', en: 'Created {{result}}' },  'permission-policy-hint': {
+  'agentsmd-created': { zh: '已创建 {{result}}', en: 'Created {{result}}' },
+  'permission-policy-hint': {
     zh: 'MOSS 权限策略由 fs-policy / bash-sandbox 配置决定（当前 leaf：workspace 内读写、写入需已读文件）。',
     en: 'MOSS permission policy is set by fs-policy / bash-sandbox config (current leaf: read/write in workspace, writes need a prior read).',
   },
@@ -4281,7 +4284,8 @@ const dict = {
   // 会话 / 环境
   'cmd-desc-context': { zh: '查看已加载的上下文明细' },
   'cmd-desc-status': { zh: '查看会话状态' },
-  'cmd-desc-cost': { zh: '查看会话 token 用量' },  'cmd-desc-config': { zh: '查看 MOSS 配置来源' },
+  'cmd-desc-cost': { zh: '查看会话 token 用量' },
+  'cmd-desc-config': { zh: '查看 MOSS 配置来源' },
   'cmd-desc-reload': { zh: '重读偏好文件并立即生效' },
   'cmd-desc-settings': { zh: '查看和编辑插件设置' },
   'cmd-desc-doctor': { zh: '运行环境检查' },
@@ -4306,7 +4310,8 @@ const dict = {
   'panel-title-terminal': { zh: '终端', en: 'Terminal' },
   'panel-title-agents': { zh: '智能体', en: 'Agents' },
   'panel-title-changes': { zh: '文件变更', en: 'Changes' },
-  'panel-title-subagents': { zh: '子代理', en: 'Subagents' },  'panel-title-trajectory': { zh: '轨迹', en: 'Trajectory' },
+  'panel-title-subagents': { zh: '子代理', en: 'Subagents' },
+  'panel-title-trajectory': { zh: '轨迹', en: 'Trajectory' },
   'panel-title-info': { zh: '信息', en: 'Info' },
   'panel-title-workspace': { zh: '工作区', en: 'Workspace' },
   'panel-title-plugins': { zh: '插件', en: 'Plugins' },
@@ -4343,7 +4348,8 @@ const dict = {
   'panel-desc-btw': {
     zh: '侧问线程：不打断主线的旁路问答',
     en: 'btw threads: side questions without derailing',
-  },  'panel-desc-plugins': {
+  },
+  'panel-desc-plugins': {
     zh: '已装插件列表，支持启用、禁用与卸载',
     en: 'Installed plugin list; enable, disable and remove',
   },
@@ -4700,7 +4706,8 @@ const dict = {
   'panel-workspace-hint': {
     zh: '^/v 选择 | Enter 打开工作区主页 | r 刷新',
     en: '^/v select | Enter opens the workspace home | r refresh',
-  },  'picker-title-panel': { zh: '打开面板', en: 'Open panel' },
+  },
+  'picker-title-panel': { zh: '打开面板', en: 'Open panel' },
   'panel-sent-to-chat': {
     zh: '已附加到输入框：{{title}}（Esc 可撤）',
     en: 'Attached to the composer: {{title}} (Esc to remove)',
@@ -4709,7 +4716,7 @@ const dict = {
   'panel-context-detached': {
     zh: '已从输入框撤回，不再附加到主聊天',
     en: 'Removed from the composer',
-  },  // 底栏是拼出来的：导航（每个面板都有）→ 面板自己的能力键 → 列自身的缩放/调宽。
+  }, // 底栏是拼出来的：导航（每个面板都有）→ 面板自己的能力键 → 列自身的缩放/调宽。
   // 拼序就是重要性：窄面板从尾部截断（truncate-end），面板键因此不会被列控制挤掉。
   'panel-hint-focused': { zh: 'Esc 聊天 | < > 切换', en: 'Esc chat | < > panels' },
   // 声明 capabilities.sendToChat 的面板自己绑 s（btw/jobs 都是）。
@@ -4807,7 +4814,8 @@ const dict = {
   'cmd-desc-thinking': { zh: '显示或隐藏思考过程' },
   'cmd-desc-tokens': { zh: '查看会话 token 用量' },
   // 账户 / 策略
-  'cmd-desc-provider': { zh: '添加、编辑或删除模型提供方（内置目录或自定义 API 端点）' },  'cmd-desc-add-dir': { zh: '查看文件系统策略范围' },
+  'cmd-desc-provider': { zh: '添加、编辑或删除模型提供方（内置目录或自定义 API 端点）' },
+  'cmd-desc-add-dir': { zh: '查看文件系统策略范围' },
   'cmd-desc-hooks': { zh: '查看 hooks 状态' },
   'cmd-desc-mcp': { zh: '查看 MCP 状态' },
   'cmd-desc-skills': { zh: '列出所有可用技能' },
@@ -5161,7 +5169,10 @@ const dict = {
     zh: '形如 sk-...（只判断存在与否，永远不显示完整值）',
     en: 'Looks like sk-... (presence only - the value is never printed)',
   },
-  'onboarding-oauth-in': { zh: '已登录 | 令牌到期 {{time}}', en: 'signed in | token expires {{time}}' },
+  'onboarding-oauth-in': {
+    zh: '已登录 | 令牌到期 {{time}}',
+    en: 'signed in | token expires {{time}}',
+  },
   'onboarding-oauth-in-no-expiry': { zh: '已登录', en: 'signed in' },
   'onboarding-oauth-expired': {
     zh: '已登录但令牌已过期，重新登录可恢复',
@@ -5303,7 +5314,8 @@ const dict = {
   },
   'onboarding-conn-running': { zh: '正在连接 MOSS...', en: 'Connecting to MOSS...' },
   'onboarding-conn-ok': { zh: '连通正常', en: 'Connected' },
-  'onboarding-conn-models': { zh: '{{count}} 个可用模型', en: '{{count}} models available' },  'onboarding-conn-skipped': {
+  'onboarding-conn-models': { zh: '{{count}} 个可用模型', en: '{{count}} models available' },
+  'onboarding-conn-skipped': {
     zh: '已跳过 MOSS 余额检查（它只针对 MOSS 官方 key）；已接入：{{providers}}',
     en: 'Skipped the credential check; connected: {{providers}}',
   },

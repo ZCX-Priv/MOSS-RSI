@@ -16,9 +16,9 @@ class SubagentModule implements Module {
   private runner: SubagentRunner | null = null;
 
   async initialize(ctx: ModuleContext): Promise<void> {
-    // 先播种提示词目录，再加载内置模板（否则首次启动时模板提示词读到空串并落进 agents.json）。
-    // 使用异步让出版本：逐文件 IO 且周期性让出事件循环，避免端口就绪后阻塞 WS 握手/健康检查（TUI 连接慢根因）。
-    await seedBuiltinAgentPromptsAsync(ctx.env);
+    // 提示词播种不再阻塞初始化：模板读取走「用户目录优先 → 包内种子回退」，
+    // 首次启动即使尚未播种也能读到完整提示词；播种在后台异步补齐用户目录。
+    void seedBuiltinAgentPromptsAsync(ctx.env).catch(() => {});
     const registry = new AgentRegistryImpl(ctx.env, ctx.logger);
     await registry.init();
     ctx.services.register(ServiceNames.AGENT_REGISTRY, registry, {

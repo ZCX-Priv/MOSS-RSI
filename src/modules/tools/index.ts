@@ -11,7 +11,7 @@ import type { Module, ModuleContext } from '../../core/types';
 import { ServiceNames } from '../../core/types';
 import {
   loadToolDescriptorsFromDir,
-  loadToolDescriptorsFromPrebuilt,
+  loadToolDescriptorsFromPrebuiltAsync,
   loadToolFromDir,
   resolveBuiltinDir,
 } from './loader';
@@ -102,7 +102,7 @@ class ToolsModule implements Module {
     // 生产：只读 build 预生成的 _tools.json（一次 IO）；
     // 开发态清单缺失时回退逐目录扫描（仅开发模式承担）。
     // 生产构建同时把 src/{core,utils,types,modules} 源码镜像到 dist/，供工具懒加载解析相对依赖。
-    const prebuilt = loadToolDescriptorsFromPrebuilt(builtinDir, ctx.env, ctx.logger);
+    const prebuilt = await loadToolDescriptorsFromPrebuiltAsync(builtinDir, ctx.env, ctx.logger);
     this.loadedBuiltinTools =
       prebuilt ?? (await loadToolDescriptorsFromDir(builtinDir, ctx.env, ctx.logger, 'builtin'));
 

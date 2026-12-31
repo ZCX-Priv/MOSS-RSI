@@ -21,6 +21,8 @@ export interface Logger {
   /** 动态调整级别 */
   setLevel(level: LogLevel): void;
   getLevel(): LogLevel;
+  /** 当前级别是否输出（用于调用方在构造昂贵参数前短路） */
+  isLevelEnabled?(level: LogLevel): boolean;
 }
 
 /** 日志文件元信息 */
@@ -57,8 +59,14 @@ export interface LogQueryResult {
 export interface LogService {
   getLogFiles(): LogFileInfo[];
   readLogs(opts: LogQueryOptions): LogQueryResult;
+  /** 异步枚举日志文件（HTTP 热路径用，不阻塞事件循环） */
+  getLogFilesAsync(): Promise<LogFileInfo[]>;
+  /** 异步查询日志行（分块读取 + 让出事件循环；结果与同步版一致） */
+  readLogsAsync(opts: LogQueryOptions): Promise<LogQueryResult>;
   /** 立即按保留策略清理过期日志，返回删除文件数 */
   cleanupNow(): number;
+  /** 异步清理过期日志（HTTP 路由用） */
+  cleanupNowAsync(): Promise<number>;
   setLevel(level: LogLevel): void;
   getLevel(): LogLevel;
 }
@@ -532,6 +540,8 @@ export interface ModuleContext {
   eventBus: EventBus;
   services: ServiceRegistry;
   env: Environment;
+  /** 按需初始化 deferred 模块（路由/工具首次使用时触发；并发幂等） */
+  ensureModule?: (name: string) => Promise<void>;
 }
 
 /** 模块主接口 */
@@ -555,6 +565,8 @@ export interface KernelContext {
   env: Environment;
   kernel: {
     stop(): Promise<void>;
+    /** 按需初始化 deferred 模块（并发幂等） */
+    ensureModule(name: string): Promise<void>;
   };
 }
 

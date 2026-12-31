@@ -29,7 +29,6 @@ import { isLang, type Lang, setLang, t } from './i18n';
 import { setFatalErrorSink } from './ink/update-overflow-guard';
 import { appendCrashLog, serializeCrashDetail } from './lib/crash-detail';
 import { logError } from './lib/log';
-import { Chat } from './screens/Chat';
 import { readTuiPrefs } from './store/prefs';
 import { mossDataDir } from './store/prefs';
 import { applyPageMargin, normalizePageMargin } from './tui-display-prefs';
@@ -333,6 +332,12 @@ async function main(): Promise<void> {
   const instance = instanceRef;
   if (instance === undefined) throw new Error('interactive render not initialized');
   showBootStatus(t('boot-connecting-kernel'));
+
+  // channel.start() 已等待 WebSocket OPEN 与初始数据拉取；完成后在同一根节点内
+  // 用 Chat 替换 BootScreen（ThemeProvider / AlternateScreen 不卸载，不闪屏）。
+  // Chat 及整棵界面树延迟到首帧 BootScreen 之后加载/求值，缩短 TUI 首帧时间。
+  await channel.start();
+  const { Chat } = await import('./screens/Chat');
   const chatNode = React.createElement(Chat, {
     channel,
     questionStore,
@@ -360,10 +365,6 @@ async function main(): Promise<void> {
     },
     React.createElement(PageMargin, null, chatNode),
   );
-
-  // channel.start() 已等待 WebSocket OPEN 与初始数据拉取；完成后在同一根节点内
-  // 用 Chat 替换 BootScreen（ThemeProvider / AlternateScreen 不卸载，不闪屏）。
-  await channel.start();
   instance.rerender(rootNode(body));
   await instance.waitUntilExit();
   channel.releaseContributions();

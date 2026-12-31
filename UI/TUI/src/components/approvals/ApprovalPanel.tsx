@@ -44,7 +44,7 @@ type ApprovalPanelProps = {
   /** 要渲染的审批（权限存储快照）。 */
   readonly approval: PermissionPanelSnapshot;
   /** 发起询问的 agent 不是所附加会话时为 true——即后台
- *  （agent 视图）会话的询问，由同一个面板作答。 */
+   *  （agent 视图）会话的询问，由同一个面板作答。 */
   readonly background?: boolean;
   /**
    * 用户的选择：结果（MOSS 两行提示中的 `allowed-once` / `rejected`，

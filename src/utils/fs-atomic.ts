@@ -24,9 +24,11 @@ import {
   writeFileSync,
 } from 'node:fs';
 import {
+  chmod as chmodAsync,
   open as openAsync,
   realpath as realpathAsync,
   rename as renameAsync,
+  stat as statAsync,
   unlink as unlinkAsync,
   writeFile as writeFileAsync,
 } from 'node:fs/promises';
@@ -154,23 +156,34 @@ export function atomicWriteFile(
 /**
  * 原子写入（异步版）：tmp + rename，不阻塞事件循环。
  * 用于高频/大体积的运行时数据（如终端历史 JSON、任务/会话 JSON）；
- * 不保留 BOM/权限（调用方均为内部数据文件）。可选 fsync 持久化刷盘。
+ * 默认不保留 BOM/权限（调用方均为内部数据文件）；可选 fsync 持久化刷盘与权限保留。
  */
 export async function atomicWriteFileAsync(
   filePath: string,
   data: string | Buffer,
-  options: { fsync?: boolean } = {},
+  options: { fsync?: boolean; preserveMode?: boolean; mode?: number } = {},
 ): Promise<void> {
+  const { fsync = false, preserveMode = false } = options;
   let realPath = filePath;
   try {
     realPath = await realpathAsync(filePath);
   } catch {
     // 文件不存在（新建）时使用原路径
   }
+  let originalMode: number | null = null;
+  if (preserveMode) {
+    try {
+      originalMode = (await statAsync(realPath)).mode & 0o777;
+    } catch {
+      originalMode = null;
+    }
+  }
+  const targetMode = originalMode ?? options.mode ?? null;
+  const writeOpts = targetMode !== null ? { mode: targetMode } : undefined;
   const tmpPath = buildTmpPath(realPath);
   try {
-    await writeFileAsync(tmpPath, data);
-    if (options.fsync === true) {
+    await writeFileAsync(tmpPath, data, writeOpts);
+    if (fsync) {
       let handle: Awaited<ReturnType<typeof openAsync>> | null = null;
       try {
         handle = await openAsync(tmpPath, 'r');
@@ -187,12 +200,19 @@ export async function atomicWriteFileAsync(
         }
       }
     }
+    if (originalMode !== null) {
+      try {
+        await chmodAsync(tmpPath, originalMode);
+      } catch {
+        /* 忽略 */
+      }
+    }
     try {
       await renameAsync(tmpPath, realPath);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'EXDEV') {
         // Windows 跨盘：回退直接写（牺牲原子性但保证可用）
-        await writeFileAsync(realPath, data);
+        await writeFileAsync(realPath, data, writeOpts);
         try {
           await unlinkAsync(tmpPath);
         } catch {

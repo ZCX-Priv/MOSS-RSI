@@ -1,10 +1,16 @@
 #!/usr/bin/env bun
 // src/main.ts
 // MOSS CLI 入口。
+// 先导入 boot-clock 记录进程早期时刻，再动态导入 CLI：避免 version/help/status/stop
+// 这类命令加载整个 kernel 模块图，同时让 startup-profiler 能看到 CLI/kernel 的 import 耗时。
 
-import { parseArgs, runCommand } from './cli/commands';
+import { markBoot } from './core/boot-clock';
 
 async function main(): Promise<void> {
+  markBoot('main.moduleEval');
+  markBoot('cli.import.start');
+  const { parseArgs, runCommand } = await import('./cli/commands');
+  markBoot('cli.import.end');
   const parsed = parseArgs(process.argv);
   const code = await runCommand(parsed);
   if (code !== 0) {

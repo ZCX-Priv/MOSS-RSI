@@ -304,6 +304,8 @@ export class AgentEngineImpl implements AgentEngine {
   private readonly liveDraft: LiveDraftStore;
   /** 会话/任务磁盘索引就绪 promise（惰性启动；路由与 warmup 共用） */
   private readiness: Promise<void> | null = null;
+  /** 会话/任务索引是否已就绪（bootstrap 等非阻塞探测用） */
+  private ready = false;
   /** 任务目录热同步 watcher（外部修改 task.json / 会话 JSON 后静默刷新前端） */
   private tasksWatcher: FSWatcher | null = null;
   private dataDirWatcher: FSWatcher | null = null;
@@ -443,6 +445,7 @@ export class AgentEngineImpl implements AgentEngine {
     if (!this.readiness) {
       this.readiness = Promise.all([this.tasks.whenReady(), this.sessions.whenIndexed()]).then(
         () => {
+          this.ready = true;
           // 索引就绪后异步启动磁盘热同步（外部修改无需重启后端即可静默生效）；
           // 延后到下一事件循环，避免递归 fs.watch 注册阻塞 whenReady 返回。
           setImmediate(() => {
@@ -458,6 +461,11 @@ export class AgentEngineImpl implements AgentEngine {
       );
     }
     return this.readiness;
+  }
+
+  /** 索引是否已就绪（不等待；未调用过 whenReady 时返回 false） */
+  isReady(): boolean {
+    return this.ready;
   }
 
   /**
@@ -762,14 +770,38 @@ export class AgentEngineImpl implements AgentEngine {
   }
 
   /**
+   * 等待目标任务就绪：启动/热重载竞态下任务元数据可能稍晚进入内存
+   * （先等索引 ready，再短间隔重试；总计约 2.5s，仅供 fire-and-forget 的标题生成使用）。
+   */
+  private async waitForTaskForTitle(taskId: string): Promise<TaskItem | null> {
+    const immediate = this.tasks.getTask(taskId);
+    if (immediate) return immediate;
+    try {
+      await this.whenReady();
+    } catch {
+      // 索引就绪失败不阻断下方重试
+    }
+    const afterReady = this.tasks.getTask(taskId);
+    if (afterReady) return afterReady;
+    for (const delayMs of [300, 700, 1500]) {
+      await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+      const task = this.tasks.getTask(taskId);
+      if (task) return task;
+    }
+    return null;
+  }
+
+  /**
    * 自动生成会话标题：首条用户消息落盘后立即按问题生成（不等待首轮回复结束）。
    * fire-and-forget：失败仅日志，不阻塞主 run；不覆盖子代理/自动化/无任务会话。
+   * 首条生成失败时（标题仍为自动占位值「新任务」/「New Task」），后续消息到达会补生成一次。
    */
   private async maybeGenerateTitleFromPrompt(
     input: AgentRunInput,
     session: Session,
     llm: LLMRouter,
   ): Promise<void> {
+    const sessionId = input.sessionId;
     try {
       if (input.bus?.parentSessionId) return;
       const cfg = this.config.getAppConfig().general?.autoTitle;
@@ -778,12 +810,21 @@ export class AgentEngineImpl implements AgentEngine {
       const userMessages = session.messages.filter(
         (m) => m.role === 'user' && !m.name && !m.deletedAt,
       );
-      // 仅首条问题：后续轮次不再覆盖标题
-      if (userMessages.length !== 1) return;
+      if (userMessages.length === 0) return;
 
-      const task = this.tasks.getTask(input.sessionId);
-      if (!task) return;
+      const task = await this.waitForTaskForTitle(sessionId);
+      if (!task) {
+        this.logger.warn('agent: auto title skipped', { sessionId, reason: 'task-missing' });
+        return;
+      }
       if (task.title.startsWith('[自动化]') || task.title.startsWith('Subagent · ')) return;
+
+      // 首条问题生成标题；首条失败（标题仍是自动占位值）时允许后续消息补生成一次，
+      // 生成过/用户改过名的会话（标题非占位值）后续轮次不再覆盖。
+      const isFirstTurn = userMessages.length === 1;
+      const needsBackfill =
+        userMessages.length > 1 && (task.title === '新任务' || task.title === 'New Task');
+      if (!isFirstTurn && !needsBackfill) return;
       const originalTitle = task.title;
 
       const models = flattenModels(this.config.getApiConfig()).map((m) => ({
@@ -796,21 +837,39 @@ export class AgentEngineImpl implements AgentEngine {
           : (input.model ?? this.config.getAppConfig().agent.defaultModel);
       const mainRequestModel = models.find((m) => m.id === mainModelId)?.model ?? mainModelId;
 
-      const title = await generateSessionTitle({
-        env: this.env,
-        llm,
-        apiModels: models,
-        config: cfg,
-        mainRequestModel,
-        userText: userMessages[0].content,
-      });
-      if (!title) return;
+      // LLM 瞬时失败（如启动期网络抖动）重试一次；abort/超时不重试
+      let title: string | null = null;
+      let lastError: unknown = null;
+      for (let attempt = 1; attempt <= 2; attempt += 1) {
+        try {
+          title = await generateSessionTitle({
+            env: this.env,
+            llm,
+            apiModels: models,
+            config: cfg,
+            mainRequestModel,
+            userText: userMessages[0].content,
+          });
+          lastError = null;
+          break;
+        } catch (err) {
+          lastError = err;
+          const aborted = err instanceof Error && /abort/i.test(err.message);
+          if (aborted || attempt >= 2) break;
+          await new Promise<void>((resolve) => setTimeout(resolve, 1000));
+        }
+      }
+      if (lastError) throw lastError;
+      if (!title) {
+        this.logger.info('agent: auto title skipped', { sessionId, reason: 'empty-or-rejected' });
+        return;
+      }
 
       // 生成期间用户手动改过标题：放弃本次自动标题，避免覆盖用户输入
-      const latest = this.tasks.getTask(input.sessionId);
+      const latest = this.tasks.getTask(sessionId);
       if (!latest || latest.title !== originalTitle) return;
 
-      const updated = this.tasks.updateTask(input.sessionId, { title });
+      const updated = this.tasks.updateTask(sessionId, { title });
       if (!updated) return;
       const server = this.services.tryResolve<{ broadcastWS?: (message: unknown) => void }>(
         ServiceNames.SERVER_INSTANCE,
@@ -819,10 +878,10 @@ export class AgentEngineImpl implements AgentEngine {
         type: 'task.updated',
         payload: { taskId: updated.id, task: updated },
       });
-      this.logger.info('agent: auto title generated', { sessionId: input.sessionId, title });
+      this.logger.info('agent: auto title generated', { sessionId, title });
     } catch (err) {
       this.logger.warn('agent: auto title generation failed', {
-        sessionId: input.sessionId,
+        sessionId,
         error: err instanceof Error ? err.message : String(err),
       });
     }
@@ -2710,9 +2769,7 @@ export class AgentEngineImpl implements AgentEngine {
    * 优先读取任务元数据镜像 / 内存会话，不触发同步磁盘加载（避免列表接口卡事件循环）。
    */
   getSessionLastError(sessionId: string): { message: string; at: string } | undefined {
-    return (
-      this.tasks.getTask(sessionId)?.lastError ?? this.sessions.peek(sessionId)?.lastError
-    );
+    return this.tasks.getTask(sessionId)?.lastError ?? this.sessions.peek(sessionId)?.lastError;
   }
 
   // ========================================================================

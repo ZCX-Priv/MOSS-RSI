@@ -44,7 +44,7 @@ function readLimit(value: unknown, fallback: number, min: number, max: number): 
 }
 
 /** action=save：保存记忆（preference/suggestion → 全局 user 翼；其余 → 当前项目翼） */
-function runSave(p: MemoryParams, ctx: ToolContext): ToolResult {
+async function runSave(p: MemoryParams, ctx: ToolContext): Promise<ToolResult> {
   if (!p.room || !p.insight) {
     return errorText('Error: room and insight are required');
   }
@@ -59,7 +59,7 @@ function runSave(p: MemoryParams, ctx: ToolContext): ToolResult {
 
   try {
     const isUserLevel = p.hall === 'preference' || p.hall === 'suggestion';
-    const record = engine.save(ctx.cwd, {
+    const record = await engine.saveAsync(ctx.cwd, {
       wing: isUserLevel ? 'user' : engine.currentWing(ctx.cwd),
       room: p.room,
       hall: p.hall as MemoryHallType,
@@ -86,7 +86,7 @@ function runSave(p: MemoryParams, ctx: ToolContext): ToolResult {
 }
 
 /** action=search：L3 深度检索（可按 wing/room/hall 过滤） */
-function runSearch(p: MemoryParams, ctx: ToolContext): ToolResult {
+async function runSearch(p: MemoryParams, ctx: ToolContext): Promise<ToolResult> {
   if (!p.query) {
     return errorText('Error: query is required');
   }
@@ -106,7 +106,7 @@ function runSearch(p: MemoryParams, ctx: ToolContext): ToolResult {
   );
   const verbatimPreviewChars = readLimit(ctx.toolConfig?.verbatimPreviewChars, 200, 50, 1000);
 
-  const hits = engine.searchScored(
+  const hits = await engine.searchScoredAsync(
     ctx.cwd,
     p.query,
     {
@@ -144,13 +144,13 @@ function runSearch(p: MemoryParams, ctx: ToolContext): ToolResult {
 }
 
 /** action=list_rooms：列出记忆宫殿结构（翼→房间→厅） */
-function runListRooms(ctx: ToolContext): ToolResult {
+async function runListRooms(ctx: ToolContext): Promise<ToolResult> {
   const engine = ctx.services.tryResolve<MemoryEngineServiceImpl>(ServiceNames.MEMORY_ENGINE);
   if (!engine) {
     return errorText('Error: memory engine not available');
   }
 
-  const tree = engine.palaceTree(ctx.cwd);
+  const tree = await engine.palaceTreeAsync(ctx.cwd);
   if (tree.wings.length === 0) {
     return {
       content: [{ type: 'text', text: '记忆宫殿为空。可用 memory（action=save）保存第一条记忆。' }],
@@ -174,7 +174,7 @@ function runListRooms(ctx: ToolContext): ToolResult {
 }
 
 /** action=update：按 id 修正记忆（至少一个字段；改 room 时引擎负责迁移文件） */
-function runUpdate(p: MemoryParams, ctx: ToolContext): ToolResult {
+async function runUpdate(p: MemoryParams, ctx: ToolContext): Promise<ToolResult> {
   if (!p.id) {
     return errorText('Error: id is required (use action=search to get memory ids)');
   }
@@ -201,7 +201,7 @@ function runUpdate(p: MemoryParams, ctx: ToolContext): ToolResult {
   }
 
   try {
-    const record = engine.update(ctx.cwd, p.id, patch);
+    const record = await engine.updateAsync(ctx.cwd, p.id, patch);
     if (!record) return errorText(`Error: memory ${p.id} not found`);
     return {
       content: [
@@ -218,7 +218,7 @@ function runUpdate(p: MemoryParams, ctx: ToolContext): ToolResult {
 }
 
 /** action=delete：按 id 删除被推翻的记忆 */
-function runDelete(p: MemoryParams, ctx: ToolContext): ToolResult {
+async function runDelete(p: MemoryParams, ctx: ToolContext): Promise<ToolResult> {
   if (!p.id) {
     return errorText('Error: id is required (use action=search to get memory ids)');
   }
@@ -228,7 +228,7 @@ function runDelete(p: MemoryParams, ctx: ToolContext): ToolResult {
     return errorText('Error: memory engine not available');
   }
 
-  const ok = engine.delete(ctx.cwd, p.id);
+  const ok = await engine.deleteAsync(ctx.cwd, p.id);
   if (!ok) return errorText(`Error: memory ${p.id} not found`);
   return {
     content: [{ type: 'text', text: `已删除记忆 id=${p.id}` }],
@@ -237,7 +237,7 @@ function runDelete(p: MemoryParams, ctx: ToolContext): ToolResult {
 }
 
 /** action=pin：按 id 置顶/取消置顶（置顶进入 L1 关键事实常驻层） */
-function runPin(p: MemoryParams, ctx: ToolContext): ToolResult {
+async function runPin(p: MemoryParams, ctx: ToolContext): Promise<ToolResult> {
   if (!p.id) {
     return errorText('Error: id is required (use action=search to get memory ids)');
   }
@@ -251,7 +251,7 @@ function runPin(p: MemoryParams, ctx: ToolContext): ToolResult {
   }
 
   try {
-    const record = engine.update(ctx.cwd, p.id, { pinned: p.pinned });
+    const record = await engine.updateAsync(ctx.cwd, p.id, { pinned: p.pinned });
     if (!record) return errorText(`Error: memory ${p.id} not found`);
     return {
       content: [

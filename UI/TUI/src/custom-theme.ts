@@ -37,11 +37,7 @@ import {
 } from './theme';
 
 /** 用户主题可覆盖的基础调色板。 */
-const THEME_BASE_NAMES = [
-  'light',
-  'dark',
-  'dark-ansi',
-  ] as const;
+const THEME_BASE_NAMES = ['light', 'dark', 'dark-ansi'] as const;
 export type ThemeBase = (typeof THEME_BASE_NAMES)[number];
 
 /** 用户主题文件所在目录（~/.moss/tui/themes）。 */

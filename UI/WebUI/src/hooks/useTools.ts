@@ -8,28 +8,47 @@ import { toast } from 'sonner';
 
 import { api } from '../api/http';
 import { wsClient } from '../api/ws';
+import { loadBootstrap } from '../lib/bootstrap';
 import { runWhenIdle } from '../lib/idle';
 import { withRetry } from '../lib/retry';
 import { useStore } from '../store';
+import type { ToolItem } from '../types/api';
 
 export function useTools() {
   const setTools = useStore((s) => s.setTools);
   const setToolIconMap = useStore((s) => s.setToolIconMap);
   const updateTool = useStore((s) => s.updateTool);
 
-  const load = useCallback(async () => {
-    try {
-      // 首屏不等待后端就绪：启动窗口 503 退避重试
-      const { tools } = await withRetry(() => api.listTools());
+  const applyTools = useCallback(
+    (tools: ToolItem[]) => {
       setTools(tools);
       // 派生 iconMap（兼容工具调用卡片图标渲染）
       const map: Record<string, string> = {};
       for (const t of tools) if (t.icon) map[t.name] = t.icon;
       setToolIconMap(map);
+    },
+    [setTools, setToolIconMap],
+  );
+
+  const loadFromApi = useCallback(async () => {
+    try {
+      // 首屏不等待后端就绪：启动窗口 503 退避重试
+      const { tools } = await withRetry(() => api.listTools());
+      applyTools(tools);
     } catch (err) {
       console.warn('useTools load failed:', err);
     }
-  }, [setTools, setToolIconMap]);
+  }, [applyTools]);
+
+  const load = useCallback(async () => {
+    const snapshot = await loadBootstrap();
+    const bootstrapTools = snapshot?.payload.tools;
+    if (bootstrapTools) {
+      applyTools(bootstrapTools.tools);
+      return;
+    }
+    await loadFromApi();
+  }, [applyTools, loadFromApi]);
 
   useEffect(() => {
     // 首屏非关键：工具图标映射只在渲染工具卡片时需要，空闲时再拉
@@ -37,11 +56,11 @@ export function useTools() {
     // 订阅资源热重载自动刷新（热重载本身已避让首屏，立即刷新即可）
     const unsub = wsClient.onMessage((msg) => {
       if (msg.type === 'resources.changed') {
-        void load();
+        void loadFromApi();
       }
     });
     return unsub;
-  }, [load]);
+  }, [load, loadFromApi]);
 
   const toggleTool = useCallback(
     async (name: string, enabled: boolean) => {

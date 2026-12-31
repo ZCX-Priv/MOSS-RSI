@@ -648,8 +648,15 @@ export class BrowserServiceImpl implements BrowserService {
   async initialize(): Promise<void> {
     ensureBrowserDirs(this.dirs);
     this.groups.load();
-    // 提前加载原生注册表/提权 DLL（Windows）；失败不影响浏览器模块启动
-    await initExtensionPolicyFfi();
+    // 原生注册表/提权 DLL 首次加载可能耗时秒级（Windows dlopen/安全软件扫描）；
+    // 改为后台加载，避免阻塞首次 /api/browser/status 响应；warmup 会等待其完成。
+    void initExtensionPolicyFfi()
+      .then(() => {
+        this.refreshRegistryInfo();
+      })
+      .catch(() => {
+        // 加载失败不影响浏览器模块可用性
+      });
     // 扩展播种 / 截图清理移到 warmup（递归目录 + 哈希是启动期明显开销）
     const cfg = this.getToolConfig();
     if (cfg.controlEnabled) {
@@ -668,6 +675,16 @@ export class BrowserServiceImpl implements BrowserService {
 
   /** 后台预热：扩展目录播种 + 历史截图清理（不阻塞启动与首条消息） */
   async warmup(): Promise<void> {
+    const cfg = this.getToolConfig();
+    if (cfg.controlEnabled) {
+      // 桥接保障：非 CDP 模式下确保本地桥接在运行（幂等）；扩展会在桥接可用后自动重连。
+      // 不主动启动内置 Chrome 窗口（与电脑控制一致，仅预热连接能力）。
+      if (cfg.mode !== 'cdp' && !this.bridge.running) {
+        this.bridge.start(cfg.bridgePort);
+      }
+    }
+    // 等待原生 DLL 加载完成（与 initialize 的后台加载共享同一次 initPromise）
+    await initExtensionPolicyFfi().catch(() => false);
     try {
       pruneScreenshots(this.dirs);
     } catch {
@@ -691,6 +708,22 @@ export class BrowserServiceImpl implements BrowserService {
             `[browser] 刷新注册表更新源失败: ${err instanceof Error ? err.message : String(err)}`,
           );
         });
+    }
+    // 自动模式实际走 CDP 时，提前尝试连接外部 CDP（失败仅告警，不影响预热完成；
+    // 放在扩展播种之后，避免慢连接阻塞扩展就绪）
+    if (
+      cfg.controlEnabled &&
+      cfg.mode === 'auto' &&
+      this.resolveEffectiveMode('auto') === 'cdp' &&
+      !this.cdp.isConnected()
+    ) {
+      try {
+        await this.connectCdp();
+      } catch (err) {
+        this.logger.warn(
+          `[browser] warmup 连接 CDP 失败: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
     }
     this.logger.info('[browser] warmup completed', { extensionDir: this.dirs.extension });
   }

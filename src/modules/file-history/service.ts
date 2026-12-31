@@ -6,29 +6,30 @@
 //   Layer 3 (Transcript)：tracker.commit() 写 JSONL，undo 读 JSONL 恢复
 
 import { randomUUID } from 'node:crypto';
+import { readFileSync, statSync } from 'node:fs';
 import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  unlinkSync,
-} from 'node:fs';
-import {
+  mkdir as mkdirAsync,
   readdir as readdirAsync,
+  readFile as readFileAsync,
+  rename as renameAsync,
+  rm as rmAsync,
   stat as statAsync,
   unlink as unlinkAsync,
 } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 
 import type { Environment, Logger } from '../../core/types';
-import { atomicWriteFile } from '../../utils/fs-atomic';
+import { DEFAULT_IO_CONCURRENCY, mapWithConcurrency } from '../../utils/concurrency';
+import { atomicWriteFileAsync } from '../../utils/fs-atomic';
 import type { FileHistoryService } from '../contracts';
 import { hashBuffer } from '../filesys/hash';
 import { archiveDirectory, extractArchive } from './archive';
-import { backupBufferByHash, backupByHash, readBackup } from './backup';
+import {
+  backupBufferByHash,
+  backupBufferByHashAsync,
+  backupByHashAsync,
+  readBackupAsync,
+} from './backup';
 import { computeAddedFileDiff, computeDeletedFileDiff, computeLineDiff } from './diff';
 import { ReadLedger } from './ledger';
 import {
@@ -189,7 +190,10 @@ export class FileHistoryServiceImpl implements FileHistoryService {
       req.toolName === 'delete' ? 'delete' : req.toolName === 'edit' ? 'edit' : 'overwrite';
 
     // 文件/目录不存在 → create 操作，无需备份
-    if (!existsSync(absPath)) {
+    let stat;
+    try {
+      stat = await statAsync(absPath);
+    } catch {
       return {
         sessionId,
         absPath,
@@ -204,8 +208,6 @@ export class FileHistoryServiceImpl implements FileHistoryService {
         },
       };
     }
-
-    const stat = statSync(absPath);
 
     // 目录 → tar.gz 整体归档备份（支持 undo 解包恢复）
     if (stat.isDirectory()) {
@@ -258,7 +260,7 @@ export class FileHistoryServiceImpl implements FileHistoryService {
     // 文件 → 按内容哈希备份（同内容去重）
     let backup;
     try {
-      backup = backupByHash(absPath, this.backupDir);
+      backup = await backupByHashAsync(absPath, this.backupDir);
     } catch (err) {
       // 备份失败：记录错误但不阻断工具执行（文件变更仍可进行，但 undo 不可用）
       this.logger.warn('file-history: backup failed', {
@@ -322,7 +324,7 @@ export class FileHistoryServiceImpl implements FileHistoryService {
 
     if (kind !== 'created' && req.terminalBefore) {
       try {
-        const backup = backupBufferByHash(req.terminalBefore, this.backupDir);
+        const backup = await backupBufferByHashAsync(req.terminalBefore, this.backupDir);
         backupPath = backup.backupPath;
         hash = backup.hash;
         bytesBefore = backup.bytes;
@@ -539,6 +541,22 @@ export class FileHistoryServiceImpl implements FileHistoryService {
     return this.readNetContent(backupPath);
   }
 
+  /** 异步读取文件内容用于净差异（与同步版语义一致） */
+  private async readNetContentAsync(path: string): Promise<NetContentResult | null> {
+    try {
+      const stat = await statAsync(path);
+      if (!stat.isFile()) return null;
+      if (stat.size > FileHistoryServiceImpl.NET_DIFF_MAX_BYTES) {
+        return { kind: 'reason', reason: 'too-large' };
+      }
+      const buf = await readFileAsync(path);
+      if (buf.includes(0)) return { kind: 'reason', reason: 'binary' };
+      return { kind: 'ok', text: buf.toString('utf8'), bytes: stat.size };
+    } catch {
+      return null;
+    }
+  }
+
   /** 统计 unified diff 的行级增删（跳过 hunk 头与空行） */
   private countDiffLines(diff: string): { added: number; removed: number } {
     let added = 0;
@@ -659,7 +677,48 @@ export class FileHistoryServiceImpl implements FileHistoryService {
     } catch {
       return [];
     }
+    return this.computeNetChanges(
+      entries,
+      (path) => this.readNetContent(path),
+      (backupPath) => this.readBackupContent(backupPath),
+    );
+  }
 
+  /** 异步版净差异（HTTP 路由用：transcript/内容读取异步，内容读取并发有界） */
+  async listNetChangesAsync(sessionId: string): Promise<NetFileChange[]> {
+    if (!this.enabled) return [];
+    let entries: FileHistoryEntry[];
+    try {
+      entries = await readEntriesAsync(this.transcriptPath(sessionId));
+    } catch {
+      return [];
+    }
+    const paths = new Set<string>();
+    for (const e of entries) {
+      if (!isActiveEntry(e) || e.isDirectory) continue;
+      if (e.operation !== 'move') {
+        paths.add(e.absPath);
+        if (e.destPath) paths.add(e.destPath);
+      }
+      if (e.backupPath && e.backupPath.endsWith('.bak')) paths.add(e.backupPath);
+    }
+    const loaded = new Map<string, NetContentResult | null>();
+    await mapWithConcurrency([...paths], DEFAULT_IO_CONCURRENCY, async (path) => {
+      loaded.set(path, await this.readNetContentAsync(path));
+    });
+    return this.computeNetChanges(
+      entries,
+      (path) => loaded.get(path) ?? null,
+      (backupPath) =>
+        backupPath && backupPath.endsWith('.bak') ? (loaded.get(backupPath) ?? null) : null,
+    );
+  }
+
+  private computeNetChanges(
+    entries: FileHistoryEntry[],
+    resolveContent: (path: string) => NetContentResult | null,
+    resolveBackup: (backupPath: string | null) => NetContentResult | null,
+  ): NetFileChange[] {
     const groups = new Map<string, FileHistoryEntry[]>();
     for (const e of entries) {
       if (!isActiveEntry(e)) continue;
@@ -717,7 +776,7 @@ export class FileHistoryServiceImpl implements FileHistoryService {
       let initial = '';
       let bytesBefore = 0;
       if (first.operation !== 'create') {
-        const read = this.readBackupContent(first.backupPath);
+        const read = resolveBackup(first.backupPath);
         if (!read || read.kind === 'reason') {
           changes.push({
             absPath,
@@ -742,8 +801,8 @@ export class FileHistoryServiceImpl implements FileHistoryService {
       if (last.operation === 'delete') {
         final = '';
       } else {
-        let read = this.readNetContent(absPath);
-        if (!read && last.destPath) read = this.readNetContent(last.destPath);
+        let read = resolveContent(absPath);
+        if (!read && last.destPath) read = resolveContent(last.destPath);
         if (!read || read.kind === 'reason') {
           changes.push({
             absPath,
@@ -969,9 +1028,14 @@ export class FileHistoryServiceImpl implements FileHistoryService {
         destPath: original.absPath,
       };
     }
-    if (existsSync(original.absPath)) {
-      const stat = statSync(original.absPath);
-      if (stat.isDirectory()) {
+    let originalStat: Awaited<ReturnType<typeof statAsync>> | null = null;
+    try {
+      originalStat = await statAsync(original.absPath);
+    } catch {
+      originalStat = null;
+    }
+    if (originalStat !== null) {
+      if (originalStat.isDirectory()) {
         const entryId = randomUUID();
         const archivePath = join(this.backupDir, `${entryId}.tar.gz`);
         const result = await archiveDirectory(original.absPath, archivePath);
@@ -991,7 +1055,7 @@ export class FileHistoryServiceImpl implements FileHistoryService {
           isDirectory: true,
         };
       }
-      const backup = backupByHash(original.absPath, this.backupDir);
+      const backup = await backupByHashAsync(original.absPath, this.backupDir);
       return {
         id: randomUUID(),
         sessionId,
@@ -1093,6 +1157,21 @@ export class FileHistoryServiceImpl implements FileHistoryService {
     this.ledger.clearSession(sessionId);
   }
 
+  /** 若路径存在则移除（目录递归删除、文件 unlink；不存在直接返回） */
+  private async removePathIfExists(absPath: string): Promise<void> {
+    let st: Awaited<ReturnType<typeof statAsync>>;
+    try {
+      st = await statAsync(absPath);
+    } catch {
+      return;
+    }
+    if (st.isDirectory()) {
+      await rmAsync(absPath, { recursive: true, force: true });
+    } else {
+      await unlinkAsync(absPath);
+    }
+  }
+
   /**
    * 恢复单个历史条目（内部方法）。
    * - create：删除文件/目录（撤销创建）
@@ -1105,33 +1184,21 @@ export class FileHistoryServiceImpl implements FileHistoryService {
       if (!entry.destPath) {
         throw new Error('move entry missing destPath');
       }
-      if (!existsSync(entry.destPath)) {
+      try {
+        await statAsync(entry.destPath);
+      } catch {
         throw new Error(`moved destination missing: ${entry.destPath}`);
       }
       // source 位被占用时先移除（覆盖语义）
-      if (existsSync(entry.absPath)) {
-        const stat = statSync(entry.absPath);
-        if (stat.isDirectory()) {
-          rmSync(entry.absPath, { recursive: true, force: true });
-        } else {
-          unlinkSync(entry.absPath);
-        }
-      }
-      mkdirSync(dirname(entry.absPath), { recursive: true });
-      renameSync(entry.destPath, entry.absPath);
+      await this.removePathIfExists(entry.absPath);
+      await mkdirAsync(dirname(entry.absPath), { recursive: true });
+      await renameAsync(entry.destPath, entry.absPath);
       return;
     }
 
     if (entry.operation === 'create') {
       // 撤销创建：删除文件或目录
-      if (existsSync(entry.absPath)) {
-        const stat = statSync(entry.absPath);
-        if (stat.isDirectory()) {
-          rmSync(entry.absPath, { recursive: true, force: true });
-        } else {
-          unlinkSync(entry.absPath);
-        }
-      }
+      await this.removePathIfExists(entry.absPath);
       return;
     }
 
@@ -1140,7 +1207,9 @@ export class FileHistoryServiceImpl implements FileHistoryService {
       throw new Error('no backup available for this entry');
     }
 
-    if (!existsSync(entry.backupPath)) {
+    try {
+      await statAsync(entry.backupPath);
+    } catch {
       throw new Error(`backup file not found: ${entry.backupPath}`);
     }
 
@@ -1148,25 +1217,17 @@ export class FileHistoryServiceImpl implements FileHistoryService {
     if (entry.isDirectory || entry.backupPath.endsWith('.tar.gz')) {
       const parentDir = dirname(entry.absPath);
       // 若原路径已被占用，先移除（覆盖语义）
-      if (existsSync(entry.absPath)) {
-        const stat = statSync(entry.absPath);
-        if (stat.isDirectory()) {
-          rmSync(entry.absPath, { recursive: true, force: true });
-        } else {
-          unlinkSync(entry.absPath);
-        }
-      }
+      await this.removePathIfExists(entry.absPath);
       await extractArchive(entry.backupPath, parentDir);
       return;
     }
 
     // 文件 → 从 .bak 哈希备份恢复
-    const content = readBackup(entry.backupPath);
+    const content = await readBackupAsync(entry.backupPath);
     // 原子写回原路径（不保留 BOM，因为备份的是原始完整内容）
-    atomicWriteFile(entry.absPath, content, {
+    await atomicWriteFileAsync(entry.absPath, content, {
       fsync: true,
       preserveMode: true,
-      preserveBom: false, // 备份内容已含 BOM（如有），不重复添加
       mode: 0o644,
     });
   }
@@ -1206,7 +1267,11 @@ export class FileHistoryServiceImpl implements FileHistoryService {
    */
   async cleanupExpiredBackups(): Promise<void> {
     if (!this.enabled || this.config.backupRetentionDays <= 0) return;
-    if (!existsSync(this.backupDir)) return;
+    try {
+      await statAsync(this.backupDir);
+    } catch {
+      return;
+    }
 
     const cutoff = Date.now() - this.config.backupRetentionDays * 24 * 60 * 60 * 1000;
     // 被 transcript 活跃条目引用的备份不能删：内容哈希去重会让旧 mtime 备份被后续条目复用，

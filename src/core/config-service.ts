@@ -29,8 +29,8 @@ import type {
 
 /** 校验指纹文件（记录最近一次 zod 校验成功时的文件 mtime+size） */
 const VALIDATED_MARKER = '.validated.json';
-/** 后台校验延迟：等内核就绪后再做，避免与首条消息抢 CPU */
-const BACKGROUND_VALIDATION_DELAY_MS = 800;
+/** 后台校验延迟：等首屏交互/首条消息稳定后再做，避免动态加载 zod 与首屏抢 CPU */
+const BACKGROUND_VALIDATION_DELAY_MS = 2500;
 /** 配置 watcher 启动延迟 */
 const WATCHER_DELAY_MS = 300;
 
@@ -194,34 +194,32 @@ class ConfigServiceImpl implements ConfigService {
 
     const appPath = join(this.env.configDir, 'config.json');
     const apiPath = join(this.env.configDir, 'api.json');
-
-    // 2. 首次运行：从包内模板复制（若存在）；否则写入默认模板
     const pkgAppTemplate = join(this.env.packageRoot, 'config', 'config.json');
     const pkgApiTemplate = join(this.env.packageRoot, 'config', 'api.json');
 
-    if (!(await this.fs.existsAsync(appPath))) {
-      if (await this.fs.existsAsync(pkgAppTemplate)) {
-        await this.fs.copyFileAsync(pkgAppTemplate, appPath);
-        this.logger.info(t('config.copiedAppTemplate'));
-      } else {
-        await this.fs.writeTextAsync(appPath, JSON.stringify(defaultAppConfig(), null, 2));
-        this.logger.info(t('config.createdDefaultApp'));
-      }
-    }
-    if (!(await this.fs.existsAsync(apiPath))) {
-      if (await this.fs.existsAsync(pkgApiTemplate)) {
-        await this.fs.copyFileAsync(pkgApiTemplate, apiPath);
-        this.logger.info(t('config.copiedApiTemplate'));
-      } else {
-        await this.fs.writeTextAsync(apiPath, JSON.stringify(defaultApiConfig(), null, 2));
-        this.logger.info(t('config.createdDefaultApi'));
-      }
-    }
+    // 2. 并行读取两个配置（稳态一次读盘；ENOENT 才回退模板/默认并写入）。
+    //    旧实现串行 exists→exists→copy/read，冷盘/杀软下多出数次串行 IO。
+    const [appText, apiText] = await Promise.all([
+      this.ensureConfigTextAsync(
+        appPath,
+        pkgAppTemplate,
+        () => JSON.stringify(defaultAppConfig(), null, 2),
+        'config.copiedAppTemplate',
+        'config.createdDefaultApp',
+      ),
+      this.ensureConfigTextAsync(
+        apiPath,
+        pkgApiTemplate,
+        () => JSON.stringify(defaultApiConfig(), null, 2),
+        'config.copiedApiTemplate',
+        'config.createdDefaultApi',
+      ),
+    ]);
 
-    // 3. 快速路径：异步读 JSON + 迁移 + 默认值合并（不加载 zod）
+    // 3. 快速路径：JSON.parse + 迁移 + 默认值合并（不加载 zod）
     const [appConfig, apiConfig] = await Promise.all([
-      this.readAppFastAsync(appPath),
-      this.readApiFastAsync(apiPath),
+      this.readAppFastAsync(appPath, appText),
+      this.readApiFastAsync(apiPath, apiText),
     ]);
     this.setAppConfig(appConfig);
     this.setApiConfig(apiConfig);
@@ -383,8 +381,37 @@ class ConfigServiceImpl implements ConfigService {
   // 内部：快速读取（启动路径，不加载 zod）
   // ========================================================================
 
-  private async readAppFastAsync(path: string): Promise<AppConfig> {
-    const text = await this.fs.readTextAsync(path);
+  /**
+   * 读取配置文本；不存在时从包内模板复制（一次读模板替代 exists+copy 两次 IO），
+   * 模板也缺失则写入默认配置。
+   */
+  private async ensureConfigTextAsync(
+    path: string,
+    templatePath: string,
+    buildDefault: () => string,
+    copiedKey: string,
+    createdKey: string,
+  ): Promise<string> {
+    try {
+      return await this.fs.readTextAsync(path);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    }
+    try {
+      const templateText = await this.fs.readTextAsync(templatePath);
+      await this.fs.writeTextAsync(path, templateText);
+      this.logger.info(t(copiedKey));
+      return templateText;
+    } catch {
+      const fallbackText = buildDefault();
+      await this.fs.writeTextAsync(path, fallbackText);
+      this.logger.info(t(createdKey));
+      return fallbackText;
+    }
+  }
+
+  private async readAppFastAsync(path: string, preloadedText?: string): Promise<AppConfig> {
+    const text = preloadedText ?? (await this.fs.readTextAsync(path));
     let raw: unknown;
     try {
       raw = JSON.parse(text);
@@ -403,8 +430,8 @@ class ConfigServiceImpl implements ConfigService {
     return deepMerge(defaultAppConfig(), record) as AppConfig;
   }
 
-  private async readApiFastAsync(path: string): Promise<ApiConfig> {
-    const text = await this.fs.readTextAsync(path);
+  private async readApiFastAsync(path: string, preloadedText?: string): Promise<ApiConfig> {
+    const text = preloadedText ?? (await this.fs.readTextAsync(path));
     let raw: unknown;
     try {
       raw = JSON.parse(text);

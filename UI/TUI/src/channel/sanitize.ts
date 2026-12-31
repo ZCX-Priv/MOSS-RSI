@@ -53,7 +53,7 @@ export function cleanBlockLines(value: string, maxCells: number): string[] {
 }
 
 /** 有界的仅本地注册表输出。显式命令块保持
-   *  现有的 cleanBlockLines 约定；报告保留缩进和空行。 */
+ *  现有的 cleanBlockLines 约定；报告保留缩进和空行。 */
 export function cleanCommandReport(value: string): { lines: string[]; truncated: boolean } {
   const maxCodeUnits = 65_536;
   const maxLines = 200;

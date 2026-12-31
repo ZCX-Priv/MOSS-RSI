@@ -8,6 +8,15 @@
 //
 // 设计约束：mark/recordModule 只做数组 push 与 performance.now()，不得引入任何 IO。
 
+import {
+  BOOT_AT,
+  bootElapsedMs,
+  bootMarksSnapshot,
+  getBootMaxLagMs,
+  startBootLagSampling,
+  stopBootLagSampling,
+} from './boot-clock';
+
 interface StartupModuleTiming {
   name: string;
   /** 相对启动时刻的开始毫秒 */
@@ -27,29 +36,26 @@ interface StartupSummary {
   fromSpawnMs: number;
   /** 从 profiler 初始化到当前时刻的毫秒 */
   elapsedMs: number;
+  /** 从 boot-clock 模块求值（进程早期）到当前时刻的毫秒 */
+  elapsedSinceBootMs: number;
   /** 命名阶段：相对 profiler 初始化的毫秒 */
   marks: Record<string, number>;
+  /** 进程早期阶段（CLI/kernel 动态 import、模块图求值）相对 boot-clock 的毫秒 */
+  bootMarks: Record<string, number>;
   modules: StartupModuleTiming[];
-  /** 启动期间采样的最大事件循环延迟（毫秒） */
+  /** 启动期间采样的最大事件循环延迟（毫秒，含 boot-clock 采样） */
   maxEventLoopLagMs: number;
 }
-
-/** 事件循环延迟采样间隔：足够捕捉同步阻塞，又不会明显增加启动开销 */
-const LAG_SAMPLE_INTERVAL_MS = 25;
 
 class StartupProfiler {
   private readonly bootAt: number;
   private readonly startedAt: number;
   private readonly marks = new Map<string, number>();
   private readonly modules: StartupModuleTiming[] = [];
-  private lagTimer: ReturnType<typeof setInterval> | null = null;
-  private lagExpectedAt = 0;
-  private maxLagMs = 0;
 
   constructor() {
-    const raw = Number(process.env.MOSS_BOOT_AT);
-    // 合法 epoch 毫秒才采信：避免测试/脚本传入非数字导致 fromSpawnMs 为 NaN
-    this.bootAt = Number.isFinite(raw) && raw > 0 ? raw : Math.round(performance.timeOrigin);
+    // boot-clock 在进程早期求值；缺失时回退 performance.timeOrigin
+    this.bootAt = BOOT_AT;
     this.startedAt = performance.now();
   }
 
@@ -58,23 +64,14 @@ class StartupProfiler {
     this.marks.set(name, performance.now() - this.startedAt);
   }
 
-  /** 开始事件循环延迟采样（kernel.start 最早调用） */
+  /** 开始事件循环延迟采样（boot-clock 已在进程早期开始采样） */
   startLagSampling(): void {
-    if (this.lagTimer !== null) return;
-    this.lagExpectedAt = performance.now() + LAG_SAMPLE_INTERVAL_MS;
-    this.lagTimer = setInterval(() => {
-      const now = performance.now();
-      const lag = now - this.lagExpectedAt;
-      if (lag > this.maxLagMs) this.maxLagMs = lag;
-      this.lagExpectedAt = now + LAG_SAMPLE_INTERVAL_MS;
-    }, LAG_SAMPLE_INTERVAL_MS);
+    startBootLagSampling();
   }
 
   /** 停止采样（kernel.ready / deferred 完成后调用） */
   stopLagSampling(): void {
-    if (this.lagTimer === null) return;
-    clearInterval(this.lagTimer);
-    this.lagTimer = null;
+    stopBootLagSampling();
   }
 
   /**
@@ -98,9 +95,11 @@ class StartupProfiler {
       bootAt: this.bootAt,
       fromSpawnMs: Math.max(0, Date.now() - this.bootAt),
       elapsedMs: round1(performance.now() - this.startedAt),
+      elapsedSinceBootMs: round1(bootElapsedMs()),
       marks,
+      bootMarks: bootMarksSnapshot(),
       modules: this.modules.map((m) => ({ ...m })),
-      maxEventLoopLagMs: round1(this.maxLagMs),
+      maxEventLoopLagMs: round1(getBootMaxLagMs()),
     };
   }
 }

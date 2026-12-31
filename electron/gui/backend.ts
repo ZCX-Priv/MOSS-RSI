@@ -144,6 +144,11 @@ export class BackendManager extends EventEmitter {
   private async doStart(): Promise<boolean> {
     if (this.quitting) return false;
     this.manualStopped = false;
+    // 主动 start() 接管重启：取消 onChildExit 排期的自动重启，避免并发拉起/所有权错乱
+    if (this.restartTimer) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = null;
+    }
 
     if (await this.tryAttach()) {
       this.ready = true;
@@ -190,7 +195,18 @@ export class BackendManager extends EventEmitter {
       signal: AbortSignal.timeout(timeoutMs),
       cache: 'no-store',
     })
-      .then((resp) => resp.ok)
+      .then(async (resp) => {
+        if (!resp.ok) return false;
+        // 端口监听早于 agent 等关键模块注册：健康接口 200 但 agentReady=false 时继续等待。
+        // 旧后端无 agentReady 字段时按可用处理。
+        try {
+          const data: unknown = await resp.json();
+          if (isRecord(data) && data.agentReady === false) return false;
+        } catch {
+          // 非 JSON 响应按 HTTP 状态判定
+        }
+        return true;
+      })
       .catch(() => false);
   }
 

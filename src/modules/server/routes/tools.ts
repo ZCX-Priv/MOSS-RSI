@@ -12,16 +12,6 @@ import { compareToolNames } from '../../tools/sort';
 import type { ConfigFieldOption, ConfigFieldSchema, ToolConfigManifest } from '../../tools/types';
 import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
 
-/** 读取 config.json 中某工具的当前配置值（config 不可用时返回空对象） */
-function readStoredToolConfig(config: ConfigService, name: string): Record<string, unknown> {
-  try {
-    const allTools = config.getAppConfig().tools as Record<string, Record<string, unknown>>;
-    return allTools[name] ?? {};
-  } catch {
-    return {};
-  }
-}
-
 /** 从工具的 configManifest 构建字段定义列表（排除 enabled；requireConfirmation 由通用行为区统一呈现） */
 function buildConfigFields(manifest: ToolConfigManifest | undefined): Array<{
   key: string;
@@ -87,10 +77,36 @@ export function createListToolsHandler(
   services: ServiceRegistry,
   config: ConfigService,
 ): RouteHandler {
+  // manifest 对象来自 _tools.json/loader，热重载会替换对象 → WeakMap 自动失效；
+  // 按 locale 缓存字段定义，避免每次 /api/tools 为每个工具重建 configFields。
+  const fieldsCache = new WeakMap<
+    object,
+    { locale: string; fields: ReturnType<typeof buildConfigFields> }
+  >();
+  const getFields = (
+    manifest: ToolConfigManifest | undefined,
+  ): ReturnType<typeof buildConfigFields> => {
+    if (!manifest) return [];
+    const locale = getBackendLocale();
+    const cached = fieldsCache.get(manifest);
+    if (cached && cached.locale === locale) return cached.fields;
+    const fields = buildConfigFields(manifest);
+    fieldsCache.set(manifest, { locale, fields });
+    return fields;
+  };
+
   return async (): Promise<HttpResponse> => {
     const registry = services.tryResolve<ToolRegistry>(ServiceNames.TOOL_REGISTRY);
     if (!registry) {
       return { status: 200, body: { tools: [] } };
+    }
+    // 一次读取配置快照，替代每个工具重复 config.getAppConfig()
+    let storedTools: Record<string, Record<string, unknown>> = {};
+    try {
+      const cfg = config.getAppConfig();
+      storedTools = (cfg.tools ?? {}) as Record<string, Record<string, unknown>>;
+    } catch {
+      storedTools = {};
     }
     // 顺序：首字母分组（A→Z→a→z→0→9），组内长度升序，同长度按字符序（与发给模型的工具列表一致）
     // browser / computer 的控制总开关关闭时从列表移除：设置页工具卡片随之消失，重新开启自动恢复。
@@ -98,7 +114,7 @@ export function createListToolsHandler(
       .list()
       .sort((a, b) => compareToolNames(a.name, b.name))
       .map((t) => {
-        const stored = readStoredToolConfig(config, t.name);
+        const stored = storedTools[t.name] ?? {};
         if ((t.name === 'browser' || t.name === 'computer') && stored.controlEnabled === false) {
           return null;
         }
@@ -113,7 +129,7 @@ export function createListToolsHandler(
           annotations: t.annotations,
           sourceDir: t.sourceDir,
           enabled: registry.isEnabled(t.name),
-          configFields: buildConfigFields(t.configManifest),
+          configFields: getFields(t.configManifest),
           configValues,
         };
       })
@@ -187,7 +203,14 @@ export function createUpdateToolHandler(
       } as never);
       // 返回合并后的完整生效值（defaults + 存储值 + 本次 patch）
       const merged: Record<string, unknown> = { ...(tool.configManifest?.defaults ?? {}) };
-      for (const [k, v] of Object.entries(readStoredToolConfig(config, name))) merged[k] = v;
+      let stored: Record<string, unknown> = {};
+      try {
+        const allTools = config.getAppConfig().tools as Record<string, Record<string, unknown>>;
+        stored = allTools[name] ?? {};
+      } catch {
+        stored = {};
+      }
+      for (const [k, v] of Object.entries(stored)) merged[k] = v;
       return { status: 200, body: { name, config: merged } };
     } catch (err) {
       return {

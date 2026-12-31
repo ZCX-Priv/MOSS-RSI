@@ -24,7 +24,7 @@ export function createLogFilesHandler(services: {
     if (!log) {
       return { status: 503, body: { error: 'logger service unavailable' } };
     }
-    return { status: 200, body: { files: log.getLogFiles() } };
+    return { status: 200, body: { files: await log.getLogFilesAsync() } };
   };
 }
 
@@ -47,7 +47,7 @@ export function createQueryLogsHandler(services: {
     const parsedLimit = Number.parseInt(limit ?? '', 10);
     const parsedOffset = Number.parseInt(offset ?? '', 10);
 
-    const result = log.readLogs({
+    const result = await log.readLogsAsync({
       file: file || undefined,
       minLevel: level,
       search: search || undefined,
@@ -67,7 +67,7 @@ export function createCleanupLogsHandler(services: {
     if (!log) {
       return { status: 503, body: { error: 'logger service unavailable' } };
     }
-    const removed = log.cleanupNow();
+    const removed = await log.cleanupNowAsync();
     return { status: 200, body: { removed } };
   };
 }

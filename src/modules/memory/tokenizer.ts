@@ -18,7 +18,6 @@ function isCJK(code: number): boolean {
  */
 export function tokenize(text: string): string[] {
   const tokens: string[] = [];
-  const cleaned = text.replace(/\s+/g, ' ');
   let asciiBuf = '';
 
   const flushAscii = (): void => {
@@ -28,26 +27,28 @@ export function tokenize(text: string): string[] {
     }
   };
 
-  const chars = [...cleaned];
-  for (let i = 0; i < chars.length; i++) {
-    const code = chars[i].codePointAt(0) ?? 0;
+  // 直接按 charCode 扫描：避免 [...text] 逐码点数组分配与每字符正则判断
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
     if (isCJK(code)) {
       flushAscii();
-      if (i + 1 < chars.length) {
-        // CJK bigram：当前字 + 下一字
-        const next = chars[i + 1].codePointAt(0) ?? 0;
+      if (i + 1 < text.length) {
+        const next = text.charCodeAt(i + 1);
         if (isCJK(next)) {
-          tokens.push(chars[i] + chars[i + 1]);
+          tokens.push(text.slice(i, i + 2));
         } else {
-          tokens.push(chars[i]);
+          tokens.push(text[i]);
         }
-      } else if (i === 0 || !isCJK(chars[i - 1].codePointAt(0) ?? 0)) {
-        // 尾字且未包含于前一 bigram（前一字符非 CJK）才单独输出
-        tokens.push(chars[i]);
+      } else if (i === 0 || !isCJK(text.charCodeAt(i - 1))) {
+        tokens.push(text[i]);
       }
-      // 否则：尾字已作为前一 bigram 的右元，跳过（避免重复 token）
-    } else if (/[a-zA-Z0-9_]/.test(chars[i])) {
-      asciiBuf += chars[i];
+    } else if (
+      (code >= 48 && code <= 57) ||
+      (code >= 65 && code <= 90) ||
+      (code >= 97 && code <= 122) ||
+      code === 95
+    ) {
+      asciiBuf += text[i];
     } else {
       flushAscii();
     }

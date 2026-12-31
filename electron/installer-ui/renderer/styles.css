@@ -1,0 +1,1635 @@
+/* electron/installer-ui/renderer/styles.css
+ * MOSS 安装/卸载自绘界面样式：浅色/深色变量化，跟随系统主题实时切换。
+ * 基准窗口 726×537 = 686×497 卡片 + 四周 20px 透明阴影边距；
+ * 主进程按屏幕工作区计算窗口尺寸与 zoomFactor（约屏宽 35.7% / 工作区高 47.8%），
+ * 小屏（CSS 视口 ≤640×440）切换到紧凑样式保证字号可读。 */
+
+:root {
+  color-scheme: light dark;
+  --brand: #2b5ac7;
+  --brand-hover: #2249a8;
+  --brand-solid: #2b5ac7;
+  --brand-solid-hover: #2249a8;
+  --on-brand: #ffffff;
+  --brand-deep: #1f3a7d;
+  --brand-50: #eaf1ff;
+  --brand-100: #dbe7ff;
+  --brand-fill-1: #3e6fe0;
+  --brand-fill-2: #5b8cff;
+  --text: #1b1b1f;
+  --text-2: #4b5563;
+  --text-3: #6b7280;
+  --text-4: #7a8194;
+  --text-strong: #1f2430;
+  --text-body: #333845;
+  --text-soft: #8a91a3;
+  --surface: #ffffff;
+  --surface-soft: #f7faff;
+  --surface-muted: #f3f5f9;
+  --surface-hover: #eaeef5;
+  --surface-hover-soft: #f5f7fb;
+  --surface-input-disabled: #f6f8fb;
+  --btn-pill-bg: #ffffff;
+  --border: #d9dee8;
+  --border-strong: #c2c9d6;
+  --border-soft: #e3e7ef;
+  --border-input: #dce1ea;
+  --divider: #d5dae3;
+  --danger: #d64545;
+  --danger-bg: #fdecec;
+  --progress-track: #e8eef9;
+  --check-bg: #ffffff;
+  --check-mark: #ffffff;
+  --modal-bg: #ffffff;
+  --modal-mask: rgba(15, 23, 42, 0.45);
+  --modal-shadow: 0 24px 60px rgba(8, 20, 48, 0.35);
+  --toast-bg: rgba(31, 36, 48, 0.92);
+  --toast-text: #ffffff;
+  /* 阴影延伸控制在 20px 透明边距内，避免被窗口边界裁切成暗色边带 */
+  --card-shadow: 0 4px 12px rgba(16, 34, 78, 0.16), 0 1px 3px rgba(16, 34, 78, 0.1);
+  --logo-shadow: 0 8px 20px rgba(31, 58, 125, 0.22);
+  --panel-shadow: 0 -8px 22px rgba(20, 40, 90, 0.07);
+  --close-hover-bg: rgba(15, 23, 42, 0.07);
+  --close-hover-color: #111827;
+  --focus-ring: rgba(43, 90, 199, 0.22);
+  --input-focus-ring: rgba(43, 90, 199, 0.12);
+  --danger-ring: rgba(214, 69, 69, 0.12);
+  --brand-shadow: 0 6px 16px rgba(43, 90, 199, 0.16);
+  --shimmer: rgba(255, 255, 255, 0.55);
+  --wc-a1: #e8f2ff;
+  --wc-a2: #d7eaff;
+  --wc-b1: #dff3ff;
+  --wc-b2: #e9e4ff;
+  --wc-c1: #ddf6f1;
+  --wc-c2: #e4eeff;
+  --wc-e1: #dcebff;
+  --wc-e2: #f1e8ff;
+  --wc-e3: #e1f6f1;
+  --wc-u1: #e8f2ff;
+  --wc-u2: #dff1ff;
+  --confirm-popover: oklch(1 0 0);
+  --confirm-foreground: oklch(0.145 0 0);
+  --confirm-muted: oklch(0.97 0 0);
+  --confirm-muted-foreground: oklch(0.556 0 0);
+  --confirm-destructive: oklch(0.577 0.245 27.325);
+  --confirm-border: oklch(0.922 0 0);
+  --confirm-input: oklch(0.922 0 0);
+  --confirm-ring: oklch(0.546 0.245 263.4);
+  --confirm-cancel-bg: oklch(1 0 0);
+  --confirm-cancel-hover-bg: oklch(0.97 0 0);
+  --font: 'Microsoft YaHei UI', 'Microsoft YaHei', 'Segoe UI', 'PingFang SC', sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --brand: #7aa2ff;
+    --brand-hover: #9bbaff;
+    --brand-solid: #3f6fd8;
+    --brand-solid-hover: #4f7ee8;
+    --on-brand: #ffffff;
+    --brand-deep: #a9c2ff;
+    --brand-50: #1e2d4f;
+    --brand-100: #24365e;
+    --brand-fill-1: #4f7ee8;
+    --brand-fill-2: #7aa2ff;
+    --text: #eef2fb;
+    --text-2: #b6c0d4;
+    --text-3: #93a0b8;
+    --text-4: #7f8ca6;
+    --text-strong: #e6ecf8;
+    --text-body: #cfd8ea;
+    --text-soft: #8a97b0;
+    --surface: #161c2a;
+    --surface-soft: #121826;
+    --surface-muted: #1d2536;
+    --surface-hover: #263149;
+    --surface-hover-soft: #1c2435;
+    --surface-input-disabled: #1a2131;
+    --btn-pill-bg: #161c2a;
+    --border: #2a3449;
+    --border-strong: #3a4862;
+    --border-soft: #263044;
+    --border-input: #2c3850;
+    --divider: #3a4760;
+    --danger: #ff7b7b;
+    --danger-bg: #3a1f24;
+    --progress-track: #24304a;
+    --check-bg: #1b2335;
+    --check-mark: #ffffff;
+    --modal-bg: #1a2233;
+    --modal-mask: rgba(0, 0, 0, 0.6);
+    --modal-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+    --toast-bg: rgba(30, 40, 60, 0.96);
+    --toast-text: #eef2fb;
+    --card-shadow: 0 4px 12px rgba(0, 0, 0, 0.3), 0 1px 3px rgba(0, 0, 0, 0.2);
+    --logo-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+    --panel-shadow: 0 -8px 22px rgba(0, 0, 0, 0.3);
+    --close-hover-bg: rgba(255, 255, 255, 0.1);
+    --close-hover-color: #ffffff;
+    --focus-ring: rgba(111, 155, 255, 0.35);
+    --input-focus-ring: rgba(111, 155, 255, 0.18);
+    --danger-ring: rgba(255, 123, 123, 0.2);
+    --brand-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+    --shimmer: rgba(255, 255, 255, 0.18);
+    --wc-a1: #1a2a4a;
+    --wc-a2: #142038;
+    --wc-b1: #1b2c4f;
+    --wc-b2: #242044;
+    --wc-c1: #163238;
+    --wc-c2: #17233c;
+    --wc-e1: #22365c;
+    --wc-e2: #2a2247;
+    --wc-e3: #1d3a3a;
+    --wc-u1: #1a2a4a;
+    --wc-u2: #17233c;
+    --confirm-popover: oklch(0.205 0 0);
+    --confirm-foreground: oklch(0.985 0 0);
+    --confirm-muted: oklch(0.269 0 0);
+    --confirm-muted-foreground: oklch(0.708 0 0);
+    --confirm-destructive: oklch(0.704 0.191 22.216);
+    --confirm-border: oklch(1 0 0 / 10%);
+    --confirm-input: oklch(1 0 0 / 15%);
+    --confirm-ring: oklch(0.546 0.245 263.4);
+    --confirm-cancel-bg: color-mix(in oklab, oklch(1 0 0 / 15%) 30%, transparent);
+    --confirm-cancel-hover-bg: color-mix(in oklab, oklch(1 0 0 / 15%) 50%, transparent);
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: transparent;
+  font-family: var(--font);
+  color: var(--text);
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  font-family: inherit;
+}
+
+input {
+  font-family: inherit;
+  user-select: text;
+}
+
+.stage {
+  width: 100vw;
+  height: 100vh;
+  padding: 20px;
+}
+
+.window-card {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 12px;
+  background: var(--surface);
+  overflow: hidden;
+  box-shadow: var(--card-shadow);
+  -webkit-app-region: drag;
+}
+
+.window-card button,
+.window-card input,
+.window-card label,
+.window-card .panel-card,
+.window-card .main-footer,
+.window-card .form-rows {
+  -webkit-app-region: no-drag;
+}
+
+.view {
+  position: absolute;
+  inset: 0;
+}
+
+/* ------------------------------ 关闭按钮 ------------------------------ */
+
+.close-btn {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 30;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-3);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
+}
+
+.close-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.close-btn:hover {
+  background: var(--close-hover-bg);
+  color: var(--close-hover-color);
+}
+
+/* ------------------------------ 水彩背景 ------------------------------ */
+
+.watercolor {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.watercolor svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.wc-a1 {
+  stop-color: var(--wc-a1);
+}
+
+.wc-a2 {
+  stop-color: var(--wc-a2);
+}
+
+.wc-b1 {
+  stop-color: var(--wc-b1);
+}
+
+.wc-b2 {
+  stop-color: var(--wc-b2);
+}
+
+.wc-c1 {
+  stop-color: var(--wc-c1);
+}
+
+.wc-c2 {
+  stop-color: var(--wc-c2);
+}
+
+.wc-e1 {
+  fill: var(--wc-e1);
+}
+
+.wc-e2 {
+  fill: var(--wc-e2);
+}
+
+.wc-e3 {
+  fill: var(--wc-e3);
+}
+
+.wc-u1 {
+  fill: var(--wc-u1);
+}
+
+.wc-u2 {
+  fill: var(--wc-u2);
+}
+
+/* ------------------------------ 主页面 ------------------------------ */
+
+.view-main {
+  display: flex;
+  flex-direction: column;
+}
+
+.main-hero {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 0;
+}
+
+.main-logo {
+  width: 88px;
+  height: 88px;
+  border-radius: 20px;
+  box-shadow: var(--logo-shadow);
+  display: block;
+}
+
+.main-title {
+  margin: 14px 0 0;
+  font-size: 40px;
+  line-height: 1.1;
+  font-weight: 600;
+  letter-spacing: 2px;
+  color: var(--text);
+}
+
+.btn-install-pill {
+  margin-top: 30px;
+  width: 200px;
+  height: 50px;
+  border-radius: 25px;
+  border: 2px solid var(--brand);
+  background: var(--btn-pill-bg);
+  color: var(--brand);
+  font-size: 17px;
+  font-weight: 500;
+  letter-spacing: 2px;
+  cursor: pointer;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease,
+    transform 0.08s ease,
+    box-shadow 0.16s ease;
+}
+
+.btn-install-pill:hover {
+  background: var(--brand-50);
+  box-shadow: var(--brand-shadow);
+}
+
+.btn-install-pill:active {
+  transform: scale(0.985);
+}
+
+.main-version {
+  margin: 14px 0 0;
+  font-size: 12px;
+  color: var(--text-4);
+  letter-spacing: 0.3px;
+}
+
+.main-footer {
+  position: absolute;
+  left: 24px;
+  right: 22px;
+  bottom: 16px;
+  z-index: 2;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* 抽屉展开：图标与标题保持首屏原位和尺寸；主安装按钮/版本号占位隐藏（visibility），
+   避免 flex 重新居中导致位移；底部栏为绝对定位，直接隐藏不影响布局 */
+.window-card[data-panel='settings'] .btn-install-pill,
+.window-card[data-panel='location'] .btn-install-pill,
+.window-card[data-panel='settings'] .main-version,
+.window-card[data-panel='location'] .main-version {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.window-card[data-panel='settings'] .main-footer,
+.window-card[data-panel='location'] .main-footer {
+  display: none;
+}
+
+.window-card[data-phase='installing'] .btn-install-pill,
+.window-card[data-phase='installing'] .main-version,
+.window-card[data-phase='installing'] .main-footer {
+  display: none;
+}
+
+/* 安装进度：位于首屏按钮原位置，保持首屏 logo/标题/水彩背景 */
+.install-progress {
+  display: none;
+  width: 360px;
+  max-width: 100%;
+  margin-top: 28px;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.window-card[data-phase='installing'] .install-progress {
+  display: flex;
+}
+
+.window-card[data-phase='installing'] .drawer-panel {
+  display: none !important;
+}
+
+.install-progress .progress-meta {
+  width: 100%;
+  margin-top: 0;
+}
+
+.install-progress .progress-track {
+  width: 100%;
+}
+
+.agree-block {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.agree-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-2);
+}
+
+.agree-text {
+  color: var(--text-2);
+}
+
+.agree-error {
+  font-size: 11px;
+  color: var(--danger);
+  line-height: 15px;
+}
+
+.shake {
+  animation: shake 0.34s ease;
+}
+
+@keyframes shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-5px);
+  }
+  40% {
+    transform: translateX(4px);
+  }
+  60% {
+    transform: translateX(-3px);
+  }
+  80% {
+    transform: translateX(2px);
+  }
+}
+
+.link-btn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  color: var(--brand);
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.link-btn:hover {
+  color: var(--brand-hover);
+  text-decoration: underline;
+}
+
+.footer-links {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 1px;
+}
+
+.text-link {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-body);
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.text-link:hover {
+  color: var(--brand);
+}
+
+.divider {
+  width: 1px;
+  height: 11px;
+  background: var(--divider);
+}
+
+/* ------------------------------ 复选框 ------------------------------ */
+
+.check-item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.check-item input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.check-box {
+  position: relative;
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 3px;
+  background: var(--check-bg);
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.check-item input:checked + .check-box {
+  background: var(--brand-solid);
+  border-color: var(--brand-solid);
+}
+
+.check-item input:checked + .check-box::after {
+  content: '';
+  position: absolute;
+  left: 3.5px;
+  top: 1px;
+  width: 5px;
+  height: 8px;
+  border: solid var(--check-mark);
+  border-width: 0 2px 2px 0;
+  transform: rotate(42deg);
+}
+
+.check-item input:focus-visible + .check-box {
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.check-label {
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--text-strong);
+}
+
+/* ------------------------------ 抽屉面板（更多设置 / 位置） ------------------------------ */
+
+.drawer-panel {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 10;
+  /* 上限在标题下方至少留约 8px，并完整容纳升级安装锁定数据目录提示 */
+  max-height: calc(50% - 26px);
+  overflow-y: auto;
+  background: var(--surface);
+  /* 四角圆角与窗口卡片（12px）一致 */
+  border-radius: 12px;
+  box-shadow: var(--panel-shadow);
+  padding: 10px 22px 12px;
+  display: flex;
+  flex-direction: column;
+}
+
+.collapse-btn {
+  align-self: flex-end;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 13px;
+  border: 1px solid var(--border-soft);
+  background: var(--surface-muted);
+  color: var(--text-body);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.collapse-btn:hover {
+  background: var(--surface-hover);
+  border-color: var(--border);
+}
+
+.options-grid {
+  margin-top: 6px;
+  padding: 0 8px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 24px;
+  row-gap: 10px;
+  align-items: start;
+}
+
+.option-item {
+  min-height: 20px;
+}
+
+.option-col-right {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.option-hint {
+  padding-left: 23px;
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--text-soft);
+}
+
+.form-rows {
+  margin-top: 6px;
+  padding: 0 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.form-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.form-label {
+  flex: 0 0 84px;
+  padding-top: 6px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--text-strong);
+}
+
+.field-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.path-field {
+  position: relative;
+  width: 100%;
+}
+
+.path-field input {
+  width: 100%;
+  height: 34px;
+  padding: 0 38px 0 11px;
+  border: 1px solid var(--border-input);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-strong);
+  font-size: 13px;
+  outline: none;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.path-field input:focus {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px var(--input-focus-ring);
+}
+
+.path-field input:disabled {
+  background: var(--surface-input-disabled);
+  color: var(--text-4);
+  cursor: not-allowed;
+}
+
+.path-field input.input-error {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-ring);
+}
+
+.folder-btn {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-2);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
+}
+
+.folder-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.folder-btn:hover {
+  background: var(--brand-50);
+  color: var(--brand);
+}
+
+.folder-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.field-hint {
+  font-size: 11.5px;
+  line-height: 15px;
+  color: var(--text-soft);
+}
+
+.field-error {
+  font-size: 11.5px;
+  line-height: 15px;
+  color: var(--danger);
+}
+
+.panel-footer {
+  margin-top: 8px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 8px;
+}
+
+.btn-install-solid {
+  flex: 0 0 auto;
+  height: 34px;
+  min-width: 96px;
+  padding: 0 20px;
+  border: none;
+  border-radius: 6px;
+  background: var(--brand-solid);
+  color: var(--on-brand);
+  font-size: 13px;
+  letter-spacing: 0.5px;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    transform 0.08s ease;
+}
+
+.btn-install-solid:hover {
+  background: var(--brand-solid-hover);
+}
+
+.btn-install-solid:active {
+  transform: scale(0.985);
+}
+
+/* ------------------------------ 状态页（完成 / 错误 / 卸载） ------------------------------ */
+
+.view-status {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0 40px 18px;
+  background: linear-gradient(180deg, var(--surface) 0%, var(--surface-soft) 100%);
+  text-align: center;
+}
+
+.view-done {
+  background: var(--surface);
+}
+
+.view-done .watercolor,
+.view-uninstall .watercolor {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+
+.status-content {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+}
+
+.status-logo {
+  width: 64px;
+  height: 64px;
+  border-radius: 14px;
+  box-shadow: var(--logo-shadow);
+  margin-bottom: 12px;
+  display: block;
+}
+
+.status-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: 0.5px;
+}
+
+.status-subtitle {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--text-3);
+  max-width: 520px;
+  word-break: break-all;
+}
+
+.status-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  margin-bottom: 12px;
+}
+
+.status-icon svg {
+  width: 26px;
+  height: 26px;
+}
+
+.status-icon-ok {
+  background: var(--brand-50);
+  color: var(--brand);
+}
+
+.status-icon-warn {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.status-actions {
+  margin-top: 22px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.btn-primary {
+  height: 36px;
+  min-width: 100px;
+  padding: 0 24px;
+  border: none;
+  border-radius: 6px;
+  background: var(--brand-solid);
+  color: var(--on-brand);
+  font-size: 13.5px;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    transform 0.08s ease;
+}
+
+.btn-primary:hover {
+  background: var(--brand-solid-hover);
+}
+
+.btn-primary:active {
+  transform: scale(0.985);
+}
+
+.btn-ghost {
+  height: 36px;
+  min-width: 88px;
+  padding: 0 20px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-body);
+  font-size: 13.5px;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.btn-ghost:hover {
+  background: var(--surface-hover-soft);
+  border-color: var(--border-strong);
+}
+
+.progress-meta {
+  width: 360px;
+  margin-top: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.progress-track {
+  position: relative;
+  width: 360px;
+  height: 8px;
+  margin-top: 8px;
+  border-radius: 4px;
+  background: var(--progress-track);
+  overflow: hidden;
+}
+
+.progress-fill {
+  position: relative;
+  height: 100%;
+  width: 0%;
+  border-radius: 4px;
+  background: linear-gradient(90deg, var(--brand-fill-1), var(--brand-fill-2));
+  overflow: hidden;
+}
+
+.progress-actions {
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.progress-link {
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-2);
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.progress-link:hover {
+  color: var(--brand);
+}
+
+.progress-link:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.progress-track.stalled .progress-fill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    100deg,
+    rgba(255, 255, 255, 0) 20%,
+    var(--shimmer) 50%,
+    rgba(255, 255, 255, 0) 80%
+  );
+  transform: translateX(-100%);
+  animation: shimmer 1.15s linear infinite;
+}
+
+@keyframes shimmer {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+/* ------------------------------ 卸载确认 ------------------------------ */
+
+.view-uninstall {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0 40px 18px;
+  background: var(--surface);
+  text-align: center;
+}
+
+.view-uninstall .main-logo {
+  width: 72px;
+  height: 72px;
+  border-radius: 16px;
+  margin-bottom: 14px;
+}
+
+.uninstall-data-check {
+  margin-top: 16px;
+}
+
+.uninstall-data-path {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-soft);
+  max-width: 500px;
+  word-break: break-all;
+}
+
+/* ------------------------------ 许可协议弹窗 ------------------------------ */
+
+.modal-layer {
+  position: fixed;
+  inset: 20px;
+  z-index: 80;
+  border-radius: 12px;
+  background: var(--modal-mask);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  -webkit-app-region: no-drag;
+}
+
+.modal-card {
+  width: 540px;
+  max-height: 78%;
+  background: var(--modal-bg);
+  border-radius: 12px;
+  box-shadow: var(--modal-shadow);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px 10px 22px;
+}
+
+.modal-header h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.modal-close {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-3);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.modal-close:hover {
+  background: var(--close-hover-bg);
+  color: var(--close-hover-color);
+}
+
+.modal-body {
+  margin: 0;
+  padding: 4px 22px 8px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font);
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--text-body);
+  user-select: text;
+}
+
+.modal-footer {
+  padding: 10px 22px 14px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.modal-footer .btn-primary {
+  height: 32px;
+  min-width: 88px;
+  padding: 0 18px;
+  font-size: 12.5px;
+}
+
+/* ------------------------------ 退出安装确认弹窗（对齐 MOSS ConfirmDialog danger） ------------------------------ */
+
+.confirm-layer {
+  position: fixed;
+  inset: 20px;
+  z-index: 85;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.1);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  -webkit-app-region: no-drag;
+  animation: confirm-overlay-in 0.1s ease-out;
+}
+
+.confirm-dialog {
+  width: 520px;
+  max-width: calc(100% - 32px);
+  max-height: 80%;
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--confirm-popover);
+  color: var(--confirm-foreground);
+  font-size: 14px;
+  text-align: left;
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--confirm-foreground) 10%, transparent);
+  animation: confirm-dialog-in 0.1s ease-out;
+}
+
+.confirm-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px 16px 12px;
+}
+
+.confirm-icon {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  transform: translateY(2px);
+  color: var(--confirm-destructive);
+}
+
+.confirm-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.confirm-title {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1;
+  font-weight: 500;
+  color: var(--confirm-foreground);
+}
+
+.confirm-desc {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--confirm-muted-foreground);
+}
+
+.confirm-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--confirm-border);
+  background: color-mix(in oklab, var(--confirm-muted) 50%, transparent);
+}
+
+.confirm-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  outline: none;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease,
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    transform 0.08s ease;
+}
+
+.confirm-btn:active {
+  transform: translateY(1px);
+}
+
+.confirm-btn:focus-visible {
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--confirm-ring) 50%, transparent);
+}
+
+.confirm-btn:disabled {
+  pointer-events: none;
+  opacity: 0.5;
+}
+
+.confirm-btn-cancel {
+  border-color: var(--confirm-input);
+  background: var(--confirm-cancel-bg);
+  color: var(--confirm-foreground);
+}
+
+.confirm-btn-cancel:hover {
+  background: var(--confirm-cancel-hover-bg);
+  color: var(--confirm-foreground);
+}
+
+.confirm-btn-danger {
+  background: var(--confirm-destructive);
+  color: #ffffff;
+}
+
+.confirm-btn-danger:hover {
+  background: color-mix(in oklab, var(--confirm-destructive) 90%, transparent);
+}
+
+.confirm-btn-danger:focus-visible {
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--confirm-destructive) 20%, transparent);
+  border-color: color-mix(in oklab, var(--confirm-destructive) 40%, transparent);
+}
+
+@keyframes confirm-overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes confirm-dialog-in {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* ------------------------------ Toast ------------------------------ */
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 26px;
+  transform: translateX(-50%);
+  z-index: 90;
+  padding: 7px 14px;
+  border-radius: 14px;
+  background: var(--toast-bg);
+  color: var(--toast-text);
+  font-size: 12px;
+  line-height: 17px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.2);
+  pointer-events: none;
+}
+
+/* ------------------------------ 紧凑断点（小屏 / 最小缩放） ------------------------------ */
+
+@media (max-width: 640px), (max-height: 440px) {
+  .close-btn {
+    top: 8px;
+    right: 8px;
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+  }
+
+  .close-btn svg {
+    width: 13px;
+    height: 13px;
+  }
+
+  .main-hero {
+    padding: 0;
+  }
+
+  .main-logo {
+    width: 64px;
+    height: 64px;
+    border-radius: 16px;
+  }
+
+  .main-title {
+    margin-top: 10px;
+    font-size: 30px;
+    letter-spacing: 1.5px;
+  }
+
+  .btn-install-pill {
+    margin-top: 18px;
+    width: 168px;
+    height: 40px;
+    border-radius: 20px;
+    font-size: 14.5px;
+  }
+
+  .main-version {
+    margin-top: 8px;
+    font-size: 11px;
+  }
+
+  .main-footer {
+    left: 16px;
+    right: 16px;
+    bottom: 10px;
+    gap: 8px;
+  }
+
+  .agree-row,
+  .link-btn,
+  .text-link {
+    font-size: 11px;
+    line-height: 16px;
+  }
+
+  .agree-error {
+    font-size: 10.5px;
+    line-height: 14px;
+  }
+
+  .footer-links {
+    gap: 8px;
+  }
+
+  .divider {
+    height: 10px;
+  }
+
+  .check-box {
+    width: 14px;
+    height: 14px;
+    border-radius: 3px;
+  }
+
+  .check-item input:checked + .check-box::after {
+    left: 3px;
+    top: 0.5px;
+    width: 4.5px;
+    height: 7.5px;
+  }
+
+  .check-item {
+    gap: 7px;
+  }
+
+  .check-label {
+    font-size: 12px;
+    line-height: 18px;
+  }
+
+  .drawer-panel {
+    max-height: calc(50% - 22px);
+    padding: 8px 16px 10px;
+  }
+
+  .collapse-btn {
+    height: 24px;
+    padding: 0 9px;
+    border-radius: 12px;
+    font-size: 11.5px;
+  }
+
+  .options-grid {
+    margin-top: 4px;
+    padding: 0 4px;
+    column-gap: 16px;
+    row-gap: 8px;
+  }
+
+  .option-hint {
+    padding-left: 21px;
+    font-size: 10.5px;
+    line-height: 14px;
+  }
+
+  .form-rows {
+    margin-top: 6px;
+    padding: 0 4px;
+    gap: 8px;
+  }
+
+  .form-row {
+    gap: 10px;
+  }
+
+  .form-label {
+    flex-basis: 76px;
+    padding-top: 5px;
+    font-size: 12px;
+    line-height: 20px;
+  }
+
+  .field-wrap {
+    gap: 3px;
+  }
+
+  .path-field input {
+    height: 30px;
+    padding: 0 34px 0 10px;
+    font-size: 12px;
+  }
+
+  .folder-btn {
+    top: 3px;
+    right: 3px;
+    width: 24px;
+    height: 24px;
+  }
+
+  .folder-btn svg {
+    width: 15px;
+    height: 15px;
+  }
+
+  .field-hint,
+  .field-error {
+    font-size: 10.5px;
+    line-height: 14px;
+  }
+
+  .panel-footer {
+    margin-top: 8px;
+    padding-top: 6px;
+  }
+
+  .btn-install-solid {
+    height: 30px;
+    min-width: 88px;
+    padding: 0 16px;
+    font-size: 12px;
+  }
+
+  .view-status {
+    padding: 0 24px 12px;
+  }
+
+  .status-logo {
+    width: 48px;
+    height: 48px;
+    border-radius: 12px;
+    margin-bottom: 8px;
+  }
+
+  .status-title {
+    font-size: 18px;
+  }
+
+  .status-subtitle {
+    margin-top: 6px;
+    font-size: 12px;
+    line-height: 17px;
+    max-width: 460px;
+  }
+
+  .status-icon {
+    width: 48px;
+    height: 48px;
+    margin-bottom: 8px;
+  }
+
+  .status-icon svg {
+    width: 22px;
+    height: 22px;
+  }
+
+  .status-actions {
+    margin-top: 16px;
+    gap: 8px;
+  }
+
+  .btn-primary,
+  .btn-ghost {
+    height: 32px;
+    font-size: 13px;
+  }
+
+  .btn-primary {
+    min-width: 88px;
+    padding: 0 20px;
+  }
+
+  .btn-ghost {
+    min-width: 78px;
+    padding: 0 16px;
+  }
+
+  .progress-meta {
+    width: min(340px, 82vw);
+    margin-top: 16px;
+    font-size: 12px;
+  }
+
+  .progress-track {
+    width: min(340px, 82vw);
+    height: 7px;
+    margin-top: 7px;
+  }
+
+  .install-progress {
+    width: min(340px, 82vw);
+    margin-top: 18px;
+  }
+
+  .install-progress .progress-meta {
+    width: 100%;
+    margin-top: 0;
+  }
+
+  .install-progress .progress-track {
+    width: 100%;
+  }
+
+  .progress-actions {
+    margin-top: 10px;
+    gap: 8px;
+  }
+
+  .progress-link {
+    font-size: 11px;
+    line-height: 16px;
+  }
+
+  .view-uninstall {
+    padding: 0 24px 12px;
+  }
+
+  .view-uninstall .main-logo {
+    width: 56px;
+    height: 56px;
+    border-radius: 14px;
+    margin-bottom: 10px;
+  }
+
+  .uninstall-data-check {
+    margin-top: 12px;
+  }
+
+  .uninstall-data-path {
+    font-size: 11px;
+    line-height: 15px;
+    max-width: 440px;
+  }
+
+  .modal-card {
+    width: min(520px, 88vw);
+    max-height: 84%;
+  }
+
+  .modal-header {
+    padding: 12px 16px 8px 18px;
+  }
+
+  .modal-header h3 {
+    font-size: 14.5px;
+  }
+
+  .modal-body {
+    padding: 4px 18px 6px;
+    font-size: 12px;
+    line-height: 1.65;
+  }
+
+  .modal-footer {
+    padding: 8px 18px 12px;
+  }
+
+  .modal-footer .btn-primary {
+    height: 30px;
+    min-width: 80px;
+    font-size: 12.5px;
+  }
+
+  .toast {
+    bottom: 18px;
+    font-size: 11.5px;
+  }
+}

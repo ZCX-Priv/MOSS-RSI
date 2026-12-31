@@ -336,7 +336,19 @@ export default {
     const action = pickString(params, 'action');
     if (!action) return errorResult(t('browserTool.actionRequired'));
 
-    const service = ctx.services.tryResolve<BrowserService>(ServiceNames.BROWSER);
+    let service = ctx.services.tryResolve<BrowserService>(ServiceNames.BROWSER);
+    if (!service) {
+      // 按需激活 deferred 模块（启动预热尚未完成时兜底；并发幂等）
+      const modules = ctx.services.tryResolve<{ ensure?: (name: string) => Promise<void> }>(
+        'kernel.modules',
+      );
+      try {
+        await modules?.ensure?.('browser');
+      } catch {
+        // 激活失败：下方统一返回服务不可用
+      }
+      service = ctx.services.tryResolve<BrowserService>(ServiceNames.BROWSER);
+    }
     if (!service) return errorResult(t('browserTool.serviceUnavailable'));
     const status = service.getStatus();
     // 控制总开关关闭时，除状态/安装引导外一律拒绝，避免模型误以为浏览器仍可用

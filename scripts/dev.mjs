@@ -33,14 +33,21 @@ async function readConfiguredPort() {
     resolve(homedir(), '.moss', 'config', 'config.json'),
     resolve(ROOT, 'config', 'config.json'),
   ];
-  for (const p of candidates) {
-    try {
-      const cfg = JSON.parse(await readFile(p, 'utf8'));
-      const port = cfg?.server?.port;
-      if (Number.isInteger(port) && port > 0 && port <= 65535) return port;
-    } catch {
-      // 解析失败继续下一个候选
-    }
+  // 两个候选文件并行读取，按优先级取第一个有效端口
+  const ports = await Promise.all(
+    candidates.map(async (p) => {
+      try {
+        const cfg = JSON.parse(await readFile(p, 'utf8'));
+        const port = cfg?.server?.port;
+        if (Number.isInteger(port) && port > 0 && port <= 65535) return port;
+      } catch {
+        // 解析失败视为无有效端口
+      }
+      return null;
+    }),
+  );
+  for (const port of ports) {
+    if (port !== null) return port;
   }
   return 7766;
 }
@@ -175,6 +182,8 @@ async function resolveBunExe() {
 }
 
 const children = [];
+/** 退出清理中：抑制子进程退出/错误日志，避免异步行落在父级批处理/终端提示符之后 */
+let shuttingDown = false;
 
 /**
  * Linux/macOS：sherpa-onnx 原生 addon 依赖的共享库需经 LD_LIBRARY_PATH/DYLD_LIBRARY_PATH 解析
@@ -200,9 +209,12 @@ function spawnChild(name, cmd, args, opts = {}) {
     ...opts,
   });
   child.on('exit', (code, signal) => {
+    // 退出清理期间静默：避免异步的 exited 日志落在终端提示符之后
+    if (shuttingDown) return;
     log(name, `exited (code=${code}, signal=${signal})`);
   });
   child.on('error', (err) => {
+    if (shuttingDown) return;
     log(name, `error: ${err.message}`);
   });
   children.push(child);
@@ -211,24 +223,21 @@ function spawnChild(name, cmd, args, opts = {}) {
 
 async function startBackend() {
   log('backend', 'starting (bun --watch)...');
-  if (!(await hasBun())) {
-    log('backend', 'ERROR: bun not found. Install Bun >= 1.1.0 first.');
-    process.exit(1);
-  }
   const entry = resolve(ROOT, 'src/main.ts');
   if (!existsSync(entry)) {
     log('backend', `ERROR: entry not found: ${entry}`);
     process.exit(1);
   }
 
-  // 预检残留 PID：若 ~/.moss/moss.pid 记录的进程仍存活，
-  // foreground 后端会因单例检测直接退出，提前提示用户清理。
-  await checkStalePid();
+  // 独立探测并行：bun 可用性 / 残留 PID 预检 / bun.exe 路径解析
+  const [bunOk, , bunExe] = await Promise.all([hasBun(), checkStalePid(), resolveBunExe()]);
+  if (!bunOk) {
+    log('backend', 'ERROR: bun not found. Install Bun >= 1.1.0 first.');
+    process.exit(1);
+  }
 
   const args = ['run', '--watch', entry, 'start', '--foreground', '--log-level', 'debug'];
 
-  // 解析 bun.exe 真实路径，直接 spawn（无 shell 无 cmd.exe）。
-  const bunExe = await resolveBunExe();
   log('backend', `using bun: ${bunExe}`);
   if (bunExe === 'bun') {
     log('backend', 'Warning: bun 将以 shell 方式启动，Ctrl+C 时可能出现"终止批处理操作吗"提示');
@@ -396,19 +405,23 @@ function startFrontend(backendPort) {
     },
   });
   child.on('exit', (code, signal) => {
+    // 退出清理期间静默：避免异步的 exited 日志落在终端提示符之后
+    if (shuttingDown) return;
     log('ui', `exited (code=${code}, signal=${signal})`);
   });
   child.on('error', (err) => {
+    if (shuttingDown) return;
     log('ui', `error: ${err.message}`);
   });
   children.push(child);
   return child;
 }
 
-let shuttingDown = false;
 async function killAll() {
   if (shuttingDown) return;
   shuttingDown = true;
+  // 唯一退出日志：同步输出在所有异步清理之前；之后子进程退出回调被抑制（静默），
+  // 保证 dev 日志的最后一行始终整齐地位于终端提示符之前。
   log('dev', 'shutting down child processes...');
   await Promise.all(
     children.map(
@@ -519,7 +532,10 @@ async function main() {
   console.log(' MOSS Dev');
   console.log(`  Backend: http://127.0.0.1:${configuredPort}（若被占用会自动切换并同步代理）`);
   console.log(' UI: http://127.0.0.1:3000');
-  console.log('  Tip: 用 "node scripts/dev.mjs" 启动可 0 弹窗（npm run dev 顶层无法消除）');
+  console.log(
+    '  Tip: cmd 下 npm run dev 的「终止批处理操作吗(Y/N)?」来自 npm.cmd 批处理壳、脚本无法消除；',
+  );
+  console.log('       要彻底无提示请直接运行 node scripts/dev.mjs（或改用 PowerShell 运行）');
   console.log('  Tip: 若日志无 "using bun" 行，说明还在跑旧版，请重启 dev');
   console.log(
     '  Note: dev 默认仅本机；开启远程访问后后端绑 0.0.0.0（手机可访问，页面为 dist 构建产物）',

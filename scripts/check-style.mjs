@@ -270,6 +270,7 @@ function walkModuleSpecifiers(sourceFile, visit) {
 function checkImportSpecifiers(rel, text) {
   const ext = path.posix.extname(rel);
   if (ext !== '.ts' && ext !== '.tsx') return;
+  const isViteConfig = path.posix.basename(rel) === 'vite.config.ts';
   const sourceFile = ts.createSourceFile(
     rel,
     text,
@@ -284,8 +285,8 @@ function checkImportSpecifiers(rel, text) {
       return;
     }
     if (spec.startsWith('.')) {
-      // Node ESM 独立脚本（.mjs）在 Vite/Node 配置中需保留显式扩展名；其余脚本扩展名禁止
-      if (/\.(?:cjs|js|jsx|ts|tsx)$/.test(spec)) {
+      // Vite 原生配置加载器要求相对导入显式带扩展名；仅 vite.config.ts 豁免，业务 TS 仍禁止
+      if (!isViteConfig && /\.(?:cjs|js|jsx|ts|tsx)$/.test(spec)) {
         addError('imports', rel, `TS/TSX 相对导入不允许带脚本扩展名：${spec}`);
       }
       return;

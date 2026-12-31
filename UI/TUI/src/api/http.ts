@@ -154,14 +154,22 @@ export class MossHttpClient {
     return this.request<T>('DELETE', path, undefined, options);
   }
 
-  /** 健康检查（返回是否可达）。 */
+  /** 健康检查（返回是否可达且关键模块已就绪）。 */
   async healthy(): Promise<boolean> {
     try {
       const response = await fetch(this.url('/api/health'), {
         headers: this.headers(),
         signal: AbortSignal.timeout(1500),
       });
-      return response.ok;
+      if (!response.ok) return false;
+      // 端口监听早于 agent 等关键模块注册：agentReady=false 时继续等待（旧后端无字段按可用处理）
+      try {
+        const data = (await response.json()) as { agentReady?: unknown };
+        if (data && data.agentReady === false) return false;
+      } catch {
+        // 非 JSON 健康响应：按 HTTP 状态判定
+      }
+      return true;
     } catch {
       return false;
     }

@@ -394,7 +394,7 @@ type StreamingLineSlot = {
   line: string;
   clustered: ClusteredChar[];
   /** 行尾的 SGR 状态（最后一个带样式字符的样式）- 在后缀之前
- *  重放，使追加的字符继承正确的样式。 */
+   *  重放，使追加的字符继承正确的样式。 */
   trailingStyles: AnsiCode[];
 };
 

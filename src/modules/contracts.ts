@@ -1098,6 +1098,8 @@ export interface FileHistoryService {
 
   /** 按文件聚合的净差异（「文件变更」面板主视图数据源） */
   listNetChanges(sessionId: string): NetFileChange[];
+  /** 异步版净差异（HTTP 路由用） */
+  listNetChangesAsync?(sessionId: string): Promise<NetFileChange[]>;
 
   /** 本会话活跃条目涉及的路径去重列表（终端快照预读/监控补全用） */
   listTrackedPaths(sessionId: string): string[];

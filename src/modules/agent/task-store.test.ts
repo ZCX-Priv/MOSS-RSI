@@ -185,3 +185,28 @@ describe('TaskStore v6 类别目录布局', () => {
     expect(store.listGroups().some((item) => item.id === gid)).toBe(true);
   });
 });
+
+describe('TaskStore 热重载与内存新建任务', () => {
+  it('磁盘快照落后时 reloadFromDisk 仍保留本进程刚创建的任务（不被覆盖丢失）', async () => {
+    const store = makeStore();
+    await store.whenReady();
+    const g = store.createGroup('G', 'folder');
+    store.createTask('旧任务', g.id, 'old-id');
+    await store.flushWrites();
+
+    // 内存新建任务（写入异步队列立即入队）
+    const created = store.createTask('新任务', g.id, 'new-id');
+    expect(created.id).toBe('new-id');
+    await store.flushWrites();
+
+    // 构造「落后的磁盘快照」：只含旧任务、不含刚创建的新任务
+    const oldSnapshot = store.getTask('old-id');
+    expect(oldSnapshot).not.toBeNull();
+    writeFileSync(join(dataDir, 'tasks', 'main', g.id, 'task.json'), JSON.stringify([oldSnapshot]));
+
+    await store.reloadFromDisk();
+    // 旧实现：磁盘快照直接覆盖 tasksByGroup → 新任务丢失（getTask 返回 null）
+    expect(store.getTask('new-id')?.title).toBe('新任务');
+    expect(store.getTask('old-id')?.id).toBe('old-id');
+  });
+});

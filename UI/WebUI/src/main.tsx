@@ -300,7 +300,7 @@ async function resetStaleServiceWorker(): Promise<void> {
   // GUI 窗口不启用 PWA Service Worker（preload 暴露 window.mossGui）。
   if (window.mossGui) return;
   if (!('serviceWorker' in navigator)) return;
-  const KEY = import.meta.env.PROD ? 'moss-sw-reset-2026-10' : 'moss-dev-sw-reset-2026-11';
+  const KEY = import.meta.env.PROD ? 'moss-sw-reset-2026-12' : 'moss-dev-sw-reset-2026-11';
   try {
     // 生产：一次性清理历史坏 SW；dev：每次都清掉曾启用 devOptions 时残留的 dev SW。
     // 否则旧 SW 会接管 :3000 返回旧应用外壳（旧 hashed chunk 已不存在 → 白屏 / 重载循环，
@@ -369,6 +369,17 @@ if (guiBridge) {
 // 路由 chunk 预热：Splash 展示期间并行加载 TaskPage（与 App.tsx 的 lazy() 同一模块说明符，
 // 命中同一请求）。避免「Splash 结束 → 页面仍是 PageLoading」的断层，也让消息渲染更早开始。
 void import('./components/pages/TaskPage');
+
+// 设置页 chunk 空闲预取：不阻塞首屏，进入设置页时即时出现（与 App.tsx lazy 使用相同说明符）
+const prefetchSettingsChunks = (): void => {
+  void import('./components/pages/SettingsPage');
+  void import('./components/pages/overview/OverviewSettings');
+};
+if (typeof window.requestIdleCallback === 'function') {
+  window.requestIdleCallback(prefetchSettingsChunks, { timeout: 8_000 });
+} else {
+  window.setTimeout(prefetchSettingsChunks, 4_000);
+}
 
 void Promise.all([initTheme(), initLocale(), initPersisted()])
   .then((results) => {

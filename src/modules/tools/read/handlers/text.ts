@@ -3,7 +3,8 @@
 // 复用 utils/encoding.ts 的 decodeTerminalOutput（含 GBK 回退）和 utils/fs.ts 的 classifyFileContent。
 // 路径：read/handlers/text.ts → src/utils = ../../../../../utils
 
-import { readFileSync, type Stats } from 'node:fs';
+import type { Stats } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 
 import { decodeTerminalOutput, stripBom } from '../../../../utils/encoding';
 import { classifyFileContent, type FileContentKind } from '../../../../utils/fs';
@@ -57,7 +58,7 @@ export async function readText(
 
   // 2. 读取并解码：utf8 正常解码；legacy-text（无 NUL 的非 UTF-8，如 GBK）回退解码
   // cached 由 filesys.readFile 预读（同一文件一次读盘全派生），未提供时自行读盘
-  const buf = cached?.rawBuffer ?? readFileSync(path);
+  const buf = cached?.rawBuffer ?? (await readFile(path));
   if (kind === 'legacy-text') {
     try {
       const decoded = decodeTerminalOutput(buf);

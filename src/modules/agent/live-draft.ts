@@ -51,12 +51,12 @@ export interface LiveDraft {
   stale?: boolean;
 }
 
-/** 基础写盘间隔（ms） */
-const BASE_INTERVAL_MS = 500;
-/** 大草稿写盘间隔（ms）：超过阈值后降频，避免长文本高频序列化 */
-const HEAVY_INTERVAL_MS = 2000;
-/** 大草稿阈值（字符数） */
-const HEAVY_CHARS = 256 * 1024;
+/** 基础写盘间隔（ms）：流式正文 checkpoint 的最小间隔（刷新可恢复窗口 ≤1s） */
+const BASE_INTERVAL_MS = 1000;
+/** 草稿 checkpoint 写入带宽上限（字符/秒）：按草稿大小自适应降频，避免长文本反复整份写盘磨损 SSD */
+const DRAFT_WRITE_CHARS_PER_SEC = 64 * 1024;
+/** 最大 checkpoint 间隔（ms）：即使草稿很大也至少每 15s 落一次，控制崩溃丢失窗口 */
+const MAX_INTERVAL_MS = 15_000;
 
 export class LiveDraftStore {
   private readonly liveDir: string;
@@ -273,7 +273,10 @@ export class LiveDraftStore {
     if (this.lastWriteSig.get(sessionId) === sig) return;
     const last = this.lastWriteAt.get(sessionId) ?? 0;
     const size = d.content.length + d.thinking.length;
-    const interval = size > HEAVY_CHARS ? HEAVY_INTERVAL_MS : BASE_INTERVAL_MS;
+    // 写入带宽控制：草稿越大间隔越长（64KB 草稿约 1s，1MB 草稿约 15s），
+    // 避免流式长回复期间每 0.5s 整份重写造成高频写盘/SSD 磨损。
+    const adaptiveInterval = Math.ceil((size / DRAFT_WRITE_CHARS_PER_SEC) * 1000);
+    const interval = Math.min(MAX_INTERVAL_MS, Math.max(BASE_INTERVAL_MS, adaptiveInterval));
     if (Date.now() - last < interval) return;
     this.persist(sessionId, false);
   }

@@ -20,3 +20,6 @@ declare module 'utif' {
   const UTIF: UtifModule;
   export default UTIF;
 }
+
+// KaTeX mhchem 扩展无类型声明（动态 import 仅执行其副作用注册宏）
+declare module 'katex/dist/contrib/mhchem.mjs';

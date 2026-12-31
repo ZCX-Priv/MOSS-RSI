@@ -12,12 +12,21 @@
 
 import { createHash } from 'node:crypto';
 import * as nodeFs from 'node:fs';
-import { type FSWatcher, watch } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { type Dirent, type FSWatcher, watch } from 'node:fs';
+import {
+  copyFile as copyFileAsync,
+  cp as cpAsync,
+  mkdir as mkdirAsync,
+  readdir,
+  readFile,
+  stat,
+  writeFile as writeFileAsync,
+} from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
 
 import { t } from '../../../core/i18n';
 import type { ConfigService, Environment, EventBus, Logger } from '../../../core/types';
+import { DEFAULT_IO_CONCURRENCY, mapWithConcurrency } from '../../../utils/concurrency';
 import { splitFrontMatter } from './frontmatter';
 
 export interface Skill {
@@ -54,6 +63,8 @@ export interface SkillRegistry {
   list(): Skill[];
   /** 后台播种/加载完成（未完成时 list() 可能为空，调用方可按需等待） */
   whenReady(): Promise<void>;
+  /** 后台播种/加载是否已完成（bootstrap 据此决定立即 503 回退，避免把未就绪当空列表） */
+  isReady(): boolean;
   /** 启用状态（实时读 config.skills[name].enabled，缺省 true） */
   isEnabled(name: string): boolean;
   /**
@@ -61,6 +72,8 @@ export interface SkillRegistry {
    * 供安装等外部写入后立即生效（不依赖 fs.watch 的 300ms 防抖）。
    */
   rescan(): string[];
+  /** 异步重扫（HTTP/工具热路径用；不阻塞事件循环） */
+  rescanAsync(): Promise<string[]>;
   /**
    * 替换某个来源文件对应的 skill（热重载用）。
    * 若新 skill 的 name 与已注册的同名 skill 冲突但 sourceFile 不同，则返回 conflict（旧优先）。
@@ -134,24 +147,49 @@ class SkillRegistryImpl implements SkillRegistry {
 
   /** 重扫实现（createSkillRegistry 中注入，持有用户目录与广播通道） */
   private rescanFn: (() => string[]) | null = null;
+  private rescanAsyncFn: (() => Promise<string[]>) | null = null;
 
   setRescanFn(fn: () => string[]): void {
     this.rescanFn = fn;
+  }
+
+  setRescanAsyncFn(fn: () => Promise<string[]>): void {
+    this.rescanAsyncFn = fn;
   }
 
   rescan(): string[] {
     return this.rescanFn ? this.rescanFn() : [];
   }
 
+  async rescanAsync(): Promise<string[]> {
+    if (this.rescanAsyncFn) return this.rescanAsyncFn();
+    return this.rescan();
+  }
+
   /** 后台播种/加载完成信号（tools 模块 warmup 使用） */
   private readyPromise: Promise<void> = Promise.resolve();
+  /** 默认 true：未注入 readyPromise 的轻量/测试实例视为已就绪 */
+  private ready = true;
 
   setReadyPromise(promise: Promise<void>): void {
+    this.ready = false;
     this.readyPromise = promise;
+    void promise.then(
+      () => {
+        this.ready = true;
+      },
+      () => {
+        this.ready = true;
+      },
+    );
   }
 
   whenReady(): Promise<void> {
     return this.readyPromise;
+  }
+
+  isReady(): boolean {
+    return this.ready;
   }
 
   reloadBySourceFile(sourceFile: string, skill: Skill): SkillReloadResult {
@@ -201,58 +239,105 @@ interface SkillSeedEntry {
 interface SkillSeedManifest {
   version: 2;
   skills: Record<string, SkillSeedEntry>;
+  /**
+   * 内置 skills 目录的轻量签名（目录项 + SKILL.md mtime/size）。
+   * 命中时跳过逐文件内容哈希（用户 skills 可能达 100MB+，全量 sha256 是启动后台阻塞源）。
+   */
+  builtinSignature?: string;
 }
 
 /** 文件内容 sha256；读取失败返回 null */
-function sha256File(path: string): string | null {
+async function sha256FileAsync(path: string): Promise<string | null> {
   try {
-    return createHash('sha256').update(nodeFs.readFileSync(path)).digest('hex');
+    return createHash('sha256')
+      .update(await readFile(path))
+      .digest('hex');
   } catch {
     return null;
   }
 }
 
 /** 递归枚举目录下所有文件（跳过隐藏项、node_modules） */
-function listFilesRecursive(root: string): string[] {
+async function listFilesRecursiveAsync(root: string): Promise<string[]> {
   const out: string[] = [];
-  const walk = (dir: string): void => {
-    let entries: string[];
+  const walk = async (dir: string): Promise<void> => {
+    let entries: Dirent[];
     try {
-      entries = nodeFs.readdirSync(dir) as string[];
+      entries = await readdir(dir, { withFileTypes: true });
     } catch {
       return;
     }
-    for (const name of entries) {
+    for (const entry of entries) {
+      const name = entry.name;
       if (name.startsWith('.') || name === 'node_modules' || name === '__pycache__') continue;
       const full = join(dir, name);
-      try {
-        const st = nodeFs.statSync(full) as { isDirectory(): boolean; isFile(): boolean };
-        if (st.isDirectory()) walk(full);
-        else if (st.isFile()) out.push(full);
-      } catch {
-        // 单项失败忽略
+      if (entry.isDirectory()) {
+        await walk(full);
+      } else if (entry.isFile()) {
+        out.push(full);
       }
     }
   };
-  walk(root);
+  await walk(root);
   return out;
 }
 
-/** 目录内容指纹（relpath posix → sha256） */
-function hashDir(root: string): Record<string, string> {
-  const files: Record<string, string> = {};
-  for (const full of listFilesRecursive(root)) {
-    const rel = relative(root, full).split(sep).join('/');
-    const hash = sha256File(full);
-    if (hash) files[rel] = hash;
-  }
-  return files;
+/**
+ * 内置 skills 目录轻量签名：所有内置 skill 文件的 relpath + size + mtimeMs。
+ * 只 stat 不读内容；覆盖 SKILL.md 之外的脚本/资源文件，内置技能升级任何文件都会触发同步，
+ * 同时避免对 100MB+ 用户目录做全量 sha256（启动后台阻塞源）。
+ */
+async function computeBuiltinSkillsSignatureAsync(
+  builtinDir: string,
+  entries: string[],
+): Promise<string> {
+  const perSkill = await mapWithConcurrency(
+    [...entries].sort(),
+    DEFAULT_IO_CONCURRENCY,
+    async (name): Promise<string[]> => {
+      const dir = join(builtinDir, name);
+      try {
+        if (!(await stat(dir)).isDirectory()) return [];
+        if (!(await fileExistsAsync(join(dir, 'SKILL.md')))) return [];
+      } catch {
+        // 非 skill 目录/不可读：跳过（与播种遍历规则一致）
+        return [];
+      }
+      const files = (await listFilesRecursiveAsync(dir)).sort();
+      const stats = await mapWithConcurrency(files, DEFAULT_IO_CONCURRENCY, async (full) => {
+        try {
+          const st = await stat(full);
+          const rel = relative(dir, full).split(sep).join('/');
+          return `${rel}:${st.size}:${st.mtimeMs}`;
+        } catch {
+          return null;
+        }
+      });
+      return [`[${name}]`, ...stats.filter((s): s is string => s !== null)];
+    },
+  );
+  return perSkill.flat().join('|');
 }
 
-/** 读取 manifest：兼容旧版字符串数组；损坏/缺失视为空 */
-function readSkillSeedManifest(manifestPath: string): SkillSeedManifest {
+/** 目录内容指纹（relpath posix → sha256） */
+async function hashDirAsync(root: string): Promise<Record<string, string>> {
+  const files = await listFilesRecursiveAsync(root);
+  const hashes = await mapWithConcurrency(files, DEFAULT_IO_CONCURRENCY, async (full) => {
+    const rel = relative(root, full).split(sep).join('/');
+    const hash = await sha256FileAsync(full);
+    return hash ? { rel, hash } : null;
+  });
+  const out: Record<string, string> = {};
+  for (const item of hashes) {
+    if (item) out[item.rel] = item.hash;
+  }
+  return out;
+}
+
+/** 解析 manifest 文本：兼容旧版字符串数组；损坏/缺失视为空 */
+function parseSkillSeedManifest(rawText: string): SkillSeedManifest {
   try {
-    const raw = JSON.parse(readFileSync(manifestPath, 'utf8')) as unknown;
+    const raw = JSON.parse(rawText) as unknown;
     if (Array.isArray(raw)) {
       const skills: Record<string, SkillSeedEntry> = {};
       for (const name of raw) {
@@ -261,7 +346,7 @@ function readSkillSeedManifest(manifestPath: string): SkillSeedManifest {
       return { version: 2, skills };
     }
     if (raw && typeof raw === 'object') {
-      const obj = raw as { version?: unknown; skills?: unknown };
+      const obj = raw as { version?: unknown; skills?: unknown; builtinSignature?: unknown };
       if (obj.version === 2 && obj.skills && typeof obj.skills === 'object') {
         const skills: Record<string, SkillSeedEntry> = {};
         for (const [name, value] of Object.entries(obj.skills as Record<string, unknown>)) {
@@ -275,7 +360,13 @@ function readSkillSeedManifest(manifestPath: string): SkillSeedManifest {
           }
           skills[name] = entry.userOwned === true ? { userOwned: true, files } : { files };
         }
-        return { version: 2, skills };
+        return {
+          version: 2,
+          skills,
+          ...(typeof obj.builtinSignature === 'string'
+            ? { builtinSignature: obj.builtinSignature }
+            : {}),
+        };
       }
     }
   } catch {
@@ -284,52 +375,77 @@ function readSkillSeedManifest(manifestPath: string): SkillSeedManifest {
   return { version: 2, skills: {} };
 }
 
+/** 读取 manifest：缺失/损坏视为空 */
+async function readSkillSeedManifestAsync(manifestPath: string): Promise<SkillSeedManifest> {
+  try {
+    return parseSkillSeedManifest(await readFile(manifestPath, 'utf8'));
+  } catch {
+    return { version: 2, skills: {} };
+  }
+}
+
 /**
- * 逐 skill 播种（v2 哈希 manifest）：把包内 skills/ 同步到 ~/.moss/skills/。
+ * 逐 skill 播种（v2 哈希 manifest）：把包内 skills/ 异步同步到 ~/.moss/skills/。
  * - 新 skill：目标缺失则全量复制；目标已存在且内容与内置一致则接管，否则视为用户自建。
  * - 已有 skill：逐文件比较；目标 == 上次播种指纹 → 用户未改 → 升级；否则保留用户改动。
  * - 用户删除过的 skill（manifest 有记录、目标目录缺失）不补种。
  * - 目标存在但 manifest 无记录且与内置不一致 → userOwned=true，永不覆盖。
  * - 播种失败不阻断启动，仅记录日志。
  */
-function seedBuiltinSkills(builtinDir: string, userDir: string, logger: Logger): void {
+async function seedBuiltinSkillsAsync(
+  builtinDir: string,
+  userDir: string,
+  logger: Logger,
+): Promise<void> {
   try {
     let builtinEntries: string[];
     try {
-      builtinEntries = readdirSync(builtinDir);
+      builtinEntries = await readdir(builtinDir);
     } catch {
       return;
     }
 
     try {
-      nodeFs.statSync(userDir);
+      await stat(userDir);
     } catch {
-      nodeFs.mkdirSync(userDir, { recursive: true });
+      await mkdirAsync(userDir, { recursive: true });
     }
 
     const manifestPath = join(userDir, SEED_MANIFEST_FILE);
-    const manifest = readSkillSeedManifest(manifestPath);
+    const manifest = await readSkillSeedManifestAsync(manifestPath);
+
+    // 轻量签名快路径：内置 skills 未变化且 manifest 命中时，直接跳过逐文件哈希/复制。
+    // 用户目录 100MB+ 时全量 sha256 会在后台阻塞事件循环数秒；签名只读目录项与 SKILL.md stat。
+    const builtinSignature = await computeBuiltinSkillsSignatureAsync(builtinDir, builtinEntries);
+    if (manifest.builtinSignature === builtinSignature && Object.keys(manifest.skills).length > 0) {
+      logger.debug('skills seed skipped (signature unchanged)', {
+        skills: Object.keys(manifest.skills).length,
+      });
+      return;
+    }
 
     // 收集内置 skill 名单（仅含 SKILL.md 的目录）
-    const builtinNames = new Set<string>();
-    for (const entry of builtinEntries) {
-      const dir = join(builtinDir, entry);
-      try {
-        if (statSync(dir).isDirectory() && fileExists(join(dir, 'SKILL.md'))) {
-          builtinNames.add(entry);
+    const builtinChecks = await mapWithConcurrency(
+      builtinEntries,
+      DEFAULT_IO_CONCURRENCY,
+      async (entry) => {
+        const dir = join(builtinDir, entry);
+        try {
+          return (await stat(dir)).isDirectory() && (await fileExistsAsync(join(dir, 'SKILL.md')));
+        } catch {
+          return false;
         }
-      } catch {
-        // 单项失败忽略
-      }
-    }
+      },
+    );
+    const builtinNames = new Set<string>(builtinEntries.filter((_entry, i) => builtinChecks[i]));
 
     // v1 迁移：已记录但无指纹的条目，以目标当前内容为基线；
     // 已从内置目录移除的（如 brainstorming/tdd）标记 userOwned，永不覆盖。
     for (const [name, entry] of Object.entries(manifest.skills)) {
       if (Object.keys(entry.files).length > 0) continue;
       const targetDir = join(userDir, name);
-      if (fileExists(targetDir)) {
-        entry.files = hashDir(targetDir);
+      if (await fileExistsAsync(targetDir)) {
+        entry.files = await hashDirAsync(targetDir);
         if (!builtinNames.has(name)) entry.userOwned = true;
       }
     }
@@ -342,8 +458,11 @@ function seedBuiltinSkills(builtinDir: string, userDir: string, logger: Logger):
     for (const entry of builtinEntries) {
       const builtinSkillDir = join(builtinDir, entry);
       try {
-        if (!statSync(builtinSkillDir).isDirectory()) continue;
-        if (!fileExists(join(builtinSkillDir, 'SKILL.md'))) continue;
+        const [isDir, hasSkillMd] = await Promise.all([
+          stat(builtinSkillDir).then((st) => st.isDirectory()),
+          fileExistsAsync(join(builtinSkillDir, 'SKILL.md')),
+        ]);
+        if (!isDir || !hasSkillMd) continue;
       } catch {
         continue;
       }
@@ -351,14 +470,14 @@ function seedBuiltinSkills(builtinDir: string, userDir: string, logger: Logger):
       const targetDir = join(userDir, entry);
       const current = manifest.skills[entry];
 
-      if (!fileExists(targetDir)) {
+      if (!(await fileExistsAsync(targetDir))) {
         // 用户删除过（manifest 有记录）→ 不补种
         if (current) {
           skipped++;
           continue;
         }
-        nodeFs.cpSync(builtinSkillDir, targetDir, { recursive: true });
-        manifest.skills[entry] = { files: hashDir(builtinSkillDir) };
+        await cpAsync(builtinSkillDir, targetDir, { recursive: true });
+        manifest.skills[entry] = { files: await hashDirAsync(builtinSkillDir) };
         seeded++;
         logger.info(t('tools.seededSkill', { name: entry }), {});
         continue;
@@ -369,11 +488,11 @@ function seedBuiltinSkills(builtinDir: string, userDir: string, logger: Logger):
         continue;
       }
 
-      const builtinFiles = hashDir(builtinSkillDir);
+      const builtinFiles = await hashDirAsync(builtinSkillDir);
 
       if (!current) {
         // 目标存在但 manifest 无记录：内容与内置一致则接管，否则视为用户自建
-        const targetFiles = hashDir(targetDir);
+        const targetFiles = await hashDirAsync(targetDir);
         const same =
           Object.keys(builtinFiles).length > 0 &&
           Object.keys(builtinFiles).every((rel) => targetFiles[rel] === builtinFiles[rel]);
@@ -387,38 +506,50 @@ function seedBuiltinSkills(builtinDir: string, userDir: string, logger: Logger):
         continue;
       }
 
-      // manifest 有记录：逐文件比较
+      // manifest 有记录：逐文件比较（同一 skill 内文件并发处理，失败单项不影响其他文件）
       const oldFiles = current.files;
-      let changed = false;
-      for (const [rel, builtinHash] of Object.entries(builtinFiles)) {
-        const targetFile = join(targetDir, ...rel.split('/'));
-        const builtinFile = join(builtinSkillDir, ...rel.split('/'));
-        const targetHash = sha256File(targetFile);
-        if (targetHash === null) {
-          // 目标文件缺失 → 从内置补齐
-          nodeFs.mkdirSync(dirname(targetFile), { recursive: true });
-          nodeFs.copyFileSync(builtinFile, targetFile);
-          oldFiles[rel] = builtinHash;
-          changed = true;
-          continue;
-        }
-        if (targetHash === oldFiles[rel]) {
-          // 用户未改 → 内置更新则覆盖
-          if (targetHash !== builtinHash) {
-            nodeFs.copyFileSync(builtinFile, targetFile);
+      const fileChanged = await mapWithConcurrency(
+        Object.entries(builtinFiles),
+        DEFAULT_IO_CONCURRENCY,
+        async ([rel, builtinHash]): Promise<boolean> => {
+          const targetFile = join(targetDir, ...rel.split('/'));
+          const builtinFile = join(builtinSkillDir, ...rel.split('/'));
+          const targetHash = await sha256FileAsync(targetFile);
+          if (targetHash === null) {
+            // 目标文件缺失 → 从内置补齐
+            await mkdirAsync(dirname(targetFile), { recursive: true });
+            await copyFileAsync(builtinFile, targetFile);
             oldFiles[rel] = builtinHash;
-            changed = true;
+            return true;
           }
-          continue;
-        }
-        // 用户改过 → 保留，不更新该文件的基线
-      }
+          if (targetHash === oldFiles[rel]) {
+            // 用户未改 → 内置更新则覆盖
+            if (targetHash !== builtinHash) {
+              await copyFileAsync(builtinFile, targetFile);
+              oldFiles[rel] = builtinHash;
+              return true;
+            }
+          }
+          // 用户改过 → 保留，不更新该文件的基线
+          return false;
+        },
+      );
+      const changed = fileChanged.some(Boolean);
 
       // 内置已删除的文件：停止跟踪；不删除用户目录中的文件（避免误删数据）
-      for (const rel of Object.keys(oldFiles)) {
-        if (builtinFiles[rel]) continue;
-        const targetHash = sha256File(join(targetDir, ...rel.split('/')));
-        if (targetHash !== null && targetHash === oldFiles[rel]) delete oldFiles[rel];
+      const removedCandidates = Object.keys(oldFiles).filter((rel) => !builtinFiles[rel]);
+      if (removedCandidates.length > 0) {
+        const removedHashes = await mapWithConcurrency(
+          removedCandidates,
+          DEFAULT_IO_CONCURRENCY,
+          async (rel) => {
+            const targetHash = await sha256FileAsync(join(targetDir, ...rel.split('/')));
+            return { rel, match: targetHash !== null && targetHash === oldFiles[rel] };
+          },
+        );
+        for (const item of removedHashes) {
+          if (item.match) delete oldFiles[item.rel];
+        }
       }
 
       if (changed) updated++;
@@ -429,13 +560,14 @@ function seedBuiltinSkills(builtinDir: string, userDir: string, logger: Logger):
     for (const [name, entry] of Object.entries(manifest.skills)) {
       if (builtinNames.has(name)) continue;
       const targetDir = join(userDir, name);
-      if (!fileExists(targetDir)) continue;
+      if (!(await fileExistsAsync(targetDir))) continue;
       entry.userOwned = true;
-      if (Object.keys(entry.files).length === 0) entry.files = hashDir(targetDir);
+      if (Object.keys(entry.files).length === 0) entry.files = await hashDirAsync(targetDir);
     }
 
+    manifest.builtinSignature = builtinSignature;
     try {
-      nodeFs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
+      await writeFileAsync(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
     } catch (err) {
       logger.warn(t('tools.seedManifestWriteFailed'), {
         error: err instanceof Error ? err.message : String(err),
@@ -484,15 +616,22 @@ export function createSkillRegistry(
     }
     return names;
   });
+  reg.setRescanAsyncFn(async () => {
+    const names = await loadSkillsFromDirAsync(reg, userDir, logger);
+    for (const name of names) {
+      void eventBus.broadcast('resources:changed', { kind: 'skill', name });
+    }
+    return names;
+  });
 
   // 播种 + 加载改为后台分片执行：启动路径立即返回空注册表，
   // tools 模块 warmup 通过 whenReady() 等待完成后再广播。
   const ready = (async (): Promise<void> => {
     await yieldToLoop();
     // 首次启动播种：若 ~/.moss/skills 不存在，从内置目录递归复制
-    seedBuiltinSkills(builtinDir, userDir, logger);
+    await seedBuiltinSkillsAsync(builtinDir, userDir, logger);
     await yieldToLoop();
-    loadSkillsFromDirSync(reg, userDir, logger);
+    await loadSkillsFromDirAsync(reg, userDir, logger);
     // watcher 延迟 1s，避免与首条消息抢 CPU
     setTimeout(() => {
       startWatch(reg, userDir, logger, eventBus).catch((err) => {
@@ -553,6 +692,145 @@ function loadSkillsFromDirSync(reg: SkillRegistry, dir: string, logger: Logger):
     }
   }
   return changed;
+}
+
+/** 异步版技能目录加载：并行读取/解析，主线程按目录项顺序注册（结果顺序与同步版一致） */
+async function loadSkillsFromDirAsync(
+  reg: SkillRegistry,
+  dir: string,
+  logger: Logger,
+): Promise<string[]> {
+  let entries: string[];
+  try {
+    entries = await readdir(dir);
+  } catch {
+    return [];
+  }
+  const parsed = await mapWithConcurrency(
+    entries,
+    DEFAULT_IO_CONCURRENCY,
+    async (entry): Promise<{ sourceFile: string; skill: Skill } | null> => {
+      const full = join(dir, entry);
+      let st: { isDirectory(): boolean; isFile(): boolean };
+      try {
+        st = await stat(full);
+      } catch {
+        return null;
+      }
+      try {
+        if (st.isDirectory()) {
+          const skillMd = join(full, 'SKILL.md');
+          if (await fileExistsAsync(skillMd)) {
+            const skill = await parseSkillFileAsync(skillMd, full);
+            return skill ? { sourceFile: skillMd, skill } : null;
+          }
+          return null;
+        }
+        if (st.isFile() && entry.endsWith('.md')) {
+          const skill = await parseSkillFileAsync(full, undefined);
+          return skill ? { sourceFile: full, skill } : null;
+        }
+      } catch (err) {
+        logger.warn(t('tools.loadSkillFailed', { file: full }), {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+      return null;
+    },
+  );
+  const changed: string[] = [];
+  for (const item of parsed) {
+    if (!item) continue;
+    if (reg.reloadBySourceFile(item.sourceFile, item.skill) === 'reloaded') {
+      changed.push(item.skill.name);
+    }
+  }
+  return changed;
+}
+
+async function fileExistsAsync(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function readMarketIconUrlAsync(dir: string): Promise<string | undefined> {
+  try {
+    const raw = await readFile(join(dir, '.market.json'), 'utf8');
+    const data = JSON.parse(raw) as { iconUrl?: unknown };
+    return typeof data.iconUrl === 'string' && /^https?:\/\//i.test(data.iconUrl)
+      ? data.iconUrl
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function collectSkillFilesAsync(dir: string): Promise<string[]> {
+  const out: string[] = [];
+  const walk = async (current: string): Promise<void> => {
+    let entries: string[];
+    try {
+      entries = await readdir(current);
+    } catch {
+      return;
+    }
+    for (const name of entries) {
+      if (name.startsWith('.') || name === 'node_modules' || name === '__pycache__') continue;
+      const full = join(current, name);
+      try {
+        const st = await stat(full);
+        if (st.isDirectory()) {
+          await walk(full);
+        } else if (st.isFile()) {
+          const rel = relative(dir, full).split(sep).join('/');
+          if (rel !== 'SKILL.md') out.push(rel);
+        }
+      } catch {
+        // 跳过
+      }
+    }
+  };
+  await walk(dir);
+  return out.sort().slice(0, 500);
+}
+
+async function parseSkillFileAsync(
+  filePath: string,
+  dir: string | undefined,
+): Promise<Skill | null> {
+  const raw = await readFile(filePath, 'utf8');
+  const { frontMatter, body } = splitFrontMatter(raw);
+  const name = frontMatter.name;
+  if (!name || typeof name !== 'string' || !/^[a-z][a-z0-9-]*$/.test(name)) {
+    return null;
+  }
+  const description = typeof frontMatter.description === 'string' ? frontMatter.description : '';
+  const icon =
+    typeof frontMatter.icon === 'string' && frontMatter.icon ? frontMatter.icon : undefined;
+  const allowedTools =
+    typeof frontMatter['allowed-tools'] === 'string' && frontMatter['allowed-tools']
+      ? (frontMatter['allowed-tools'] as string)
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : undefined;
+  const iconUrl = dir ? await readMarketIconUrlAsync(dir) : undefined;
+  const files = dir ? await collectSkillFilesAsync(dir) : undefined;
+  return {
+    name,
+    description,
+    prompt: body.trim(),
+    sourceFile: filePath,
+    ...(dir ? { dir } : {}),
+    ...(icon ? { icon } : {}),
+    ...(iconUrl ? { iconUrl } : {}),
+    ...(allowedTools ? { allowedTools } : {}),
+    ...(files ? { files } : {}),
+  };
 }
 
 /**

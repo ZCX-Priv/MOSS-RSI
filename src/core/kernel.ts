@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import agent from '../modules/agent';
 import agentBus from '../modules/agent-bus';
 import context from '../modules/context';
+import daemon from '../modules/daemon';
 import filesys from '../modules/filesys';
 import hooks from '../modules/hooks';
 // 关键路径模块静态导入（必须参与健康检查/首批对话）；
@@ -47,21 +48,10 @@ import { ServiceNames } from './types';
 const MODULE_INIT_TIMEOUT_MS = 30_000;
 const MODULE_DESTROY_TIMEOUT_MS = 10_000;
 
-/**
- * deferred 模块聚合加载：全部 11 个模块共用一个动态 import promise。
- * 单个 chunk 只打开一次文件、只求值一次模块图，避免 11 次 chunk 加载开销。
- */
 type DeferredModuleName = import('../modules/deferred-bundle').DeferredModuleName;
-let deferredBundlePromise: Promise<Record<DeferredModuleName, () => Module>> | null = null;
-
-function preloadDeferredBundle(): void {
-  if (deferredBundlePromise) return;
-  deferredBundlePromise = import('../modules/deferred-bundle').then((mod) => mod.deferredFactories);
-}
 
 function loadDeferredModule(name: DeferredModuleName): Promise<{ default: () => Module }> {
-  preloadDeferredBundle();
-  return deferredBundlePromise!.then((factories) => ({ default: factories[name] }));
+  return import('../modules/deferred-bundle').then((mod) => mod.loadDeferredModule(name));
 }
 
 /**
@@ -140,7 +130,8 @@ const MODULE_FACTORIES: Array<{
     deps: ['tools', 'filesys'],
     phase: 'deferred',
   },
-  { name: 'daemon', load: () => loadDeferredModule('daemon'), deps: ['server'], phase: 'deferred' },
+  // 守护进程 PID：提前到 critical 波次（server 之后），Electron/TUI 不再等待 deferred 初始化
+  { name: 'daemon', create: daemon, deps: ['server'] },
   {
     name: 'automation',
     load: () => loadDeferredModule('automation'),
@@ -156,11 +147,13 @@ const MODULE_FACTORIES: Array<{
   },
 ];
 
-type ModuleState = 'loaded' | 'initializing' | 'active' | 'destroying' | 'shutdown' | 'error';
+type ModuleState =
+  'deferred' | 'loaded' | 'initializing' | 'active' | 'destroying' | 'shutdown' | 'error';
 
 interface ModuleEntry {
   name: string;
-  instance: Module;
+  /** deferred 占位条目在按需加载前为 null */
+  instance: Module | null;
   state: ModuleState;
   /** 初始化失败原因（critical 模块据此中止启动，避免无服务空跑） */
   error?: string;
@@ -192,6 +185,14 @@ export class Microkernel {
   private services: ServiceRegistry | null = null;
   private config: ConfigService | null = null;
   private readonly modules: ModuleEntry[] = [];
+  private readonly factories = new Map(MODULE_FACTORIES.map((f) => [f.name, f]));
+  private readonly disabled = new Set<string>();
+  /** name → 正在进行的按需初始化 Promise（并发幂等） */
+  private readonly ensuring = new Map<string, Promise<void>>();
+  private moduleCtx: ModuleContext | null = null;
+  /** critical 波次就绪闸门：ensureModule 在此之前等待，避免在核心服务注册前初始化 deferred 模块 */
+  private readyGate: Promise<void> = Promise.resolve();
+  private resolveReadyGate: (() => void) | null = null;
   private i18nWatcher?: FSWatcher;
   private started = false;
   /** 停机幂等：信号/清理并发触发时复用同一次销毁流程。 */
@@ -205,9 +206,6 @@ export class Microkernel {
     // 启动仪表：从进程启动到 ready 的阶段耗时（不引入任何 IO）
     startupProfiler.mark('kernel.start');
     startupProfiler.startLagSampling();
-
-    // 最早开始加载 deferred 聚合 chunk：与配置/关键模块初始化并发，藏在 IO 等待间隙
-    preloadDeferredBundle();
 
     // 1. 初始化内核服务
     this.env = detectEnvironment();
@@ -276,20 +274,26 @@ export class Microkernel {
       eventBus: this.eventBus,
       services: this.services,
       env: this.env,
+      ensureModule: (name: string) => this.ensureModule(name),
     };
+    this.moduleCtx = moduleCtx;
 
     // 注册配置服务（工具运行时读取 config.json/api.json，如 web 工具解析搜索服务商）
     this.services.register(ServiceNames.CONFIG_SERVICE, this.config, { scope: 'kernel' });
 
-    // 4. 静态实例化并按序初始化模块（失败记日志并继续，与原拓扑编排韧性一致）
+    // 4. 实例化 critical 模块；deferred 只登记占位状态，不加载代码、不初始化
     const disabled = new Set(options.disabledModules ?? []);
+    this.disabled.clear();
+    for (const name of disabled) this.disabled.add(name);
     for (const factory of MODULE_FACTORIES) {
       if (disabled.has(factory.name)) {
         this.logger.debug('module disabled by start options', { name: factory.name });
         continue;
       }
-      // deferred 模块不在此实例化：动态 import 推迟到端口可用后，代码不进启动闭包
-      if ((factory.phase ?? 'critical') === 'deferred') continue;
+      if ((factory.phase ?? 'critical') === 'deferred') {
+        this.modules.push({ name: factory.name, instance: null, state: 'deferred' });
+        continue;
+      }
       if (!factory.create) {
         this.logger.warn('kernel: critical module missing create factory', { name: factory.name });
         continue;
@@ -303,7 +307,6 @@ export class Microkernel {
     }
 
     // 拓扑波次并行初始化：同波模块无相互依赖，可同时初始化。
-    // 先初始化 critical 档（端口/对话核心），deferred 档在返回后再空闲初始化。
     // settled 同时包含 active 与 error（失败模块视为“已结算”，避免依赖方永远等待）。
     const depsByName = new Map(MODULE_FACTORIES.map((f) => [f.name, f.deps]));
     const settled = new Set<string>();
@@ -326,42 +329,17 @@ export class Microkernel {
       }
     }
 
-    const criticalEntries = this.modules.filter((m) => criticalNames.has(m.name));
+    const criticalEntries = this.modules.filter(
+      (m) => m.instance !== null && criticalNames.has(m.name),
+    );
     const deferredFactories = MODULE_FACTORIES.filter(
       (f) => (f.phase ?? 'critical') === 'deferred' && !disabled.has(f.name),
     );
 
-    // deferred 模块的代码解析与 critical 模块初始化并发进行：
-    // 解析在 server 端口绑定等异步等待间隙完成，避免全部堆到 ready 之后。
-    // 初始化本身仍由 readyGate 闸住（端口/健康接口先可用）。
-    let releaseDeferredGate: () => void = () => {};
-    const deferredReadyGate = new Promise<void>((resolve) => {
-      releaseDeferredGate = resolve;
+    // critical 就绪闸门：deferred 的按需初始化必须等核心服务注册完成
+    this.readyGate = new Promise<void>((resolve) => {
+      this.resolveReadyGate = resolve;
     });
-    if (deferredFactories.length > 0) {
-      startupProfiler.mark('deferred.preload');
-      void this.initDeferredModules(
-        deferredFactories,
-        depsByName,
-        disabled,
-        settled,
-        moduleCtx,
-        deferredReadyGate,
-      )
-        .then(() => {
-          startupProfiler.mark('deferred.ready');
-          this.logger?.info(t('kernel.ready'), {
-            activeModules: this.modules.filter((m) => m.state === 'active').length,
-            deferredCompleted: true,
-          });
-          this.logger?.info('startup budget (deferred)', startupProfiler.summary());
-        })
-        .catch((err) => {
-          this.logger?.warn('kernel: deferred modules init failed', {
-            error: err instanceof Error ? err.message : String(err),
-          });
-        });
-    }
 
     await this.initModuleWave(criticalEntries, depsByName, disabled, settled, moduleCtx);
     // critical 模块是主服务/对话核心的硬依赖：任何一个失败都必须中止启动。
@@ -381,12 +359,13 @@ export class Microkernel {
     }
     startupProfiler.mark('critical.ready');
 
-    // 暴露模块状态服务（供 health 路由使用）
+    // 暴露模块状态服务（供 health 路由使用；ensure 供路由/工具按需激活 deferred 模块）
     this.services.register(
       'kernel.modules',
       {
         getList: (): Array<{ name: string; state: ModuleState }> =>
           this.modules.map((m) => ({ name: m.name, state: m.state })),
+        ensure: (name: string): Promise<void> => this.ensureModule(name),
       },
       { scope: 'kernel' },
     );
@@ -394,7 +373,15 @@ export class Microkernel {
     // 暴露日志服务（供 /api/logs 路由使用：文件枚举 / 查询过滤 / 清理 / 级别调整）
     this.services.register(ServiceNames.LOGGER, this.rootLogger.service, { scope: 'kernel' });
 
+    // 远程访问开启时：在 kernel.start 返回前初始化 remote（注册门卫/路由），
+    // 避免 0.0.0.0 已监听但门卫尚未注入的窗口；未开启时保持 deferred，首次访问 /api/remote* 再激活。
+    if (this.config?.getAppConfig().remote?.enabled === true && !disabled.has('remote')) {
+      await this.ensureModule('remote', true);
+    }
+
     this.started = true;
+    this.resolveReadyGate?.();
+    this.resolveReadyGate = null;
     await this.eventBus.broadcast('kernel:ready', { pid: this.env.pid });
     startupProfiler.mark('kernel.ready');
     startupProfiler.stopLagSampling();
@@ -409,75 +396,128 @@ export class Microkernel {
     this.rootLogger.console.flush();
 
     // critical 模块的后台预热：等 ready 后 300ms 启动，避免与首条消息抢 CPU
-    setTimeout(() => {
+    const criticalWarmTimer = setTimeout(() => {
       void this.runWarmups(criticalEntries, moduleCtx);
     }, 300);
+    criticalWarmTimer.unref?.();
 
-    // 端口/健康接口已可用：放行 deferred 模块初始化（代码已在启动期并发解析）
-    if (deferredFactories.length > 0) {
-      startupProfiler.mark('deferred.start');
-      setTimeout(releaseDeferredGate, 0);
-    }
+    // deferred 模块不再 eager 初始化：只对必须及时恢复/连接且轻量的模块做 idle prewarm，
+    // 其余在首次路由/工具使用时由 ensureModule 激活（server 按路径前缀触发）。
+    this.scheduleDeferredPrewarm();
+    startupProfiler.mark('deferred.idle');
 
     return this.makeContext();
   }
 
+  /** 在首屏可用后按延迟激活轻量 deferred 模块（不阻塞启动、不抢首条消息） */
+  private scheduleDeferredPrewarm(): void {
+    const schedule = (name: string, delayMs: number): void => {
+      if (this.disabled.has(name)) return;
+      const timer = setTimeout(() => {
+        if (!this.started) return;
+        void this.ensureModule(name);
+      }, delayMs);
+      timer.unref?.();
+    };
+    // 错峰预激活：避免多个模块在首屏加载/首条消息窗口集中初始化抢占主线程。
+    // automation：恢复 cron/once 定时器（初始化本身轻量；IO 已异步化）
+    schedule('automation', 500);
+    // 电脑控制 / 浏览器：启动后 idle 自动激活（浏览器模块初始化即启动本地桥接，
+    // 已安装的浏览器扩展自动重连；不主动弹出内置浏览器窗口）。
+    schedule('computer', 1500);
+    schedule('browser', 3000);
+    // file-history / subagent：写工具与 agent 工具首次调用前完成预激活
+    schedule('file-history', 2500);
+    schedule('subagent', 2500);
+    // im：有启用机器人时保留自动连接，但放到首屏后 idle
+    schedule('im', 4000);
+    // update：网络检查延后，不参与启动
+    schedule('update', 15_000);
+  }
+
   /**
-   * 加载并初始化 deferred 模块：
-   * - 并行动态 import（代码不进启动闭包），随后按依赖波次初始化；
-   * - 单个模块 import/构造失败只记日志，并以 error 状态出现在 /api/health；
-   * - 加载期间进程若已停机则放弃后续初始化（避免 stop 之后仍有模块注册服务）。
+   * 按需初始化 deferred 模块（并发幂等）。
+   * - 先递归确保依赖模块；
+   * - 动态 import 独立 chunk；
+   * - 初始化失败记录 error 状态但不抛出（路由/工具按服务可用性降级）；
+   * - force=true 用于 kernel.start 返回前的 remote 门卫初始化。
    */
-  private async initDeferredModules(
-    factories: Array<{
-      name: string;
-      create?: () => Module;
-      load?: () => Promise<{ default: () => Module }>;
-      deps: string[];
-    }>,
-    depsByName: Map<string, string[]>,
-    disabled: Set<string>,
-    settled: Set<string>,
-    moduleCtx: ModuleContext,
-    readyGate: Promise<void>,
+  private ensureModule(name: string, force = false): Promise<void> {
+    if (this.disabled.has(name)) return Promise.resolve();
+    const factory = this.factories.get(name);
+    if (!factory) return Promise.resolve();
+    const existing = this.modules.find((m) => m.name === name);
+    if (existing?.state === 'active' || existing?.state === 'error') return Promise.resolve();
+    const inflight = this.ensuring.get(name);
+    if (inflight) return inflight;
+
+    const promise = this.doEnsureModule(name, factory, force).finally(() => {
+      this.ensuring.delete(name);
+    });
+    this.ensuring.set(name, promise);
+    return promise;
+  }
+
+  private async doEnsureModule(
+    name: string,
+    factory: (typeof MODULE_FACTORIES)[number],
+    force: boolean,
   ): Promise<void> {
-    const loaded = await Promise.all(
-      factories.map(async (factory) => {
-        try {
-          const mod = factory.load ? await factory.load() : null;
-          const create = factory.create ?? mod?.default;
-          if (!create) throw new Error('module has no factory export');
-          return { name: factory.name, instance: create() };
-        } catch (err) {
-          moduleCtx.logger.error(t('kernel.moduleInitFailed', { name: factory.name }), {
-            error: err instanceof Error ? err.message : String(err),
-          });
-          // 失败模块以 error 状态登记，保证 /api/health 的模块状态是真实的
-          this.modules.push({
-            name: factory.name,
-            instance: { initialize: async () => {} },
-            state: 'error',
-          });
-          settled.add(factory.name);
-          return null;
-        }
-      }),
-    );
-
-    // 端口与 /api/health 就绪后再初始化（加载代码本身已并发完成）
-    await readyGate;
-    if (!this.started) return;
-
-    const entries: ModuleEntry[] = [];
-    for (const item of loaded) {
-      if (!item) continue;
-      const entry: ModuleEntry = { name: item.name, instance: item.instance, state: 'loaded' };
-      this.modules.push(entry);
-      entries.push(entry);
+    if (!force) {
+      await this.readyGate;
+      if (this.stopping !== null || !this.started) return;
     }
-    await this.initModuleWave(entries, depsByName, disabled, settled, moduleCtx);
-    // deferred 模块就绪后再跑各自的后台预热
-    void this.runWarmups(entries, moduleCtx);
+    // 依赖先就绪（critical 依赖已在 active；deferred 依赖递归激活）
+    for (const dep of factory.deps) {
+      if (!this.disabled.has(dep) && this.factories.has(dep)) {
+        await this.ensureModule(dep, force);
+      }
+    }
+
+    let entry = this.modules.find((m) => m.name === name);
+    if (!entry) {
+      entry = { name, instance: null, state: 'loaded' };
+      this.modules.push(entry);
+    }
+    if (entry.state === 'active' || entry.state === 'error') return;
+    if (this.stopping !== null) return;
+
+    const startedAt = performance.now();
+    entry.state = 'initializing';
+    try {
+      let create = factory.create;
+      if (!create) {
+        if (!factory.load) throw new Error('module has no factory export');
+        const mod = await factory.load();
+        create = mod.default;
+      }
+      if (!create) throw new Error('module has no factory export');
+      const instance = create();
+      entry.instance = instance;
+      const ctx = this.moduleCtx;
+      if (!ctx) throw new Error('kernel module context unavailable');
+      const initPromise = instance.initialize(ctx);
+      const syncEndAt = performance.now();
+      await this.withTimeout(initPromise, MODULE_INIT_TIMEOUT_MS, `initialize(module:${name})`);
+      entry.state = 'active';
+      ctx.logger.info(t('kernel.moduleActivated', { name }), {
+        durationMs: Math.round(performance.now() - startedAt),
+        syncMs: Math.round(syncEndAt - startedAt),
+      });
+      startupProfiler.recordModule(name, startedAt, syncEndAt, performance.now());
+      // warmup 不阻塞调用方（首次路由请求先返回，warmup 在后续事件循环分片执行）
+      if (typeof instance.warmup === 'function') {
+        const warmTimer = setTimeout(() => {
+          void this.runWarmups([entry!], ctx);
+        }, 0);
+        warmTimer.unref?.();
+      }
+    } catch (err) {
+      entry.state = 'error';
+      entry.error = err instanceof Error ? err.message : String(err);
+      this.logger?.error(t('kernel.moduleInitFailed', { name }), { error: entry.error });
+      startupProfiler.recordModule(name, startedAt, performance.now(), performance.now());
+    }
   }
 
   /**
@@ -486,14 +526,14 @@ export class Microkernel {
    */
   private async runWarmups(entries: ModuleEntry[], moduleCtx: ModuleContext): Promise<void> {
     const targets = entries.filter(
-      (e) => e.state === 'active' && typeof e.instance.warmup === 'function',
+      (e) => e.state === 'active' && e.instance !== null && typeof e.instance.warmup === 'function',
     );
     if (targets.length === 0 || !this.started) return;
     await Promise.allSettled(
       targets.map(async (entry) => {
         const startedAt = performance.now();
         try {
-          await entry.instance.warmup!(moduleCtx);
+          await entry.instance!.warmup!(moduleCtx);
           moduleCtx.logger.debug('kernel: module warmup done', {
             name: entry.name,
             durationMs: Math.round(performance.now() - startedAt),
@@ -537,6 +577,7 @@ export class Microkernel {
           // 同步段结束时刻：initialize 是 async，调用后返回 Promise 时同步阻塞已结束
           let syncEndAt = startedAt;
           try {
+            if (!entry.instance) throw new Error('module instance missing');
             const initPromise = entry.instance.initialize(moduleCtx);
             syncEndAt = performance.now();
             await this.withTimeout(
@@ -581,7 +622,7 @@ export class Microkernel {
 
     // 反向顺序销毁
     for (const entry of [...this.modules].reverse()) {
-      if (entry.state !== 'active') continue;
+      if (entry.state !== 'active' || !entry.instance) continue;
       entry.state = 'destroying';
       try {
         if (entry.instance.destroy) {
@@ -605,6 +646,7 @@ export class Microkernel {
     this.i18nWatcher?.close();
     this.i18nWatcher = undefined;
     this.started = false;
+    this.ensuring.clear();
     this.logger?.info(t('kernel.stopped'));
     // 停机：控制台补输出 + 等待日志队列落盘（异步写不丢尾部日志）
     this.rootLogger?.console.flush();
@@ -688,6 +730,7 @@ export class Microkernel {
       env: this.env,
       kernel: {
         stop: () => this.stop(),
+        ensureModule: (name: string) => this.ensureModule(name),
       },
     };
   }

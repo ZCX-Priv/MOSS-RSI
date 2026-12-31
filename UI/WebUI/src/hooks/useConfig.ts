@@ -8,6 +8,7 @@ import { toast } from 'sonner';
 
 import { api } from '../api/http';
 import { wsClient } from '../api/ws';
+import { loadBootstrap } from '../lib/bootstrap';
 import { withRetry } from '../lib/retry';
 import { useStore } from '../store';
 import type { ApiConfig, AppConfig } from '../types/api';
@@ -17,30 +18,62 @@ export function useConfig() {
   const setApiConfig = useStore((s) => s.setApiConfig);
   const setCurrentModel = useStore((s) => s.setCurrentModel);
 
+  const applyAppConfig = useCallback(
+    (app: AppConfig) => {
+      setAppConfig(app);
+      if (app.agent?.defaultModel) setCurrentModel(app.agent.defaultModel);
+      if (app.agent?.workingDirectory && !useStore.getState().workingDirectory) {
+        useStore.getState().setWorkingDirectory(app.agent.workingDirectory);
+      }
+    },
+    [setAppConfig, setCurrentModel],
+  );
+
+  const applyApiConfig = useCallback(
+    (apiCfg: ApiConfig) => {
+      setApiConfig(apiCfg);
+    },
+    [setApiConfig],
+  );
+
+  /** 首次加载优先消费 /api/bootstrap，缺失/失败再回退单端点 */
+  const loadConfigInitial = useCallback(async () => {
+    const snapshot = await loadBootstrap();
+    const payload = snapshot?.payload;
+    const appTask = payload?.config
+      ? Promise.resolve().then(() => applyAppConfig(payload.config as AppConfig))
+      : withRetry(() => api.getAppConfig(), { attempts: 3, baseDelayMs: 200 })
+          .then(applyAppConfig)
+          .catch((err) => {
+            console.warn('loadConfig(app) failed:', err);
+          });
+    const apiTask = payload?.apiConfig
+      ? Promise.resolve().then(() => applyApiConfig(payload.apiConfig as ApiConfig))
+      : withRetry(() => api.getApiConfig(), { attempts: 3, baseDelayMs: 200 })
+          .then(applyApiConfig)
+          .catch((err) => {
+            console.warn('loadConfig(api) failed:', err);
+          });
+    await Promise.all([appTask, apiTask]);
+  }, [applyAppConfig, applyApiConfig]);
+
+  /** 显式刷新/WS 配置变化：走单端点，保证拿到最新配置（不读 bootstrap 缓存） */
   const loadConfig = useCallback(async () => {
-    // appConfig 与 apiConfig 各自独立异步到达：appConfig 先到即可推进 Splash 配置里程碑，
-    // 不被较慢的 apiConfig 拖住（两者均带 503 退避重试）。
     const appTask = withRetry(() => api.getAppConfig(), { attempts: 3, baseDelayMs: 200 })
-      .then((app) => {
-        setAppConfig(app);
-        if (app.agent?.defaultModel) setCurrentModel(app.agent.defaultModel);
-        if (app.agent?.workingDirectory && !useStore.getState().workingDirectory) {
-          useStore.getState().setWorkingDirectory(app.agent.workingDirectory);
-        }
-      })
+      .then(applyAppConfig)
       .catch((err) => {
         console.warn('loadConfig(app) failed:', err);
       });
     const apiTask = withRetry(() => api.getApiConfig(), { attempts: 3, baseDelayMs: 200 })
-      .then((apiCfg) => setApiConfig(apiCfg))
+      .then(applyApiConfig)
       .catch((err) => {
         console.warn('loadConfig(api) failed:', err);
       });
     await Promise.all([appTask, apiTask]);
-  }, [setAppConfig, setApiConfig, setCurrentModel]);
+  }, [applyAppConfig, applyApiConfig]);
 
   useEffect(() => {
-    void loadConfig();
+    void loadConfigInitial();
     // 订阅 config.changed WS 事件自动重拉
     const unsub = wsClient.onMessage((msg) => {
       if (msg.type === 'config.changed') {
@@ -48,7 +81,7 @@ export function useConfig() {
       }
     });
     return unsub;
-  }, [loadConfig]);
+  }, [loadConfig, loadConfigInitial]);
 
   const updateAppConfig = useCallback(
     async (patch: Partial<AppConfig>) => {

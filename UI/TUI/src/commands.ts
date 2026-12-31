@@ -90,8 +90,7 @@ const LOCAL_COMMANDS: LocalCommand[] = [
   { name: 'doctor', description: 'Run environment checks' },
   {
     name: 'migrate',
-    description:
-      'Import conversations from other coding agents',
+    description: 'Import conversations from other coding agents',
   },
   { name: 'init', description: 'Create AGENTS.md in the working directory' },
   { name: 'agents', description: 'Show subagents of this session' },

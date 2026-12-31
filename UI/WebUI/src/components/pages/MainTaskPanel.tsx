@@ -88,7 +88,12 @@ import { formatThinkingSeconds, thinkingPreview } from '../../lib/thinking-previ
 import { cn } from '../../lib/utils';
 import { VirtualList, type VirtualListApi } from '../../lib/virtual-list/VirtualList';
 import { onSessionTruncated } from '../../lib/ws-events';
-import { archiveEntrySource, fileNameOf, FilePreviewPane, MarkdownRenderer } from '../../render';
+import { archiveEntrySource, fileNameOf, MarkdownRenderer } from '../../render';
+
+/** 文件预览分发器体积大且含大量懒加载渲染器，按需加载（不进入任务页初始 chunk） */
+const FilePreviewPane = lazy(() =>
+  import('../../render/file/FilePreviewPane').then((m) => ({ default: m.FilePreviewPane })),
+);
 import { setHydrationPaused } from '../../render/core/hydration-scheduler';
 import type { OverlayType } from '../../types';
 import { InsightDialog } from '../insight/InsightDialog';
@@ -269,6 +274,16 @@ function waitNextSessionTruncated(sessionId: string, timeoutMs = 1500): Promise<
  * 可用宽度更小时列自身 w-full 自动收缩；不再按窗宽比例动态计算，避免小窗口下被压得过窄。
  */
 const CHAT_MAX_WIDTH_PX = 768;
+
+/**
+ * 对话流垂直节奏（两级恒定间距）：
+ * - 助手回复内部相邻内容块（折叠栏 / 正文 / 工具调用 / 待办等）统一 8px；
+ * - 跨轮（用户消息、系统卡、每轮结尾操作栏、简洁挡整轮）统一 16px。
+ * 间距只由渲染项容器的下边距唯一提供（见 renderItem），项内组件不得再自带上下外边距/内边距，
+ * 避免多处 padding 叠加出忽宽忽窄的“大空行”。
+ */
+const CHAT_BLOCK_GAP = 'pb-2';
+const CHAT_TURN_GAP = 'pb-4';
 
 /** 右侧面板标签页（支持拖拽排序） */
 interface SortableTabProps {
@@ -1172,7 +1187,7 @@ const MessageBubble = memo(function MessageBubble({
             )}
           </summary>
           {thinkingOpen && (
-            <div className="mt-1">
+            <div className="mt-2">
               {thinkingPending ? (
                 <div className="text-xs text-muted-foreground">{t('task.thinkingTranslating')}</div>
               ) : (
@@ -1387,7 +1402,7 @@ const MessageBubble = memo(function MessageBubble({
           })}
       {/* run_code 专属卡片：程序 / 日志 / 工具调用 / 界面 */}
       {showTools && runCodeCalls.length > 0 && (
-        <div className="flex flex-col gap-1.5">
+        <div className="flex flex-col gap-2">
           {runCodeCalls.map((tc, cardIndex) => {
             const matchedResult = message.toolResults?.find((tr) => tr.toolCallId === tc.id);
             const indexed = toolResults.get(tc.id);
@@ -1416,7 +1431,7 @@ const MessageBubble = memo(function MessageBubble({
       {/* 非 todo/ask/agent/run_code 工具调用（可折叠：展开显示参数与结果）。
           agent 工具已由上方专属卡片渲染。 */}
       {showTools && otherCalls.length > 0 && (
-        <div className="flex flex-col gap-1.5">
+        <div className="flex flex-col gap-2">
           {otherCalls.map((tc, cardIndex) => {
             const matchedResult = message.toolResults?.find((tr) => tr.toolCallId === tc.id);
             // 结果文本/错误标记回退到全局索引：长耗时工具的结果消息可能不紧邻本消息
@@ -2707,11 +2722,19 @@ export function MainTaskPanel({
         )}
         {activeTab?.type === 'file' && (activeTab.filePath || activeTab.archiveEntry) && (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            {fileTabSource ? (
-              <FilePreviewPane source={fileTabSource} active sessionId={taskId} />
-            ) : (
-              <FilePreviewPane path={activeTab.filePath} active sessionId={taskId} />
-            )}
+            <Suspense
+              fallback={
+                <div className="flex flex-1 items-center justify-center p-4 text-sm text-muted-foreground">
+                  …
+                </div>
+              }
+            >
+              {fileTabSource ? (
+                <FilePreviewPane source={fileTabSource} active sessionId={taskId} />
+              ) : (
+                <FilePreviewPane path={activeTab.filePath} active sessionId={taskId} />
+              )}
+            </Suspense>
           </div>
         )}
       </div>
@@ -2867,7 +2890,7 @@ export function MainTaskPanel({
     (item: ChatListItem, index: number, inViewport: boolean, stickyActive: boolean) => {
       if (item.kind === 'round') {
         return (
-          <div className="min-w-0 px-4 pb-4 pt-0.5">
+          <div className={cn('min-w-0 px-4', CHAT_TURN_GAP)}>
             <RoundFoldNode
               round={item.round}
               sessionId={taskId}
@@ -2880,14 +2903,14 @@ export function MainTaskPanel({
       }
       if (item.kind === 'todoCard') {
         return (
-          <div className="min-w-0 px-4 py-1">
+          <div className={cn('min-w-0 px-4 pt-0', CHAT_BLOCK_GAP)}>
             <TodoProgressCard todos={item.todos} variant="inline" />
           </div>
         );
       }
       if (item.kind === 'todo') {
         return (
-          <div className="min-w-0 px-4 pb-1 pt-0">
+          <div className={cn('min-w-0 px-4 pt-0', CHAT_BLOCK_GAP)}>
             <TodoFoldRow
               todo={item.todo}
               sessionId={taskId}
@@ -2900,17 +2923,15 @@ export function MainTaskPanel({
         );
       }
       if (item.kind === 'body') {
-        // 正文后紧跟待办节点：与「工具行 → 正文」对齐，只保留待办标题栏自身的行内边距
-        const followedByTodo = chatItems[index + 1]?.kind === 'todo';
         return (
-          <div className={cn('min-w-0 px-4', followedByTodo ? 'pb-0' : 'pb-3')}>
+          <div className={cn('min-w-0 px-4', CHAT_BLOCK_GAP)}>
             {renderMessage(item.message, index, inViewport, 'body')}
           </div>
         );
       }
       if (item.kind === 'run') {
         return (
-          <div className="min-w-0 px-4 py-0.5">
+          <div className={cn('min-w-0 px-4', CHAT_BLOCK_GAP)}>
             <ProcessFoldRow
               run={item.run}
               sessionId={taskId}
@@ -2927,7 +2948,7 @@ export function MainTaskPanel({
         // 生成中 / 该条仍在流式时隐藏（与旧逻辑一致）；条目高度归零，结束后由 RO 重新测量。
         if (isGenerating || item.message.streaming) return null;
         return (
-          <div className="min-w-0 px-4 pb-4 pt-0.5">
+          <div className={cn('min-w-0 px-4', CHAT_TURN_GAP)}>
             <MessageActions
               content={stripInjectBlock(item.message.content)}
               onCopy={handleCopyMessage}
@@ -2947,7 +2968,7 @@ export function MainTaskPanel({
       const isContinuation =
         msg.role === 'assistant' && !replyEndIds.has(msg.id) && !isSystemCard(msg);
       return (
-        <div className={cn('min-w-0', isContinuation ? 'px-4 pb-1' : 'px-4 pb-4')}>
+        <div className={cn('min-w-0 px-4', isContinuation ? CHAT_BLOCK_GAP : CHAT_TURN_GAP)}>
           {renderMessage(msg, index, inViewport)}
         </div>
       );
@@ -2962,7 +2983,6 @@ export function MainTaskPanel({
       handleCopyMessage,
       handleRegenerate,
       handleDiagnoseHarness,
-      chatItems,
     ],
   );
 

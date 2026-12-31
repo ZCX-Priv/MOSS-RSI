@@ -83,7 +83,7 @@ export function PresentedImageThumb({
 }: {
   readonly path: string;
   /** 卡片主体宽度，以单元格计（已扣除边沟和内边距）。用于
- *  适配单图缩略图；给出 `box` 时忽略。 */
+   *  适配单图缩略图；给出 `box` 时忽略。 */
   readonly availableColumns?: number;
   /** 确切的单元格框（多图像条带的统一网格）。 */
   readonly box?: ThumbnailBox;

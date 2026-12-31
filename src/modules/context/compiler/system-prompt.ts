@@ -13,7 +13,6 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { Environment } from '../../../core/types';
-import { seedBuiltinAgentPrompts } from '../../tools/shared/agent-seed';
 import { estimateTextTokens } from '../budgeter/estimator';
 import type { SystemSection } from '../types';
 
@@ -60,9 +59,13 @@ interface PromptCacheEntry {
   doctrineFingerprint: string;
   segments: SystemSection[];
   joined: string;
+  /** 上次实际 stat/read 校验时间：短 TTL 内直接命中，避免每轮多次同步 stat/read */
+  checkedAt: number;
 }
 
 let promptCache: PromptCacheEntry | null = null;
+/** 提示词缓存校验间隔：保留热重载语义（≤500ms 生效），同时避免每轮多次同步 IO */
+const PROMPT_CACHE_TTL_MS = 500;
 
 /**
  * 读取上下文管理 doctrine（agent/prompt/context/doctrine.md）。
@@ -130,11 +133,21 @@ export function loadSystemPromptSegments(
   env: Environment,
   rulesSection?: RulesSectionInput | null,
 ): SystemSection[] {
-  seedBuiltinAgentPrompts(env);
+  // 提示词读取走「用户目录 → 包内种子回退」，不在此处触发全量播种：
+  // 同步播种会递归 stat/hash 整个 agent/，首次调用（首条消息/面板）可阻塞主线程。
   const userDir = join(env.dataDir, 'agent', 'prompt', 'main');
   const cacheKey = userDir;
-  const mtime = promptDirMtime(userDir);
   const rulesFingerprint = rulesSection?.fingerprint ?? '';
+  // 短 TTL 快路径：同一请求/连续轮次内不再同步 stat/readdir/read doctrine
+  if (
+    promptCache &&
+    promptCache.key === cacheKey &&
+    promptCache.rulesFingerprint === rulesFingerprint &&
+    Date.now() - promptCache.checkedAt < PROMPT_CACHE_TTL_MS
+  ) {
+    return promptCache.segments;
+  }
+  const mtime = promptDirMtime(userDir);
   const doctrine = readContextDoctrine(env);
   if (
     promptCache &&
@@ -216,6 +229,7 @@ export function loadSystemPromptSegments(
     doctrineFingerprint: doctrine.fingerprint,
     segments,
     joined: segments.map((s) => s.content).join('\n\n---\n\n'),
+    checkedAt: Date.now(),
   };
   return segments;
 }
@@ -231,20 +245,8 @@ export function buildStaticSystemPrompt(
   rulesSection?: RulesSectionInput | null,
   extras?: PromptExtraSection[] | null,
 ): string {
-  seedBuiltinAgentPrompts(env);
-  const userDir = join(env.dataDir, 'agent', 'prompt', 'main');
-  const mtime = promptDirMtime(userDir);
-  const rulesFingerprint = rulesSection?.fingerprint ?? '';
-  const doctrine = readContextDoctrine(env);
-  if (!(
-    promptCache &&
-    promptCache.key === userDir &&
-    promptCache.mtimeMs === mtime &&
-    promptCache.rulesFingerprint === rulesFingerprint &&
-    promptCache.doctrineFingerprint === doctrine.fingerprint
-  )) {
-    loadSystemPromptSegments(env, rulesSection);
-  }
+  // 复用 loadSystemPromptSegments 的 TTL/mtime/规则指纹缓存，避免每轮重复 stat/read
+  loadSystemPromptSegments(env, rulesSection);
   const parts = [promptCache?.joined ?? ''];
   if (extras) {
     for (const extra of extras) {

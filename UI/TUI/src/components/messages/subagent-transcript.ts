@@ -171,7 +171,7 @@ const eventTime = (event: AgentEvent): number | undefined =>
     : undefined;
 
 /** 转录页面的加载状态。`ready` 在较新页面重载（落定）
-   *  以及较旧窗口前插期间保留其行。 */
+ *  以及较旧窗口前插期间保留其行。 */
 type TranscriptState =
   { status: 'idle' } | { status: 'loading' } | { status: 'unavailable' } | ReadyTranscript;
 

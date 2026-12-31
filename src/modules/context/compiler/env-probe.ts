@@ -9,7 +9,8 @@
 // 保证「模型看到的解释器」与「实际执行的解释器」一致。
 // 全部探测失败安全降级：解释器回退平台默认，工具链/编码为空——绝不阻塞主流程。
 
-import { execSync } from 'node:child_process';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 
 import type { Environment } from '../../../core/types';
 
@@ -66,8 +67,63 @@ const PROBE_TIMEOUT_MS = 800;
 
 let terminalProbe: TerminalProbe | null = null;
 let encodingDesc: string | null = null;
+let encodingPromise: Promise<string> | null = null;
 let devToolsPromise: Promise<ReadonlyArray<string>> | null = null;
 let devToolsCache: ReadonlyArray<string> | null = null;
+let probeCacheLoadedFor: string | null = null;
+
+/** 工具链探测结果缓存（7 天）：避免每次启动并行 spawn 14 个进程拖慢首条消息 */
+const PROBE_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+function probeCachePath(env: Environment): string {
+  return join(env.dataDir, 'cache', 'env-probe.json');
+}
+
+async function loadProbeCache(env: Environment): Promise<void> {
+  if (probeCacheLoadedFor === env.dataDir) return;
+  probeCacheLoadedFor = env.dataDir;
+  try {
+    const raw = await readFile(probeCachePath(env), 'utf8');
+    const parsed = JSON.parse(raw) as {
+      at?: unknown;
+      tools?: unknown;
+      path?: unknown;
+      platform?: unknown;
+    };
+    // PATH/平台变化（如新装 node/python 后重启）必须重新探测，避免 7 天内使用过期工具链
+    if (
+      typeof parsed.at === 'number' &&
+      Date.now() - parsed.at < PROBE_CACHE_TTL_MS &&
+      parsed.path === (process.env.PATH ?? '') &&
+      parsed.platform === process.platform &&
+      Array.isArray(parsed.tools) &&
+      parsed.tools.every((item) => typeof item === 'string')
+    ) {
+      devToolsCache = parsed.tools as string[];
+    }
+  } catch {
+    // 缓存缺失/损坏：走真实探测
+  }
+}
+
+async function persistProbeCache(env: Environment, tools: ReadonlyArray<string>): Promise<void> {
+  try {
+    const file = probeCachePath(env);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(
+      file,
+      JSON.stringify({
+        at: Date.now(),
+        tools,
+        path: process.env.PATH ?? '',
+        platform: process.platform,
+      }),
+      'utf8',
+    );
+  } catch {
+    // 缓存写失败不影响主流程
+  }
+}
 
 /** 同步工具：文件存在性（Bun.which；找不到返回 null） */
 function which(bin: string): string | null {
@@ -189,30 +245,84 @@ const CODE_PAGE_NAMES: Record<string, string> = {
   '65001': 'UTF-8',
 };
 
-/** 编码描述（Windows：代码页；POSIX：LANG/LC_ALL；进程级缓存） */
-function probeEncoding(env: Environment): string {
+/**
+ * 同步读取编码描述（不阻塞：Windows 首次异步探测未完成时返回空串）。
+ * 仅 `ensureEnvProbed()` 负责触发异步 chcp 探测；旧实现 execSync 可在启动 warmup 阻塞 1~2s。
+ */
+function getEncodingDesc(env: Environment): string {
   if (encodingDesc !== null) return encodingDesc;
-  let desc = '';
-  if (env.isWindows) {
-    try {
-      const out = execSync('chcp', {
-        timeout: 2000,
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'ignore'],
-        windowsHide: true,
-      }).trim();
-      const cp = /(\d+)\s*$/.exec(out)?.[1] ?? '';
-      const name = CODE_PAGE_NAMES[cp];
-      desc = cp ? `${name ? `${name}（代码页 ${cp}）` : `代码页 ${cp}`}` : '';
-    } catch {
-      desc = '';
-    }
-  } else {
-    const lang = process.env.LANG ?? process.env.LC_ALL ?? '';
-    desc = lang || '';
+  if (!env.isWindows) {
+    encodingDesc = process.env.LANG ?? process.env.LC_ALL ?? '';
+    return encodingDesc;
   }
-  encodingDesc = desc;
-  return desc;
+  return '';
+}
+
+/** 异步探测编码描述（Windows：chcp；POSIX：LANG/LC_ALL；进程级缓存 + 单飞） */
+async function probeEncodingAsync(env: Environment): Promise<string> {
+  if (encodingDesc !== null) return encodingDesc;
+  if (!env.isWindows) return getEncodingDesc(env);
+  if (encodingPromise !== null) return encodingPromise;
+  encodingPromise = (async (): Promise<string> => {
+    let desc = '';
+    type ProbeProc = {
+      exited: Promise<number>;
+      kill: (sig?: string | number) => boolean | void;
+      stdout: ReadableStream<Uint8Array> | null;
+    };
+    let proc: ProbeProc;
+    try {
+      proc = Bun.spawn({
+        // 直接调用 chcp.com，避免经 shell/ PATHEXT 解析导致 ENOENT 或额外 cmd.exe 开销
+        cmd: ['chcp.com'],
+        stdout: 'pipe',
+        stderr: 'ignore',
+        stdin: 'ignore',
+        windowsHide: true,
+      }) as unknown as ProbeProc;
+    } catch {
+      encodingDesc = '';
+      return '';
+    }
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const timeout = new Promise<null>((resolve) => {
+      timer = setTimeout(() => {
+        try {
+          proc.kill();
+        } catch {
+          // 已退出
+        }
+        resolve(null);
+      }, 2000);
+    });
+    const read = (async (): Promise<string | null> => {
+      try {
+        const outBuf = proc.stdout
+          ? await new Response(proc.stdout).arrayBuffer()
+          : new ArrayBuffer(0);
+        const code = await proc.exited;
+        if (code !== 0) return null;
+        return Buffer.from(outBuf).toString('utf8');
+      } catch {
+        return null;
+      }
+    })();
+    try {
+      const out = (await Promise.race([read, timeout]))?.trim() ?? '';
+      if (out !== '') {
+        const cp = /(\d+)\s*$/.exec(out)?.[1] ?? '';
+        const name = CODE_PAGE_NAMES[cp];
+        desc = cp ? `${name ? `${name}（代码页 ${cp}）` : `代码页 ${cp}`}` : '';
+      }
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+    }
+    encodingDesc = desc;
+    return desc;
+  })().finally(() => {
+    encodingPromise = null;
+  });
+  return encodingPromise;
 }
 
 // ============================================================================
@@ -307,16 +417,21 @@ async function probeDevTools(): Promise<ReadonlyArray<string>> {
 /** 确保环境探测完成（prepareRequest 开头 await；首次 ~1s 并行探测，之后 0ms） */
 export async function ensureEnvProbed(env: Environment): Promise<void> {
   probeTerminals(env.isWindows);
-  probeEncoding(env);
+  await Promise.all([probeEncodingAsync(env), loadProbeCache(env)]);
+  if (devToolsCache !== null) return;
   if (devToolsPromise === null) {
-    devToolsPromise = probeDevTools();
-    // 缓存填充失败静默降级（空工具链）
-    void devToolsPromise
+    devToolsPromise = probeDevTools()
       .then((tools) => {
         devToolsCache = tools;
+        void persistProbeCache(env, tools);
+        return tools;
       })
       .catch(() => {
         devToolsCache = [];
+        return [] as ReadonlyArray<string>;
+      })
+      .finally(() => {
+        devToolsPromise = null;
       });
   }
   await devToolsPromise;
@@ -331,7 +446,7 @@ function getEnvProbe(env: Environment): EnvProbeResult {
     terminals: probeTerminals(env.isWindows),
     devTools: devToolsCache ?? [],
     locale: resolveLocale(),
-    encoding: probeEncoding(env),
+    encoding: getEncodingDesc(env),
   };
 }
 

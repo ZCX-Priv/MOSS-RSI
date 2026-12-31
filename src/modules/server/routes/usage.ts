@@ -14,6 +14,8 @@ import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, join, relative } from 'node:path';
 
 import type { Environment } from '../../../core/types';
+import { extractUsageEntry, type UsageEntry } from '../../../modules/agent/usage-extract';
+import { getExistingStateDb, getOrCreateStateDb } from '../../../utils/state-db';
 import type { HttpRequest, HttpResponse, RouteHandler } from '../types';
 
 // ============================================================================
@@ -94,38 +96,6 @@ interface UsageOverview {
 // 内部结构
 // ============================================================================
 
-interface UsageEntry {
-  id: string;
-  dir: string;
-  cwd: string;
-  createdAt: string;
-  updatedAt: string;
-  usage: { prompt: number; cached: number; completion: number; requests: number };
-  turns: number;
-  toolCalls: Record<string, number>;
-  commands: Record<string, number>;
-  skills: Record<string, number>;
-  toolLastAt: Record<string, string>;
-  cmdLastAt: Record<string, string>;
-  skillLastAt: Record<string, string>;
-  dayTokens: Record<string, number>;
-  /** 按日输入（含缓存命中） */
-  dayPrompt: Record<string, number>;
-  /** 按日缓存命中输入 */
-  dayCached: Record<string, number>;
-  /** 按日输出 */
-  dayCompletion: Record<string, number>;
-  /** 按日模型请求次数 */
-  dayRequests: Record<string, number>;
-  dayActive: string[];
-  dayToolCalls: Record<string, number>;
-  lastUser: string;
-  llmMs: number;
-  toolMs: number;
-  decodeMs: number;
-  outputTokens: number;
-}
-
 interface CachedFile {
   mtimeMs: number;
   size: number;
@@ -149,7 +119,6 @@ const INDEX_VERSION = 6;
 const AGGREGATE_TTL_MS = 5000;
 const SCAN_CONCURRENCY = 4;
 const DAYS_WINDOW = 56;
-const LAST_USER_MAX = 120;
 /** 热监控事件合并窗口（ms）：Windows 一次写入常拆成多个 fs.watch 事件；大会话文件解析成本高 */
 const FLUSH_DEBOUNCE_MS = 1000;
 /** 磁盘索引落盘最短间隔（ms）：运行中的会话高频写入时避免反复写索引文件 */
@@ -348,212 +317,6 @@ async function loadSkillNames(env: Environment): Promise<Set<string>> {
 // 单文件解析
 // ============================================================================
 
-function extractEntry(
-  raw: unknown,
-  dir: string,
-  fallbackUpdatedAt: string,
-  skillNames: ReadonlySet<string>,
-): UsageEntry | null {
-  const rec = asRecord(raw);
-  if (!rec) return null;
-  const id = asString(rec.id);
-  if (!id) return null;
-  const createdAt = asString(rec.createdAt) ?? fallbackUpdatedAt;
-  const updatedAt = asString(rec.updatedAt) ?? fallbackUpdatedAt;
-  const telemetry = asRecord(rec.contextTelemetry);
-  const totals = asRecord(telemetry?.usageTotals);
-  const lastUsage = asRecord(telemetry?.lastUsage);
-  const lastRun = asRecord(rec.lastRunStats);
-
-  // tokens：精确累计 → 最近一轮 run → 最近单轮
-  let prompt = 0;
-  let cached = 0;
-  let completion = 0;
-  let requests = 0;
-  if (totals) {
-    prompt = asNumber(totals.promptTokens) ?? 0;
-    cached = asNumber(totals.cachedTokens) ?? 0;
-    completion = asNumber(totals.completionTokens) ?? 0;
-    requests = asNumber(totals.requests) ?? 0;
-  } else if (lastRun) {
-    prompt = asNumber(lastRun.inputTokens) ?? 0;
-    cached = asNumber(lastRun.cachedTokens) ?? 0;
-    completion = asNumber(lastRun.outputTokens) ?? 0;
-    requests = asNumber(lastRun.turns) ?? 0;
-  } else if (lastUsage) {
-    prompt = asNumber(lastUsage.promptTokens) ?? 0;
-    cached = asNumber(lastUsage.cachedTokens) ?? 0;
-    completion = asNumber(lastUsage.completionTokens) ?? 0;
-    requests = 1;
-  }
-
-  const entry: UsageEntry = {
-    id,
-    dir,
-    cwd: asString(rec.lastCwd) ?? '',
-    createdAt,
-    updatedAt,
-    usage: {
-      prompt: Math.max(0, prompt),
-      cached: Math.max(0, Math.min(cached, Math.max(0, prompt))),
-      completion: Math.max(0, completion),
-      requests: Math.max(0, requests),
-    },
-    turns: 0,
-    toolCalls: {},
-    commands: {},
-    skills: {},
-    toolLastAt: {},
-    cmdLastAt: {},
-    skillLastAt: {},
-    dayTokens: {},
-    dayPrompt: {},
-    dayCached: {},
-    dayCompletion: {},
-    dayRequests: {},
-    dayActive: [],
-    dayToolCalls: {},
-    lastUser: '',
-    llmMs: Math.max(0, asNumber(lastRun?.llmMs) ?? 0),
-    toolMs: Math.max(0, asNumber(lastRun?.toolMs) ?? 0),
-    decodeMs: Math.max(0, asNumber(lastRun?.decodeMs) ?? 0),
-    outputTokens: Math.max(0, asNumber(lastRun?.outputTokens) ?? 0),
-  };
-
-  const activeDays = new Set<string>();
-  const bump = (map: Record<string, number>, key: string, delta = 1): void => {
-    map[key] = (map[key] ?? 0) + delta;
-  };
-  const touch = (map: Record<string, string>, key: string, at: string): void => {
-    const prev = map[key];
-    if (!prev || at > prev) map[key] = at;
-  };
-
-  for (const item of asArray(rec.messages)) {
-    const msg = asRecord(item);
-    if (!msg) continue;
-    if (asString(msg.deletedAt) !== undefined) continue;
-    if (msg.compacted === true) continue;
-    const at = asString(msg.timestamp) ?? updatedAt;
-    const day = dayKeyOf(at);
-    if (day) activeDays.add(day);
-    if (isUserMessage(msg)) {
-      entry.turns += 1;
-      const content = asString(msg.content) ?? '';
-      const text = content.replace(/\s+/g, ' ').trim();
-      if (text !== '') entry.lastUser = text.slice(0, LAST_USER_MAX);
-      // 输入框 /技能名 注入：正文 token 命中已安装技能名才算一次使用
-      for (const skillName of skillTokensOf(visibleUserContent(content), skillNames)) {
-        bump(entry.skills, skillName);
-        touch(entry.skillLastAt, skillName, at);
-      }
-    }
-    if (msg.role === 'system' && msg.name === 'skill-inject') {
-      const name = skillNameOf(msg);
-      bump(entry.skills, name);
-      touch(entry.skillLastAt, name, at);
-    }
-    const calls = asArray(msg.toolCalls);
-    if (calls.length > 0 && day) {
-      entry.dayToolCalls[day] = (entry.dayToolCalls[day] ?? 0) + calls.length;
-    }
-    for (const callItem of calls) {
-      const call = asRecord(callItem);
-      const name = asString(call?.name);
-      if (!name) continue;
-      bump(entry.toolCalls, name);
-      touch(entry.toolLastAt, name, at);
-      // LLM 经 skill 工具激活技能：action=use + skill=<name>
-      if (name === 'skill') {
-        const argsRaw = asString(call?.arguments);
-        if (argsRaw) {
-          try {
-            const parsed = asRecord(JSON.parse(argsRaw));
-            if (parsed?.action === 'use') {
-              const target = asString(parsed.skill);
-              if (target) {
-                bump(entry.skills, target);
-                touch(entry.skillLastAt, target, at);
-              }
-            }
-          } catch {
-            // 参数非合法 JSON：忽略
-          }
-        }
-      }
-      if (name === 'terminal') {
-        const argsRaw = asString(call?.arguments);
-        let command = '';
-        if (argsRaw) {
-          try {
-            command = asString(asRecord(JSON.parse(argsRaw))?.command) ?? '';
-          } catch {
-            command = '';
-          }
-        }
-        if (command !== '') {
-          const program = programOf(command);
-          if (program !== null) {
-            bump(entry.commands, program);
-            touch(entry.cmdLastAt, program, at);
-          }
-        }
-      }
-    }
-  }
-
-  entry.dayActive = [...activeDays];
-
-  // 按日用量：新遥测 usageDaily 精确累加；历史会话回退 cacheHits 样本。
-  // 余量（升级前历史 / 无逐日来源的输出 tokens）统一归入 updatedAt 当天，保证与总量守恒。
-  const dailyRecord = asRecord(telemetry?.usageDaily);
-  if (dailyRecord) {
-    for (const [day, value] of Object.entries(dailyRecord)) {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
-      const rec = asRecord(value);
-      if (!rec) continue;
-      bump(entry.dayPrompt, day, Math.max(0, asNumber(rec.promptTokens) ?? 0));
-      bump(entry.dayCached, day, Math.max(0, asNumber(rec.cachedTokens) ?? 0));
-      bump(entry.dayCompletion, day, Math.max(0, asNumber(rec.completionTokens) ?? 0));
-      bump(entry.dayRequests, day, Math.max(0, asNumber(rec.requests) ?? 0));
-    }
-  } else {
-    for (const sampleItem of asArray(telemetry?.cacheHits)) {
-      const sample = asRecord(sampleItem);
-      const day = dayKeyOf(asString(sample?.at));
-      if (!day) continue;
-      const prompt = Math.max(0, asNumber(sample?.promptTokens) ?? 0);
-      const cached = Math.max(0, Math.min(asNumber(sample?.cachedTokens) ?? 0, prompt));
-      bump(entry.dayPrompt, day, prompt);
-      bump(entry.dayCached, day, cached);
-      bump(entry.dayRequests, day, 1);
-    }
-  }
-
-  const sumOf = (map: Record<string, number>): number =>
-    Object.values(map).reduce((sum, value) => sum + value, 0);
-  const restPrompt = Math.max(0, entry.usage.prompt - sumOf(entry.dayPrompt));
-  const restCached = Math.max(0, Math.min(restPrompt, entry.usage.cached - sumOf(entry.dayCached)));
-  const restCompletion = Math.max(0, entry.usage.completion - sumOf(entry.dayCompletion));
-  const restRequests = Math.max(0, entry.usage.requests - sumOf(entry.dayRequests));
-  const restDay = dayKeyOf(updatedAt);
-  if (restDay !== null) {
-    if (restPrompt > 0) bump(entry.dayPrompt, restDay, restPrompt);
-    if (restCached > 0) bump(entry.dayCached, restDay, restCached);
-    if (restCompletion > 0) bump(entry.dayCompletion, restDay, restCompletion);
-    if (restRequests > 0) bump(entry.dayRequests, restDay, restRequests);
-  }
-
-  // 热力图沿用 dayTokens：每日 prompt + completion
-  const tokenDays = new Set([...Object.keys(entry.dayPrompt), ...Object.keys(entry.dayCompletion)]);
-  for (const day of tokenDays) {
-    entry.dayTokens[day] = (entry.dayPrompt[day] ?? 0) + (entry.dayCompletion[day] ?? 0);
-  }
-
-  return entry;
-}
-
-// ============================================================================
 // 索引：磁盘加载 / 扫描
 // ============================================================================
 
@@ -740,7 +503,7 @@ async function scanEntries(env: Environment): Promise<UsageEntry[]> {
     if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) return cached.entry;
     const raw = await readJsonOrNull(file.path);
     if (raw === null) return null;
-    const entry = extractEntry(raw, file.dir, info.mtime.toISOString(), skillNames);
+    const entry = extractUsageEntry(raw, file.dir, info.mtime.toISOString(), skillNames);
     if (!entry) return null;
     fileCache.set(file.path, { mtimeMs: info.mtimeMs, size: info.size, entry });
     diskDirty = true;
@@ -1020,17 +783,76 @@ function serialUsageOp<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 /**
+ * SQLite 用量快路径：迁移完成后直接读小行聚合，不再扫描/解析 150MB 会话文件。
+ * 返回 null 表示尚未迁移，需要走历史文件扫描。
+ */
+function scanEntriesFromStateDb(env: Environment): UsageEntry[] | null {
+  const db = getExistingStateDb(env);
+  if (!db) return null;
+  if (db.getMeta('usage_migrated') !== '1') return null;
+  const rows = db.listUsage();
+  const entries: UsageEntry[] = [];
+  for (const row of rows) {
+    try {
+      const parsed = JSON.parse(row.payload_json) as UsageEntry;
+      if (parsed && typeof parsed.id === 'string') entries.push(parsed);
+    } catch {
+      // 单行损坏忽略，不影响整体
+    }
+  }
+  return entries;
+}
+
+/** 把历史文件扫描结果写入 SQLite，后续启动/请求走快路径（一次性迁移） */
+function persistMigratedUsage(env: Environment, entries: UsageEntry[]): void {
+  try {
+    const db = getOrCreateStateDb(env);
+    if (!db) return;
+    // 已由 SessionStore 写入更新版本的用量行（大会话切 SQLite 后旧 JSON 可能陈旧）不覆盖
+    const existing = new Map(db.listUsage().map((row) => [row.session_id, row.updated_at]));
+    const pending: Array<{ sessionId: string; payloadJson: string; updatedAt: string }> = [];
+    for (const entry of entries) {
+      const prevUpdatedAt = existing.get(entry.id);
+      if (prevUpdatedAt !== undefined && prevUpdatedAt >= entry.updatedAt) continue;
+      pending.push({
+        sessionId: entry.id,
+        payloadJson: JSON.stringify(entry),
+        updatedAt: entry.updatedAt,
+      });
+    }
+    db.upsertUsageMany(pending);
+    db.setMeta('usage_migrated', '1');
+    db.setMeta('usage_migrated_at', new Date().toISOString());
+  } catch {
+    // 迁移失败下次请求重试；不阻塞响应
+  }
+}
+
+/**
  * 一次扫描 + 四范围预计算。
  * 之后任意 range 请求都从内存读取（毫秒返回）。
  */
 async function rebuildAll(env: Environment): Promise<void> {
   const nowMs = Date.now();
+  const dbEntries = scanEntriesFromStateDb(env);
+  if (dbEntries !== null) {
+    const meta = await loadTaskMeta(env);
+    taskMetaCache = meta;
+    const now = new Date(nowMs);
+    for (const range of ALL_RANGES) {
+      aggregateCache.set(range, { at: Date.now(), value: aggregate(dbEntries, meta, range, now) });
+    }
+    return;
+  }
   const [entries, meta] = await Promise.all([scanEntries(env), loadTaskMeta(env)]);
   taskMetaCache = meta;
   const now = new Date(nowMs);
   for (const range of ALL_RANGES) {
     aggregateCache.set(range, { at: Date.now(), value: aggregate(entries, meta, range, now) });
   }
+  // 空数据不创建 DB（避免首次打开概览时 SQLite 初始化/WAL 建库阻塞）；
+  // 有历史会话时一次性迁移并标记，后续走 SQLite 快路径。
+  if (entries.length > 0) persistMigratedUsage(env, entries);
 }
 
 /** 全量重建去重；调用方无需等待（内部已兜底，不会 reject） */
@@ -1086,7 +908,7 @@ async function flushUsageChanges(env: Environment, onChanged: () => void): Promi
     // 写入中途/损坏：保留旧缓存，等下一次事件
     if (raw === null) return;
     const dir = rel.split('/').slice(0, -1).join('/');
-    const entry = extractEntry(raw, dir, info.mtime.toISOString(), skillNames);
+    const entry = extractUsageEntry(raw, dir, info.mtime.toISOString(), skillNames);
     if (entry) fileCache.set(abs, { mtimeMs: info.mtimeMs, size: info.size, entry });
     else fileCache.delete(abs);
     diskDirty = true;

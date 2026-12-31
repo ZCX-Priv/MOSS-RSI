@@ -42,4 +42,18 @@ describe('parseTitle', () => {
     expect(parseTitle('   ')).toBeNull();
     expect(parseTitle('<title></title>')).toBeNull();
   });
+
+  it('带 <title> 标签的中英混合长标题不被回答特征误杀', () => {
+    const raw = '<title>复刻 PianoBoy 的 The Truth That You Live</title>';
+    expect(parseTitle(raw)).toBe('复刻 PianoBoy 的 The Truth That You Live');
+  });
+
+  it('带标签的超长标题截断到 40 字符上限', () => {
+    const long = '很'.repeat(60);
+    expect(parseTitle(`<title>${long}</title>`)?.length).toBe(40);
+  });
+
+  it('无标签的超长回答仍被拦截', () => {
+    expect(parseTitle('这是一段很长的解释文本。'.repeat(6))).toBeNull();
+  });
 });

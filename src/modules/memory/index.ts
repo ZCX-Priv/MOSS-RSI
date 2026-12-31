@@ -6,6 +6,7 @@
 import type { Module, ModuleContext } from '../../core/types';
 import { ServiceNames } from '../../core/types';
 import { MemoryEngineServiceImpl } from './service';
+import { SYSTEM_SCOPE } from './storage';
 
 class MemoryModule implements Module {
   private engine: MemoryEngineServiceImpl | null = null;
@@ -23,6 +24,11 @@ class MemoryModule implements Module {
     ctx.logger.info('memory: engine initialized', {
       enabled: this.engine.getConfig().enabled,
     });
+  }
+
+  /** 后台预热：默认作用域（本机全盘模式）记忆检索索引，首条消息召回不再同步读盘分词 */
+  async warmup(): Promise<void> {
+    await this.engine?.warmupForRecall(SYSTEM_SCOPE);
   }
 
   async destroy(): Promise<void> {

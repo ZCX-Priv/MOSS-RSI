@@ -23,6 +23,17 @@ import {
 
 const POLL_MS = 10_000;
 const SNOOZE_KEY = 'moss-browser-install-snooze';
+/** 浏览器设置页访问标记：未访问前不轮询，避免首屏/TUI 触发 browser/computer 重型 deferred 模块 */
+export const BROWSER_SETTINGS_VISITED_KEY = 'moss-browser-settings-visited';
+export const BROWSER_SETTINGS_VISITED_EVENT = 'moss:browser-settings-visited';
+
+function hasVisitedBrowserSettings(): boolean {
+  try {
+    return sessionStorage.getItem(BROWSER_SETTINGS_VISITED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 function failedBrowsers(status: BrowserStatus | null): BrowserInstallerBrowser[] {
   if (!status || !status.installer.checked || status.installer.running) {
@@ -46,12 +57,28 @@ export function BrowserInstallConfirmDialog() {
   const [status, setStatus] = useState<BrowserStatus | null>(null);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [active, setActive] = useState(hasVisitedBrowserSettings);
   const mountedRef = useRef(true);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+    };
+  }, []);
+
+  // 仅用户本次会话访问过浏览器设置页后才启用全局轮询；
+  // 首次渲染同提交时路由 effect 可能晚于本 effect，补一次 0ms 同步兜底。
+  useEffect(() => {
+    const sync = (): void => {
+      if (hasVisitedBrowserSettings()) setActive(true);
+    };
+    sync();
+    window.addEventListener(BROWSER_SETTINGS_VISITED_EVENT, sync);
+    const kick = window.setTimeout(sync, 0);
+    return () => {
+      window.clearTimeout(kick);
+      window.removeEventListener(BROWSER_SETTINGS_VISITED_EVENT, sync);
     };
   }, []);
 
@@ -71,13 +98,14 @@ export function BrowserInstallConfirmDialog() {
   }, []);
 
   useEffect(() => {
+    if (!active) return;
     void refresh();
     const timer = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       void refresh();
     }, POLL_MS);
     return () => clearInterval(timer);
-  }, [refresh]);
+  }, [active, refresh]);
 
   const confirm = useCallback(async () => {
     setBusy(true);

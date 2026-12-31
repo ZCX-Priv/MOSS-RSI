@@ -3,7 +3,7 @@
 // 将 code/markdown/raw 单元格及其输出拼接为带行号的文本。
 // 每个单元格标注类型，code 单元格的输出（text/plain）也包含在内。
 
-import { readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 
 import type { ToolResult } from '../../types';
 
@@ -34,9 +34,9 @@ interface Notebook {
 /**
  * 读取 Jupyter notebook 文件，解析 cells 并拼接为带行号文本。
  */
-export async function readNotebook(path: string): Promise<ToolResult> {
+export async function readNotebook(path: string, buffer?: Buffer): Promise<ToolResult> {
   try {
-    const raw = readFileSync(path, 'utf8');
+    const raw = buffer ? buffer.toString('utf8') : await readFile(path, 'utf8');
     const nb = JSON.parse(raw) as Notebook;
     const cellCount = nb.cells?.length ?? 0;
 

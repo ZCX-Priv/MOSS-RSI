@@ -2,10 +2,31 @@
 # Installer helper: close existing MOSS processes (main + daemon + descendants) rigorously.
 # Exit code: 0 = no live MOSS process remains; 1 = some target still running.
 param(
-  [string]$TargetDir = ''
+  [string]$TargetDir = '',
+  [int]$HostPid = 0,
+  [string]$IgnoreDir = '',
+  [int]$UiPid = 0,
+  [string]$StatusFile = ''
 )
 
 $ErrorActionPreference = 'SilentlyContinue'
+
+function Complete-Check([int]$code) {
+  if (-not [string]::IsNullOrWhiteSpace($StatusFile)) {
+    try {
+      $text = if ($code -eq 0) { 'OK' } else { 'BUSY' }
+      [System.IO.File]::WriteAllText($StatusFile, $text, [System.Text.Encoding]::ASCII)
+    } catch {
+    }
+  }
+  exit $code
+}
+
+if (-not [string]::IsNullOrWhiteSpace($TargetDir)) {
+  if (-not (Test-Path -LiteralPath $TargetDir)) {
+    Complete-Check 0
+  }
+}
 
 $selfPid = $PID
 $targetRoot = ''
@@ -18,43 +39,39 @@ if (-not [string]::IsNullOrWhiteSpace($TargetDir)) {
 }
 $targetPrefix = ''
 if ($targetRoot -ne '') { $targetPrefix = $targetRoot + '\' }
-
-function Test-ProcessAlive([int]$processId) {
-  if ($processId -le 0) { return $false }
+$ignoreRoot = ''
+if (-not [string]::IsNullOrWhiteSpace($IgnoreDir)) {
   try {
-    $live = Get-Process -Id $processId -ErrorAction Stop
-    if ($null -eq $live) { return $false }
-    if ($live.HasExited) { return $false }
-    return $true
+    $ignoreRoot = [IO.Path]::GetFullPath($IgnoreDir).TrimEnd('\')
   } catch {
-    return $false
+    $ignoreRoot = $IgnoreDir.TrimEnd('\')
+  }
+}
+$ignorePrefix = ''
+if ($ignoreRoot -ne '') { $ignorePrefix = $ignoreRoot + '\' }
+
+function Get-ProcessInfo([int]$processId) {
+  if ($processId -le 0) { return $null }
+  try {
+    return Get-Process -Id $processId -ErrorAction Stop
+  } catch {
+    return $null
   }
 }
 
-function Test-IsTarget($process, $byId) {
-  $exe = [string]$process.ExecutablePath
-  if ($targetPrefix -ne '' -and $exe -ne '') {
-    try {
-      $full = [IO.Path]::GetFullPath($exe)
-      if ($full.StartsWith($targetPrefix, [StringComparison]::OrdinalIgnoreCase)) { return $true }
-    } catch {}
-  }
-  $cmd = [string]$process.CommandLine
-  if ($targetPrefix -ne '' -and $cmd -ne '') {
-    if ($cmd.IndexOf($targetPrefix, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
-  }
-  if ([string]$process.Name -ieq 'MOSS.exe') {
-    $parent = $byId[[int]$process.ParentProcessId]
-    if ($null -ne $parent -and ([string]$parent.Name -match '(?i)^MOSS-.*-portable\.exe$')) {
-      return $true
-    }
-  }
-  return $false
+function Test-Alive([int]$processId) {
+  $proc = Get-ProcessInfo $processId
+  if ($null -eq $proc) { return $false }
+  try {
+    if ($proc.HasExited) { return $false }
+  } catch {}
+  return $true
 }
 
 function Get-TargetSnapshot {
   $snap = @(Get-CimInstance -ClassName Win32_Process -ErrorAction SilentlyContinue)
-  if ($snap.Count -eq 0) { return }
+  if ($snap.Count -eq 0) { return @() }
+
   $byId = @{}
   $children = @{}
   foreach ($node in $snap) {
@@ -64,57 +81,128 @@ function Get-TargetSnapshot {
     if (-not $children.ContainsKey($ppid)) {
       $children[$ppid] = New-Object 'System.Collections.Generic.List[int]'
     }
-    [void]$children[$ppid].Add($nodeId)
+    $children[$ppid].Add($nodeId) | Out-Null
   }
-  # Exclude set = self + ancestor chain (installer / shell).
+
   $excluded = New-Object 'System.Collections.Generic.HashSet[int]'
   [void]$excluded.Add($selfPid)
-  $current = $selfPid
-  for ($depth = 0; $depth -lt 32; $depth++) {
-    $node = $byId[$current]
-    if ($null -eq $node) { break }
-    $parentId = [int]$node.ParentProcessId
-    if ($parentId -le 0 -or $parentId -eq $current) { break }
-    if (-not $excluded.Add($parentId)) { break }
-    $current = $parentId
+  if ($HostPid -gt 0) { [void]$excluded.Add($HostPid) }
+  if ($UiPid -gt 0) { [void]$excluded.Add($UiPid) }
+  foreach ($seed in @($selfPid, $HostPid, $UiPid)) {
+    if ($seed -le 0) { continue }
+    $current = $seed
+    for ($depth = 0; $depth -lt 32; $depth++) {
+      $node = $byId[$current]
+      if ($null -eq $node) { break }
+      $parentId = [int]$node.ParentProcessId
+      if ($parentId -le 0 -or $parentId -eq $current) { break }
+      if (-not $excluded.Add($parentId)) { break }
+      $current = $parentId
+    }
   }
-  $selected = New-Object 'System.Collections.Generic.HashSet[int]'
-  $queue = New-Object 'System.Collections.Generic.Queue[int]'
+
+  $selected = New-Object 'System.Collections.Generic.Dictionary[int,string]'
   foreach ($node in $snap) {
     $nodeId = [int]$node.ProcessId
     if ($excluded.Contains($nodeId)) { continue }
-    if (Test-IsTarget $node $byId) {
-      if ($selected.Add($nodeId)) { $queue.Enqueue($nodeId) }
+    $exe = [string]$node.ExecutablePath
+    $cmd = [string]$node.CommandLine
+    $name = [string]$node.Name
+    $hit = $false
+    if ($targetPrefix -ne '') {
+      if ($exe -ne '') {
+        try {
+          $full = [IO.Path]::GetFullPath($exe)
+          if ($full.StartsWith($targetPrefix, [StringComparison]::OrdinalIgnoreCase)) { $hit = $true }
+        } catch {}
+      }
+      if (-not $hit -and $cmd -ne '') {
+        if ($cmd.IndexOf($targetPrefix, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $hit = $true }
+      }
     }
+    if (-not $hit -and $name -match '^MOSS-.*-portable\.exe$') { $hit = $true }
+    if (-not $hit -and $name -ieq 'MOSS.exe') {
+      $parent = $byId[[int]$node.ParentProcessId]
+      if ($null -ne $parent -and ([string]$parent.Name -match '(?i)^MOSS-.*-portable\.exe$')) {
+        $hit = $true
+      }
+    }
+    if ($hit) { $selected[$nodeId] = $name }
   }
+
+  $queue = New-Object 'System.Collections.Generic.Queue[int]'
+  foreach ($id in @($selected.Keys)) { $queue.Enqueue([int]$id) }
   while ($queue.Count -gt 0) {
     $currentId = $queue.Dequeue()
     if (-not $children.ContainsKey($currentId)) { continue }
     foreach ($childId in $children[$currentId]) {
       if ($excluded.Contains($childId)) { continue }
-      if ($selected.Add($childId)) { $queue.Enqueue($childId) }
+      if (-not $selected.ContainsKey($childId)) {
+        $node = $byId[$childId]
+        $selected[$childId] = if ($null -ne $node) { [string]$node.Name } else { 'unknown' }
+        $queue.Enqueue($childId)
+      }
     }
   }
-  foreach ($selectedId in $selected) {
-    if (-not (Test-ProcessAlive $selectedId)) { continue }
-    $node = $byId[$selectedId]
-    [pscustomobject]@{
-      Id = $selectedId
-      CreationDate = $node.CreationDate
-      Name = [string]$node.Name
-      Path = [string]$node.ExecutablePath
+
+  $result = @()
+  foreach ($entry in $selected.GetEnumerator()) {
+    $id = [int]$entry.Key
+    if ($excluded.Contains($id)) { continue }
+    if (-not (Test-Alive $id)) { continue }
+    $result += [pscustomobject]@{
+      Id = $id
+      Name = [string]$entry.Value
     }
   }
+  return @($result)
 }
 
-function Test-SameProcess($target) {
-  if (-not (Test-ProcessAlive $target.Id)) { return $false }
-  $now = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $($target.Id)" -ErrorAction SilentlyContinue
-  if ($null -eq $now) { return $false }
-  if ($null -ne $target.CreationDate -and $null -ne $now.CreationDate) {
-    if ($now.CreationDate -ne $target.CreationDate) { return $false }
+function Get-TargetSnapshotFast {
+  # Fast path: Get-Process (~0.3s) instead of full CIM enumeration (~4s).
+  # CIM fallback (portable MOSS-*-portable.exe)
+  $excluded = New-Object 'System.Collections.Generic.HashSet[int]'
+  [void]$excluded.Add($selfPid)
+  if ($HostPid -gt 0) { [void]$excluded.Add($HostPid) }
+  if ($UiPid -gt 0) { [void]$excluded.Add($UiPid) }
+
+  $result = @()
+  $needTree = $false
+  foreach ($proc in @(Get-Process -ErrorAction SilentlyContinue)) {
+    $procId = [int]$proc.Id
+    if ($excluded.Contains($procId)) { continue }
+    $name = ''
+    try { $name = [string]$proc.ProcessName } catch {}
+    $exe = ''
+    try { $exe = [string]$proc.Path } catch {}
+    if ($exe -eq '') {
+      if ($name -match '^(MOSS|bun)(\.exe)?$') { $needTree = $true }
+      continue
+    }
+    if ($ignorePrefix -ne '') {
+      try {
+        $fullExe = [IO.Path]::GetFullPath($exe)
+        if ($fullExe.StartsWith($ignorePrefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
+      } catch {}
+    }
+    $hit = $false
+    if ($targetPrefix -ne '') {
+      try {
+        $full = [IO.Path]::GetFullPath($exe)
+        if ($full.StartsWith($targetPrefix, [StringComparison]::OrdinalIgnoreCase)) { $hit = $true }
+      } catch {}
+    }
+    if ($name -match '^MOSS-.*-portable(\.exe)?$') { $needTree = $true }
+    if ($hit) {
+      $displayName = $name
+      if ($displayName -notmatch '\.exe$') { $displayName = $displayName + '.exe' }
+      $result += [pscustomobject]@{ Id = $procId; Name = $displayName }
+    }
   }
-  return $true
+  if ($needTree) {
+    return @(Get-TargetSnapshot)
+  }
+  return @($result)
 }
 
 function Invoke-GracefulQuit($targets) {
@@ -154,21 +242,27 @@ function Invoke-GracefulQuit($targets) {
     } catch {}
   }
   if ($targetRoot -ne '') {
-    $bun = Join-Path $targetRoot 'resources\runtime\bun.exe'
-    $entry = Join-Path $targetRoot 'resources\moss\dist\main.js'
-    if ((Test-Path -LiteralPath $bun) -and (Test-Path -LiteralPath $entry)) {
-      try {
-        $psi = New-Object System.Diagnostics.ProcessStartInfo
-        $psi.FileName = $bun
-        $psi.Arguments = '"' + $entry + '" stop'
-        $psi.UseShellExecute = $false
-        $psi.CreateNoWindow = $true
-        $psi.RedirectStandardOutput = $true
-        $psi.RedirectStandardError = $true
-        $proc = [System.Diagnostics.Process]::Start($psi)
-        [void]$proc.WaitForExit(6000)
-        $attempted = $true
-      } catch {}
+    $hasBun = $false
+    foreach ($item in $targets) {
+      if ([string]$item.Name -match '^bun(\.exe)?$') { $hasBun = $true; break }
+    }
+    if ($hasBun) {
+      $bun = Join-Path $targetRoot 'resources\runtime\bun.exe'
+      $entry = Join-Path $targetRoot 'resources\moss\dist\main.js'
+      if ((Test-Path -LiteralPath $bun) -and (Test-Path -LiteralPath $entry)) {
+        try {
+          $psi = New-Object System.Diagnostics.ProcessStartInfo
+          $psi.FileName = $bun
+          $psi.Arguments = '"' + $entry + '" stop'
+          $psi.UseShellExecute = $false
+          $psi.CreateNoWindow = $true
+          $psi.RedirectStandardOutput = $true
+          $psi.RedirectStandardError = $true
+          $proc = [System.Diagnostics.Process]::Start($psi)
+          [void]$proc.WaitForExit(3000)
+          $attempted = $true
+        } catch {}
+      }
     }
   }
   return $attempted
@@ -184,38 +278,44 @@ function Invoke-TaskKill([int]$processId) {
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     $proc = [System.Diagnostics.Process]::Start($psi)
-    [void]$proc.WaitForExit(5000)
+    [void]$proc.WaitForExit(3000)
   } catch {}
 }
 
-$initial = @(Get-TargetSnapshot)
-if ($initial.Count -eq 0) { exit 0 }
+$initial = @(Get-TargetSnapshotFast)
+if ($initial.Count -eq 0) { Complete-Check 0 }
 
 $gracefulAttempted = $false
 if (Invoke-GracefulQuit $initial) { $gracefulAttempted = $true }
 
 if ($gracefulAttempted) {
-  $deadline = (Get-Date).AddSeconds(8)
+  $deadline = (Get-Date).AddSeconds(4)
   while ((Get-Date) -lt $deadline) {
-    Start-Sleep -Milliseconds 250
-    $remaining = @(Get-TargetSnapshot)
-    if ($remaining.Count -eq 0) { exit 0 }
+    $alive = @()
+    foreach ($item in $initial) {
+      if (Test-Alive $item.Id) { $alive += $item }
+    }
+    if ($alive.Count -eq 0) { Complete-Check 0 }
+    Start-Sleep -Milliseconds 200
   }
 }
 
-for ($round = 0; $round -lt 3; $round++) {
-  $remaining = @(Get-TargetSnapshot)
-  if ($remaining.Count -eq 0) { exit 0 }
+$remaining = @($initial)
+for ($round = 0; $round -lt 2; $round++) {
   foreach ($target in $remaining) {
-    if (-not (Test-SameProcess $target)) { continue }
-    Invoke-TaskKill $target.Id
+    if (Test-Alive $target.Id) { Invoke-TaskKill $target.Id }
   }
-  Start-Sleep -Milliseconds 400
+  Start-Sleep -Milliseconds 250
+  $stillAlive = @()
+  foreach ($target in $remaining) {
+    if (Test-Alive $target.Id) { $stillAlive += $target }
+  }
+  if ($stillAlive.Count -eq 0) { Complete-Check 0 }
+  $remaining = @(Get-TargetSnapshot)
+  if ($remaining.Count -eq 0) { Complete-Check 0 }
 }
 
-$final = @(Get-TargetSnapshot)
-if ($final.Count -eq 0) { exit 0 }
-foreach ($target in $final) {
+foreach ($target in $remaining) {
   Write-Output ("MOSS process still running: PID={0} NAME={1}" -f $target.Id, $target.Name)
 }
-exit 1
+Complete-Check 1

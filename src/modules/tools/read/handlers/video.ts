@@ -1,7 +1,7 @@
 // src/modules/tools/read/handlers/video.ts
 // 视频文件读取：不做解码/首帧，仅返回「基础文件信息 + 容器元数据」供 LLM 了解视频概况。
 //
-// 纯 JS、有界 IO（全程 openSync + readSync 偏移读取，绝不整读文件）：
+// 纯 JS、有界 IO（全程 fs/promises 偏移读取，绝不整读文件）：
 //   - ISO BMFF（mp4/m4v/mov/3gp/3g2）：顶层 box 遍历找 moov，解析 mvhd（时长）、trak(hdlr 'vide')→
 //     mdia/stbl/stsd（宽高 + 编码 fourcc）。
 //   - Matroska/WebM（webm/mkv）：EBML 解析 Segment/Info（TimecodeScale/Duration）与 Tracks/Video
@@ -9,7 +9,7 @@
 //   - 其它容器（avi/wmv/flv/mpeg…）：仅基础文件信息，标注「未解析容器元数据」。
 // 任何解析异常均降级为基础信息，绝不抛错。
 
-import { closeSync, openSync, readSync, statSync } from 'node:fs';
+import { type FileHandle, open, stat } from 'node:fs/promises';
 import { extname } from 'node:path';
 
 import type { ToolResult } from '../../types';
@@ -76,23 +76,28 @@ interface VideoMeta {
   tracks?: { video: number; audio: number; other: number };
 }
 
-/** 读取文件中 [offset, offset+length) 字节（fd 已打开；越界自动截断） */
-function readRange(fd: number, offset: number, length: number, fileSize: number): Buffer {
+/** 读取文件中 [offset, offset+length) 字节（file 已打开；越界自动截断） */
+async function readRange(
+  file: FileHandle,
+  offset: number,
+  length: number,
+  fileSize: number,
+): Promise<Buffer> {
   const len = Math.max(0, Math.min(length, fileSize - offset));
   if (len <= 0) return Buffer.alloc(0);
   const buf = Buffer.alloc(len);
   let read = 0;
   while (read < len) {
-    const n = readSync(fd, buf, read, len - read, offset + read);
-    if (n <= 0) break;
-    read += n;
+    const { bytesRead } = await file.read(buf, read, len - read, offset + read);
+    if (bytesRead <= 0) break;
+    read += bytesRead;
   }
   return read === len ? buf : buf.subarray(0, read);
 }
 
 /** 读取文件头部（≤ maxBytes） */
-function readHead(fd: number, maxBytes: number, fileSize: number): Buffer {
-  return readRange(fd, 0, Math.min(maxBytes, fileSize), fileSize);
+async function readHead(file: FileHandle, maxBytes: number, fileSize: number): Promise<Buffer> {
+  return readRange(file, 0, Math.min(maxBytes, fileSize), fileSize);
 }
 
 // ─────────────────────────────── ISO BMFF（mp4/mov/…） ───────────────────────────────
@@ -105,16 +110,16 @@ interface IsoBox {
   dataEnd: number;
 }
 
-/** 遍历 [start, end) 区间内的同级 box（基于 fd 偏移读取 box 头） */
-function* iterIsoBoxes(
-  fd: number,
+/** 遍历 [start, end) 区间内的同级 box（基于文件句柄偏移读取 box 头） */
+async function* iterIsoBoxes(
+  file: FileHandle,
   start: number,
   end: number,
   fileSize: number,
-): Generator<IsoBox> {
+): AsyncGenerator<IsoBox> {
   let off = start;
   while (off + 8 <= end) {
-    const head = readRange(fd, off, 16, fileSize);
+    const head = await readRange(file, off, 16, fileSize);
     if (head.length < 8) return;
     let size = head.readUInt32BE(0);
     const type = head.toString('latin1', 4, 8);
@@ -234,17 +239,17 @@ function parseTrak(
 }
 
 /** 解析 ISO BMFF：找 ftyp/moov 并解出元数据 */
-function parseIsoBmff(fd: number, fileSize: number): VideoMeta | null {
+async function parseIsoBmff(file: FileHandle, fileSize: number): Promise<VideoMeta | null> {
   let brand: string | undefined;
   let moovBuffer: Buffer | null = null;
 
-  for (const box of iterIsoBoxes(fd, 0, fileSize, fileSize)) {
+  for await (const box of iterIsoBoxes(file, 0, fileSize, fileSize)) {
     if (box.type === 'ftyp') {
-      const head = readRange(fd, box.dataStart, 4, fileSize);
+      const head = await readRange(file, box.dataStart, 4, fileSize);
       if (head.length >= 4) brand = head.toString('latin1', 0, 4);
     } else if (box.type === 'moov') {
       const size = box.dataEnd - box.dataStart;
-      moovBuffer = readRange(fd, box.dataStart, Math.min(size, MAX_BOX_READ), fileSize);
+      moovBuffer = await readRange(file, box.dataStart, Math.min(size, MAX_BOX_READ), fileSize);
       break;
     }
   }
@@ -359,8 +364,8 @@ const EBML_PIXEL_WIDTH = 0xb0;
 const EBML_PIXEL_HEIGHT = 0xba;
 
 /** 解析 Matroska/WebM（头部有界读取） */
-function parseMatroska(fd: number, fileSize: number): VideoMeta | null {
-  const buf = readHead(fd, EBML_HEAD_READ, fileSize);
+async function parseMatroska(file: FileHandle, fileSize: number): Promise<VideoMeta | null> {
+  const buf = await readHead(file, EBML_HEAD_READ, fileSize);
   const meta: VideoMeta = { container: 'Matroska/WebM' };
 
   const top = [...iterEbml(buf, 0, buf.length)];
@@ -439,14 +444,14 @@ function formatDuration(sec: number | undefined): string | undefined {
  * 读取视频文件，返回基础信息 + 容器元数据。
  * 有界 IO，解析失败降级为基础信息，绝不抛错。
  */
-export function readVideo(path: string): ToolResult {
+export async function readVideo(path: string): Promise<ToolResult> {
   const ext = extname(path).toLowerCase().replace('.', '');
   const mime = MIME_BY_EXT[ext] ?? 'application/octet-stream';
 
   let size = 0;
   let mtimeMs = 0;
   try {
-    const st = statSync(path);
+    const st = await stat(path);
     size = st.size;
     mtimeMs = st.mtimeMs;
   } catch {
@@ -458,9 +463,9 @@ export function readVideo(path: string): ToolResult {
 
   let meta: VideoMeta | null = null;
   if (VIDEO_EXTS.has(ext)) {
-    let fd: number | null = null;
+    let file: FileHandle | null = null;
     try {
-      fd = openSync(path, 'r');
+      file = await open(path, 'r');
       if (
         ext === 'mp4' ||
         ext === 'm4v' ||
@@ -469,16 +474,16 @@ export function readVideo(path: string): ToolResult {
         ext === '3gp' ||
         ext === '3g2'
       ) {
-        meta = parseIsoBmff(fd, size);
+        meta = await parseIsoBmff(file, size);
       } else if (ext === 'webm' || ext === 'mkv') {
-        meta = parseMatroska(fd, size);
+        meta = await parseMatroska(file, size);
       }
     } catch {
       meta = null;
     } finally {
-      if (fd !== null) {
+      if (file !== null) {
         try {
-          closeSync(fd);
+          await file.close();
         } catch {
           // 忽略关闭失败
         }

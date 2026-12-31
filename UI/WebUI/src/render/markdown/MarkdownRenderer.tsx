@@ -9,9 +9,9 @@
 // - streaming=false 时所有块视为闭合（代码高亮/图表/公式回退链全部就位）
 // - markdownEnabled=false 回退旧纯文本渲染（whitespace-pre-wrap，样式与消息区原实现一致）
 
-import { type ReactNode, useMemo } from 'react';
+import { type ReactNode, useMemo, useRef } from 'react';
 
-import { splitBlocks } from '../core/block-splitter';
+import { splitBlocksIncremental, type SplitBlocksMeta } from '../core/block-splitter';
 import { useRenderSettings } from '../core/settings';
 import { MarkdownBlock } from './MarkdownBlock';
 
@@ -39,11 +39,16 @@ export function MarkdownRenderer({
   defer = false,
 }: MarkdownRendererProps) {
   const settings = useRenderSettings();
+  const splitCacheRef = useRef<SplitBlocksMeta | null>(null);
   const blocks = useMemo(() => {
     try {
-      return splitBlocks(text);
+      // 流式 append-only 增量分块：只扫描尾部，历史闭块复用同一对象引用
+      const next = splitBlocksIncremental(text, splitCacheRef.current);
+      splitCacheRef.current = next;
+      return next.blocks;
     } catch {
       // 分块器自身异常不应让消息白屏：退化为单块（内容完整保留，走普通 markdown 渲染）
+      splitCacheRef.current = null;
       return [{ index: 0, raw: text, closed: true }];
     }
   }, [text]);

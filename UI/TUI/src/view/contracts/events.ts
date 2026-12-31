@@ -13,12 +13,7 @@
  * 仅类型，无 I/O：本模块只导入宿主平面的视图类型
  * （UI 自己的词汇表），绝不导入厂商包。
  */
-import type {
-  AgentMessageView,
-  ChannelGoal,
-  TodoPanelItem,
-  TranscriptImage,
-} from './channel-view';
+import type { AgentMessageView, ChannelGoal, TodoPanelItem, TranscriptImage } from './channel-view';
 import type { ToolCallPresentation, ToolResultPresentation } from './presentation';
 
 /**

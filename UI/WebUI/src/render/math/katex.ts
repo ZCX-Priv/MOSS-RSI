@@ -2,12 +2,27 @@
 // KaTeX 封装：mhchem 扩展（\ce 化学方程式）+ renderToString 结果缓存。
 // throwOnError:true —— 不支持的命令抛异常，由 MathSpan 触发 MathJax 回退。
 
-import 'katex/dist/contrib/mhchem.mjs';
-
-import katex from 'katex';
-
+// KaTeX + mhchem 按需加载：无公式消息不下载/解析约 300KB 的公式引擎，
+// 首屏 vendor-markdown 不再包含 katex；首次遇到公式时异步加载并缓存结果。
 const CACHE_MAX = 500;
 const cache = new Map<string, string>();
+let katexLoader: Promise<{
+  default: { renderToString: (tex: string, opts: Record<string, unknown>) => string };
+}> | null = null;
+
+async function loadKatex(): Promise<{
+  default: { renderToString: (tex: string, opts: Record<string, unknown>) => string };
+}> {
+  if (!katexLoader) {
+    katexLoader = Promise.all([
+      import('katex'),
+      import('katex/dist/contrib/mhchem.mjs'),
+      // 公式样式/字体随引擎按需注入，避免首屏加载 300KB+ 字体资源
+      import('katex/dist/katex.min.css'),
+    ]).then(([mod]) => mod);
+  }
+  return katexLoader;
+}
 
 /**
  * 常见 LaTeX 命令（用于识别「双转义」：模型偶尔把 `\boxed` 写成 `\\boxed`）。
@@ -202,15 +217,16 @@ export function normalizeTex(tex: string): string {
 
 /**
  * KaTeX 渲染为 HTML 字符串（可信输出，可直接注入）。
- * 失败（不支持命令/语法错误）返回 null —— 调用方决定回退策略。
+ * 异步按需加载引擎；失败（不支持命令/语法错误）返回 null —— 调用方决定回退策略。
  */
-export function renderKatex(tex: string, displayMode: boolean): string | null {
+export async function renderKatexAsync(tex: string, displayMode: boolean): Promise<string | null> {
   const normalized = normalizeTex(tex);
   const key = `${displayMode ? 'D' : 'I'}:${normalized}`;
   const hit = cache.get(key);
   if (hit !== undefined) return hit;
   try {
-    const html = katex.renderToString(normalized, {
+    const katex = await loadKatex();
+    const html = katex.default.renderToString(normalized, {
       displayMode,
       throwOnError: true,
       strict: 'ignore',

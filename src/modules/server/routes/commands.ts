@@ -4,8 +4,8 @@
 // DELETE /api/commands/:name、PATCH /api/commands/:name（启停）。
 // 写入后 fs.watch 自动热重载 → resources:changed 广播 → 前端自动刷新。
 
-import { rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 
 import { ErrorCode } from '../../../core/error-codes';
 import type { ConfigService, Environment, ServiceRegistry } from '../../../core/types';
@@ -102,6 +102,13 @@ export function createListCommandsHandler(services: ServiceRegistry): RouteHandl
     if (!registry) {
       return { status: 200, body: { commands: [] } };
     }
+    if (typeof registry.whenReady === 'function') {
+      try {
+        await registry.whenReady();
+      } catch {
+        // 加载失败：按当前已加载内容返回
+      }
+    }
     const commands = registry.list().map((c) => toCommandItem(c, registry));
     return { status: 200, body: { commands } };
   };
@@ -124,8 +131,10 @@ export function createCreateCommandHandler(
       return { status: 409, body: { error: ErrorCode.COMMAND_ALREADY_EXISTS } };
     }
     try {
-      writeFileSync(
-        join(env.dataDir, 'commands', `${name}.md`),
+      const target = join(env.dataDir, 'commands', `${name}.md`);
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(
+        target,
         buildCommandMarkdown({
           name,
           description: data.description,
@@ -166,7 +175,7 @@ export function createUpdateCommandHandler(
     const { error, data } = validateCommandBody(req.body as CommandContentBody | undefined, false);
     if (error) return { status: 400, body: { error } };
     try {
-      writeFileSync(
+      await writeFile(
         command.sourceFile,
         buildCommandMarkdown({
           name,
@@ -203,7 +212,7 @@ export function createDeleteCommandHandler(services: ServiceRegistry): RouteHand
       return { status: 404, body: { error: ErrorCode.COMMAND_NOT_FOUND } };
     }
     try {
-      rmSync(command.sourceFile, { force: true });
+      await rm(command.sourceFile, { force: true });
       return { status: 200, body: { name } };
     } catch (err) {
       return {

@@ -7,6 +7,7 @@ import { useCallback, useEffect } from 'react';
 
 import { api } from '../api/http';
 import { wsClient } from '../api/ws';
+import { loadBootstrap } from '../lib/bootstrap';
 import { runWhenIdle } from '../lib/idle';
 import { withRetry } from '../lib/retry';
 import { useStore } from '../store';
@@ -15,7 +16,7 @@ import type { CommandUpsertBody } from '../types/api';
 export function useCommands() {
   const setCommands = useStore((s) => s.setCommands);
 
-  const load = useCallback(async () => {
+  const loadFromApi = useCallback(async () => {
     try {
       // 首屏不等待后端就绪：启动窗口 503 退避重试
       const { commands } = await withRetry(() => api.listCommands());
@@ -25,17 +26,27 @@ export function useCommands() {
     }
   }, [setCommands]);
 
+  const load = useCallback(async () => {
+    const snapshot = await loadBootstrap();
+    const bootstrapCommands = snapshot?.payload.commands;
+    if (bootstrapCommands) {
+      setCommands(bootstrapCommands.commands);
+      return;
+    }
+    await loadFromApi();
+  }, [loadFromApi, setCommands]);
+
   useEffect(() => {
     // 首屏非关键：/@ 菜单数据空闲时再拉
     runWhenIdle(() => void load());
     // 订阅后端资源热重载，自动刷新
     const unsub = wsClient.onMessage((msg) => {
       if (msg.type === 'resources.changed') {
-        void load();
+        void loadFromApi();
       }
     });
     return unsub;
-  }, [load]);
+  }, [load, loadFromApi]);
 
   const createCommand = useCallback(
     async (data: CommandUpsertBody) => {

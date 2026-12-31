@@ -1,7 +1,7 @@
 {
   "name": "@moss/tui",
   "private": true,
-  "version": "2.0.2",
+  "version": "2.1.1",
   "description": "MOSS 终端界面（TUI）：MOSS 后端的纯客户端，功能与 WebUI 对齐，仅呈现形态不同。",
   "type": "module",
   "exports": {

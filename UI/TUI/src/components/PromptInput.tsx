@@ -69,11 +69,7 @@ import type { CommandCompletion } from '../view/contracts/channel-catalog';
 import type { AttachedContext } from '../view/contracts/channel-view';
 import type { TuiRuntime as Channel } from '../view/contracts/ui-policy';
 import type { TuiMentionHost } from '../view/mention-providers';
-import type {
-  ComposerImageRef,
-  ComposerSubmission,
-  StagedImageHandle,
-} from '../view/runtime';
+import type { ComposerImageRef, ComposerSubmission, StagedImageHandle } from '../view/runtime';
 import type { TranscriptImage } from '../view/transcript-images';
 import { CommandSuggestions } from './CommandSuggestions';
 import {
